@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "लोगो (लॉन्चर खोलता है)",
     "workspaces": "डेस्कटॉप",
+    "desktops": "वर्चुअल डेस्कटॉप",
     "spacer": "रिक्त स्थान",
     "activeWindow": "सक्रिय विंडो",
     "tray": "छिपे आइकन",
@@ -258,5 +259,12 @@
   "neonExpand": "ताल विस्तार",
   "neonExpandHint": "संगीत चमक को कितना फैलाता है।",
   "neonIntensity": "चमक",
-  "neonIntensityHint": "नियॉन प्रकाश की चमक।"
+  "neonIntensityHint": "नियॉन प्रकाश की चमक।",
+  "barThickness": "मोटाई",
+  "barDesktops": "वर्चुअल डेस्कटॉप स्विचर",
+  "barDesktopsHint": "वर्चुअल डेस्कटॉप बदलने के लिए बार में GNOME-शैली का पिल संकेतक।",
+  "borderHighlight": "बॉर्डर हाइलाइट",
+  "borderHighlightHint": "फ़्रेम और पैनल के भीतरी किनारे पर पतली रंगीन रेखा।",
+  "hoverNotches": "होवर नॉच",
+  "hoverNotchesHint": "ऊपरी और दाएँ किनारे पर छोटे उभरे हुए टैब जो बताते हैं कि होवर करने पर पैनल कहाँ खुलते हैं।"
 }

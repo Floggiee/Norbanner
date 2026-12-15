@@ -241,6 +241,10 @@ section!(
         rounding: f32 = 25.0,
         /// How softly drawers melt into the frame.
         smoothing: f32 = 20.0,
+        /// Thin coloured line along the inner edge of the frame and drawers.
+        highlight: bool = true,
+        /// Small protruding notches hinting where top and right drawers open on hover.
+        hover_notches: bool = false,
     }
 );
 
@@ -274,6 +278,8 @@ section!(
     Bar {
         /// The edge it sits on: left (the default), right, top or bottom.
         side: Side = Side::Left,
+        /// Inner thickness of the bar in logical pixels.
+        thickness: f32 = 44.0,
         /// Its items gathered in the middle on a soft glass island (as a
         /// dock) instead of spread along the edge.
         centered: bool = false,
@@ -287,6 +293,7 @@ section!(
         entries: Vec<Entry> = entries(&[
             ("logo", true),
             ("workspaces", true),
+            ("desktops", false),
             ("spacer", true),
             ("activeWindow", true),
             ("spacer", true),
@@ -817,7 +824,7 @@ impl Config {
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         let b = &mut self.border;
-        b.thickness = b.thickness.clamp(2.0, 60.0);
+        b.thickness = b.thickness.clamp(0.0, 60.0);
         b.rounding = b.rounding.clamp(0.0, 80.0);
         b.smoothing = b.smoothing.clamp(0.0, 80.0);
         let a = &mut self.appearance;
@@ -837,7 +844,26 @@ impl Config {
         }
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
+        self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        // Lists saved before an item existed lack it: it joins, switched off,
+        // after workspaces (or logo), so Settings offers it.
+        if !self.bar.entries.iter().any(|e| e.id == "desktops") {
+            let at = self
+                .bar
+                .entries
+                .iter()
+                .position(|e| e.id == "workspaces")
+                .or_else(|| self.bar.entries.iter().position(|e| e.id == "logo"))
+                .map_or(self.bar.entries.len(), |i| i + 1);
+            self.bar.entries.insert(
+                at,
+                Entry {
+                    id: "desktops".to_string(),
+                    enabled: false,
+                },
+            );
+        }
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -1104,7 +1130,7 @@ mod tests {
         assert_eq!(config.border.rounding, 25.0);
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
-        assert_eq!(config.bar.entries.len(), 11);
+        assert_eq!(config.bar.entries.len(), 12);
         Ok(())
     }
 
@@ -1115,13 +1141,17 @@ mod tests {
         )?;
         let mut config = config.sanitized();
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["logo", "music", "weather", "clock", "power"]);
-        assert!(config.bar.entries[1].enabled);
-        assert!(!config.bar.entries[2].enabled);
+        assert_eq!(
+            ids,
+            ["logo", "desktops", "music", "weather", "clock", "power"]
+        );
+        assert!(!config.bar.entries[1].enabled);
+        assert!(config.bar.entries[2].enabled);
+        assert!(!config.bar.entries[3].enabled);
         // Once there, it stays where the user put it.
-        config.bar.entries.swap(2, 0);
+        config.bar.entries.swap(3, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 5);
+        assert_eq!(config.bar.entries.len(), 6);
         assert_eq!(config.bar.entries[0].id, "weather");
         Ok(())
     }
@@ -1137,7 +1167,11 @@ mod tests {
     #[test]
     fn sanitizes_out_of_range_values() {
         let mut config = Config::default();
+        config.border.thickness = 0.0;
+        let zero = config.clone().sanitized();
+        assert_eq!(zero.border.thickness, 0.0);
         config.border.thickness = 500.0;
+        config.bar.thickness = 10.0;
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
@@ -1148,6 +1182,7 @@ mod tests {
         config.appearance.neon_intensity = 99.0;
         let config = config.sanitized();
         assert_eq!(config.border.thickness, 60.0);
+        assert_eq!(config.bar.thickness, 32.0);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");

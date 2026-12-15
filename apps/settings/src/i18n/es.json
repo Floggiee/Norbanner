@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "Logo (abre el lanzador)",
     "workspaces": "Escritorios",
+    "desktops": "Escritorios virtuales",
     "spacer": "Espacio",
     "activeWindow": "Ventana activa",
     "tray": "Iconos ocultos",
@@ -258,5 +259,12 @@
   "neonExpand": "Expansión con el ritmo",
   "neonExpandHint": "Cuánto hace la música que se expanda el brillo.",
   "neonIntensity": "Intensidad",
-  "neonIntensityHint": "Brillo de la luz neón."
+  "neonIntensityHint": "Brillo de la luz neón.",
+  "barThickness": "Grosor",
+  "barDesktops": "Selector de escritorios virtuales",
+  "barDesktopsHint": "Indicador estilo GNOME en la barra para cambiar de escritorio virtual.",
+  "borderHighlight": "Resaltado del borde",
+  "borderHighlightHint": "Línea fina de color a lo largo del borde interior del marco y los paneles.",
+  "hoverNotches": "Muescas al pasar el ratón",
+  "hoverNotchesHint": "Pequeñas pestañas salientes en los bordes superior y derecho que indican dónde se abren los paneles."
 }

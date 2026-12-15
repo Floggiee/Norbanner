@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "Logo (opens the launcher)",
     "workspaces": "Workspaces",
+    "desktops": "Virtual desktops",
     "spacer": "Space",
     "activeWindow": "Active window",
     "tray": "Hidden icons",
@@ -258,5 +259,12 @@
   "neonExpand": "Beat expansion",
   "neonExpandHint": "How much the music makes the glow expand.",
   "neonIntensity": "Brightness",
-  "neonIntensityHint": "Brightness of the neon light."
+  "neonIntensityHint": "Brightness of the neon light.",
+  "barThickness": "Thickness",
+  "barDesktops": "Virtual desktop switcher",
+  "barDesktopsHint": "GNOME-style pill indicator in the bar for switching virtual desktops.",
+  "borderHighlight": "Border highlight",
+  "borderHighlightHint": "Thin coloured line along the inner edge of the frame and drawers.",
+  "hoverNotches": "Hover notches",
+  "hoverNotchesHint": "Small protruding tabs on the top and right edges hinting where panels open on hover."
 }

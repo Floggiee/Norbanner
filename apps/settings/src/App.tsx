@@ -359,10 +359,12 @@ export function App() {
     { section: "style", label: t.resetThemeColour, target: "theme-colour", keywords: "reset colour color restablecer tema" },
     { section: "bar", label: t.barPersistent, hint: t.barPersistentHint, target: "bar-position", keywords: "bar persistent siempre visible" },
     { section: "bar", label: t.barSide, target: "bar-position", keywords: "bar side position izquierda derecha arriba abajo" },
+    { section: "bar", label: t.barThickness, target: "bar-position", keywords: "bar thickness width left bar thicker grosor ancho barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
+    { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
     { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
@@ -400,6 +402,8 @@ export function App() {
     { section: "look", label: t.borderThickness, target: "border", keywords: "border thickness grosor marco" },
     { section: "look", label: t.borderRounding, target: "border", keywords: "border rounding redondeo marco" },
     { section: "look", label: t.borderSmoothing, target: "border", keywords: "border smoothing suavizado marco" },
+    { section: "look", label: t.borderHighlight, hint: t.borderHighlightHint, target: "border", keywords: "border highlight outline color colour rim borde resaltado color" },
+    { section: "look", label: t.hoverNotches, hint: t.hoverNotchesHint, target: "border", keywords: "hover notches notch tab hint top right muesca pestana borde" },
     { section: "look", label: t.scale, target: "scale", keywords: "scale escala rounding spacing padding" },
     { section: "look", label: t.scaleRounding, target: "scale", keywords: "scale rounding escala redondeo" },
     { section: "look", label: t.scaleSpacing, target: "scale", keywords: "scale spacing escala espacio" },
@@ -570,6 +574,10 @@ export function App() {
             ]}
             onChange={(side) => change({ bar: { side } })} />
         </Row>
+        <Row label={t.barThickness}>
+          <Slider label={t.barThickness} min={32} max={96} value={config.bar.thickness ?? 44}
+            onChange={(thickness) => change({ bar: { thickness } })} />
+        </Row>
         <Row label={t.barCentered} hint={t.barCenteredHint}>
           <Toggle label={t.barCentered} checked={config.bar.centered ?? false}
             onChange={(centered) => change({ bar: { centered } })} />
@@ -610,6 +618,19 @@ export function App() {
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>
       <Card id="bar-workspaces" title={t.workspaces}>
+        <Row label={t.barDesktops} hint={t.barDesktopsHint}>
+          <Toggle
+            label={t.barDesktops}
+            checked={config.bar.entries.some((e) => e.id === "desktops" && e.enabled)}
+            onChange={(enabled) => {
+              const has = config.bar.entries.some((e) => e.id === "desktops");
+              const entries = has
+                ? config.bar.entries.map((e) => (e.id === "desktops" ? { ...e, enabled } : e))
+                : [...config.bar.entries, { id: "desktops", enabled }];
+              change({ bar: { entries } });
+            }}
+          />
+        </Row>
         <Row label={t.workspacesShowWindows}>
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
             onChange={(showWindows) => change({ bar: { workspaces: { showWindows } } })} />
@@ -807,7 +828,7 @@ export function App() {
     look: <>
       <Card id="border" title={t.border}>
         <Row label={t.borderThickness}>
-          <Slider label={t.borderThickness} min={2} max={40} value={config.border.thickness}
+          <Slider label={t.borderThickness} min={0} max={40} value={config.border.thickness}
             onChange={(thickness) => change({ border: { thickness } })} />
         </Row>
         <Row label={t.borderRounding}>
@@ -817,6 +838,14 @@ export function App() {
         <Row label={t.borderSmoothing} hint={t.borderSmoothingHint}>
           <Slider label={t.borderSmoothing} min={0} max={60} value={config.border.smoothing}
             onChange={(smoothing) => change({ border: { smoothing } })} />
+        </Row>
+        <Row label={t.borderHighlight} hint={t.borderHighlightHint}>
+          <Toggle label={t.borderHighlight} checked={config.border.highlight ?? true}
+            onChange={(highlight) => change({ border: { highlight } })} />
+        </Row>
+        <Row label={t.hoverNotches} hint={t.hoverNotchesHint}>
+          <Toggle label={t.hoverNotches} checked={config.border.hoverNotches ?? false}
+            onChange={(hoverNotches) => change({ border: { hoverNotches } })} />
         </Row>
       </Card>
       <Card id="scale" title={t.scale}>

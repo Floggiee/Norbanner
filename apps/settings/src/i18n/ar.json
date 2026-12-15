@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "الشعار (يفتح المشغّل)",
     "workspaces": "أسطح المكتب",
+    "desktops": "أسطح المكتب الافتراضية",
     "spacer": "مسافة",
     "activeWindow": "النافذة النشطة",
     "tray": "الرموز المخفية",
@@ -258,5 +259,12 @@
   "neonExpand": "تمدد مع الإيقاع",
   "neonExpandHint": "مقدار تمدد التوهج مع الموسيقى.",
   "neonIntensity": "السطوع",
-  "neonIntensityHint": "سطوع ضوء النيون."
+  "neonIntensityHint": "سطوع ضوء النيون.",
+  "barThickness": "السماكة",
+  "barDesktops": "مبدّل أسطح المكتب الافتراضية",
+  "barDesktopsHint": "مؤشر بنمط GNOME في الشريط للتبديل بين أسطح المكتب الافتراضية.",
+  "borderHighlight": "إبراز الحدود",
+  "borderHighlightHint": "خط ملون رفيع على الحافة الداخلية للإطار واللوحات.",
+  "hoverNotches": "نتوءات التمرير",
+  "hoverNotchesHint": "ألسنة صغيرة بارزة على الحافتين العلوية واليمنى تشير إلى موضع فتح اللوحات عند التمرير."
 }

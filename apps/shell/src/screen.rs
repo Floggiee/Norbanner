@@ -247,6 +247,11 @@ pub struct Screen {
     /// The session bubble was opened by a click or a shortcut: it stays
     /// when the pointer leaves it.
     pub session_pinned: bool,
+    /// The volume mixer was opened from the bar's audio icon (pinned beside
+    /// the bar instead of attached to the right-edge OSD).
+    pub mixer_pinned: bool,
+    /// Keeps the mixer anchored to the bar while its close animation finishes.
+    pub mixer_from_bar: bool,
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
@@ -279,7 +284,15 @@ pub struct Screen {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub struct NotchPlacement {
+    pub hit: Rect,
+    pub pill: Rect,
+    pub alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Placements {
+    pub inner: Rect,
     pub dashboard: Placement,
     pub launcher: Placement,
     pub session: Placement,
@@ -296,6 +309,8 @@ pub struct Placements {
     pub dashboard_open: Rect,
     pub osd_open: Rect,
     pub mixer_open: Rect,
+    pub dashboard_notch: Option<NotchPlacement>,
+    pub osd_notch: Option<NotchPlacement>,
     pub bar_width: f32,
     pub border: f32,
     pub size: (f32, f32),
@@ -367,6 +382,8 @@ impl Screen {
             window_app: None,
             dashboard_pinned: false,
             session_pinned: false,
+            mixer_pinned: false,
+            mixer_from_bar: false,
             covered: false,
             bar_state: BarState::default(),
             dash_state: DashState::default(),
@@ -447,6 +464,7 @@ impl Screen {
             self.session.set(false, anim_scale, now);
             self.osd.set(false, anim_scale, now);
             self.mixer.set(false, anim_scale, now);
+            self.mixer_pinned = false;
             self.lyrics.set(false, anim_scale, now);
             self.tray.set(false, anim_scale, now);
             self.update.set(false, anim_scale, now);
@@ -668,27 +686,93 @@ impl Screen {
             (osd_left - osd_inner.x).max(0.0),
             osd_inner.h,
         );
-        let mixer_place = place(
-            mixer_inner,
-            Edge::Right,
-            center_y,
-            mw,
-            mh,
-            self.mixer.progress(now),
-            radius,
-            k,
-        );
-        self.placements = Placements {
-            dashboard: {
-                let edge = Edge::from(config.dashboard.side);
-                let along = match edge {
-                    Edge::Top | Edge::Bottom => center_x,
-                    Edge::Left | Edge::Right => center_y,
+        let mixer_progress = self.mixer.progress(now);
+        self.mixer_from_bar =
+            next_mixer_from_bar(self.mixer_from_bar, self.mixer.wanted, mixer_progress);
+        let mixer_place = if self.mixer_pinned || self.mixer_from_bar {
+            let along = hug_along(
+                self.bar_state.audio.map_or(center_along, along_of),
+                across(mh, mw),
+            );
+            melt_into_frame(
+                place(inner, bar_edge, along, mw, mh, mixer_progress, radius, k),
+                inner,
+            )
+        } else {
+            place(
+                mixer_inner,
+                Edge::Right,
+                center_y,
+                mw,
+                mh,
+                mixer_progress,
+                radius,
+                k,
+            )
+        };
+        let dash_edge = Edge::from(config.dashboard.side);
+        let dash_along = match dash_edge {
+            Edge::Top | Edge::Bottom => center_x,
+            Edge::Left | Edge::Right => center_y,
+        };
+        let dash_shared = matches!(dash_edge, Edge::Top) && self.top_shared;
+        let dash_notch_vis = if config.border.hover_notches
+            && config.dashboard.enabled
+            && config.dashboard.show_on_hover
+            && !dash_shared
+        {
+            let lyrics_fade = if matches!(dash_edge, Edge::Top) {
+                (1.0 - self.lyrics.progress(now) * 2.5).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            (1.0 - fs)
+                * (1.0 - self.dashboard.progress(now) * 2.5).clamp(0.0, 1.0)
+                * (1.0 - self.launcher.progress(now) * 2.5).clamp(0.0, 1.0)
+                * lyrics_fade
+        } else {
+            0.0
+        };
+        let dash_notch = (dash_notch_vis > 0.05).then(|| {
+            notch_for(
+                inner,
+                dash_edge,
+                dash_along,
+                76.0,
+                8.0 * dash_notch_vis,
+                dash_notch_vis,
+            )
+        });
+
+        let osd_notch_vis =
+            if config.border.hover_notches && config.osd.enabled && !self.right_shared {
+                let session_fade = if session_right {
+                    (1.0 - session_p * 2.5).clamp(0.0, 1.0)
+                } else {
+                    1.0
                 };
+                (1.0 - fs) * (1.0 - self.osd.progress(now) * 2.5).clamp(0.0, 1.0) * session_fade
+            } else {
+                0.0
+            };
+        let osd_notch = (osd_notch_vis > 0.05).then(|| {
+            notch_for(
+                inner,
+                Edge::Right,
+                center_y,
+                58.0,
+                8.0 * osd_notch_vis,
+                osd_notch_vis,
+            )
+        });
+
+        self.placements = Placements {
+            inner,
+            dashboard: {
                 place(
                     inner,
-                    edge,
-                    along,
+                    dash_edge,
+                    dash_along,
                     dw,
                     dh,
                     self.dashboard.progress(now),
@@ -863,11 +947,13 @@ impl Screen {
             },
             osd_open: Rect::new(inner.right() - ow, center_y - oh / 2.0, ow, oh),
             mixer_open: Rect::new(inner.right() - ow - mw, center_y - mh / 2.0, mw, mh),
+            dashboard_notch: dash_notch.map(|(_, placement)| placement),
+            osd_notch: osd_notch.map(|(_, placement)| placement),
             bar_width: bar_w,
             border,
             size: (w, h),
         };
-        let blobs: Vec<Blob> = [
+        let mut blobs: Vec<Blob> = [
             self.placements.dashboard,
             self.placements.launcher,
             self.placements.session,
@@ -883,9 +969,16 @@ impl Screen {
         .iter()
         .filter_map(|p| p.blob)
         .collect();
+        if let Some((blob, _)) = dash_notch {
+            blobs.push(blob);
+        }
+        if let Some((blob, _)) = osd_notch {
+            blobs.push(blob);
+        }
+        let sdf_inner = sdf_hole(inner, config.bar.side, bar_w, border);
         self.scene = Scene {
             screen: Rect::new(0.0, 0.0, w, h),
-            inner,
+            inner: sdf_inner,
             inner_radius: config.border.rounding * (1.0 - fs),
             smoothing: k,
             blobs,
@@ -974,7 +1067,7 @@ impl Screen {
             tint: 0.6,
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
-            outline: if is_dark(palette) {
+            outline: if config.border.highlight && is_dark(palette) {
                 palette.outline_variant.with_alpha(1.0 - fs)
             } else {
                 palette.outline_variant.with_alpha(0.0)
@@ -986,19 +1079,19 @@ impl Screen {
         };
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
+        let placements = self.placements;
         let mut blob_scene = blob_scene;
         if let Some(light) = crate::modules::neon::light(config, state, now)
-            && self.scene.inner.w > 0.0
+            && placements.inner.w > 0.0
         {
             blob_scene.neon = light.colour;
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
-        let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
         let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
-        let scene_inner = self.scene.inner;
+        let scene_inner = placements.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
@@ -1089,6 +1182,20 @@ impl Screen {
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);
             });
+            // Subtle grabber pills inside the hover notches.
+            for notch in [placements.dashboard_notch, placements.osd_notch]
+                .into_iter()
+                .flatten()
+            {
+                let hovered = pointer.is_some_and(|(x, y)| notch.hit.contains(x, y));
+                let colour = if hovered {
+                    palette.primary.with_alpha(0.9 * notch.alpha)
+                } else {
+                    palette.on_surface_variant.with_alpha(0.55 * notch.alpha)
+                };
+                let radius = notch.pill.w.min(notch.pill.h) / 2.0;
+                ui.p.rect(notch.pill, radius, colour);
+            }
             // The charger's notice, in the lower right corner of the main
             // screen.
             if primary {
@@ -1110,6 +1217,139 @@ impl Screen {
             .iter()
             .rev()
             .find(|h| h.rect.contains(x, y) && want(&h.kind))
+    }
+}
+
+/// Keeps the mixer anchored to the bar while its close animation finishes.
+fn next_mixer_from_bar(from_bar: bool, wanted: bool, progress: f32) -> bool {
+    from_bar && (wanted || progress > 0.001)
+}
+
+/// Expands `inner` outward along any edge whose frame thickness is 0 so the
+/// SDF draws no frame, shadow, outline, or corner rounding on that edge.
+fn sdf_hole(inner: Rect, bar_side: Side, bar_w: f32, border: f32) -> Rect {
+    const NO_FRAME_PAD: f32 = 500.0;
+    let thickness = |side: Side| if bar_side == side { bar_w } else { border };
+    let pad_left = if thickness(Side::Left) <= 0.001 {
+        NO_FRAME_PAD
+    } else {
+        0.0
+    };
+    let pad_top = if thickness(Side::Top) <= 0.001 {
+        NO_FRAME_PAD
+    } else {
+        0.0
+    };
+    let pad_right = if thickness(Side::Right) <= 0.001 {
+        NO_FRAME_PAD
+    } else {
+        0.0
+    };
+    let pad_bottom = if thickness(Side::Bottom) <= 0.001 {
+        NO_FRAME_PAD
+    } else {
+        0.0
+    };
+    Rect::new(
+        inner.x - pad_left,
+        inner.y - pad_top,
+        inner.w + pad_left + pad_right,
+        inner.h + pad_top + pad_bottom,
+    )
+}
+
+/// Computes a small protruding hover notch on `edge` of `inner`, centred at `along`.
+fn notch_for(
+    inner: Rect,
+    edge: Edge,
+    along: f32,
+    length: f32,
+    depth: f32,
+    alpha: f32,
+) -> (Blob, NotchPlacement) {
+    const REACH: f32 = 28.0;
+    const RADIUS: f32 = 8.0;
+    match edge {
+        Edge::Top => {
+            let x = (along - length / 2.0).clamp(inner.x, (inner.right() - length).max(inner.x));
+            let blob = Blob {
+                rect: Rect::new(x, inner.y - REACH, length, REACH + depth),
+                radius: RADIUS,
+            };
+            let hit = Rect::new(
+                x - 6.0,
+                (inner.y - 6.0).max(0.0),
+                length + 12.0,
+                depth + 10.0,
+            );
+            let pill = Rect::new(
+                x + (length - 28.0) / 2.0,
+                inner.y + depth * 0.45 - 1.25,
+                28.0,
+                2.5,
+            );
+            (blob, NotchPlacement { hit, pill, alpha })
+        }
+        Edge::Bottom => {
+            let x = (along - length / 2.0).clamp(inner.x, (inner.right() - length).max(inner.x));
+            let blob = Blob {
+                rect: Rect::new(x, inner.bottom() - depth, length, depth + REACH),
+                radius: RADIUS,
+            };
+            let hit = Rect::new(
+                x - 6.0,
+                inner.bottom() - depth - 4.0,
+                length + 12.0,
+                depth + 10.0,
+            );
+            let pill = Rect::new(
+                x + (length - 28.0) / 2.0,
+                inner.bottom() - depth * 0.45 - 1.25,
+                28.0,
+                2.5,
+            );
+            (blob, NotchPlacement { hit, pill, alpha })
+        }
+        Edge::Right => {
+            let y = (along - length / 2.0).clamp(inner.y, (inner.bottom() - length).max(inner.y));
+            let blob = Blob {
+                rect: Rect::new(inner.right() - depth, y, depth + REACH, length),
+                radius: RADIUS,
+            };
+            let hit = Rect::new(
+                inner.right() - depth - 4.0,
+                y - 6.0,
+                depth + 10.0,
+                length + 12.0,
+            );
+            let pill = Rect::new(
+                inner.right() - depth * 0.45 - 1.25,
+                y + (length - 24.0) / 2.0,
+                2.5,
+                24.0,
+            );
+            (blob, NotchPlacement { hit, pill, alpha })
+        }
+        Edge::Left => {
+            let y = (along - length / 2.0).clamp(inner.y, (inner.bottom() - length).max(inner.y));
+            let blob = Blob {
+                rect: Rect::new(inner.x - REACH, y, REACH + depth, length),
+                radius: RADIUS,
+            };
+            let hit = Rect::new(
+                (inner.x - 6.0).max(0.0),
+                y - 6.0,
+                depth + 10.0,
+                length + 12.0,
+            );
+            let pill = Rect::new(
+                inner.x + depth * 0.45 - 1.25,
+                y + (length - 24.0) / 2.0,
+                2.5,
+                24.0,
+            );
+            (blob, NotchPlacement { hit, pill, alpha })
+        }
     }
 }
 
@@ -1206,5 +1446,46 @@ mod tests {
         assert_eq!(hug_range(0.0, 100.0, 98.0, 20.0, 10.0), 90.0);
         // A bubble bigger than the axis is centred.
         assert_eq!(hug_range(0.0, 100.0, 50.0, 200.0, 10.0), 50.0);
+    }
+
+    #[test]
+    fn zero_border_leaves_only_the_bar_solid() {
+        let inner = Rect::new(60.0, 0.0, 1860.0, 1080.0);
+        let hole = sdf_hole(inner, Side::Left, 60.0, 0.0);
+        let scene = Scene {
+            screen: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            inner: hole,
+            inner_radius: 25.0,
+            smoothing: 20.0,
+            blobs: Vec::new(),
+        };
+        assert!(scene.contains(30.0, 540.0));
+        assert!(!scene.contains(500.0, 0.0));
+        assert!(!scene.contains(1919.9, 540.0));
+        assert!(!scene.contains(500.0, 1079.9));
+        assert!(scene.distance(500.0, 0.0) >= 400.0);
+    }
+
+    #[test]
+    fn zero_border_with_hidden_bar_is_fully_click_through() {
+        let inner = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let hole = sdf_hole(inner, Side::Left, 0.0, 0.0);
+        let scene = Scene {
+            screen: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            inner: hole,
+            inner_radius: 25.0,
+            smoothing: 20.0,
+            blobs: Vec::new(),
+        };
+        assert!(!scene.contains(0.0, 0.0));
+        assert!(!scene.contains(1919.9, 1079.9));
+    }
+
+    #[test]
+    fn bar_mixer_stays_anchored_to_bar_while_closing() {
+        assert!(next_mixer_from_bar(true, true, 1.0));
+        assert!(next_mixer_from_bar(true, false, 0.4));
+        assert!(!next_mixer_from_bar(true, false, 0.001));
+        assert!(!next_mixer_from_bar(false, true, 1.0));
     }
 }

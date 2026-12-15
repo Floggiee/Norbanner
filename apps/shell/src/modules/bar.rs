@@ -31,10 +31,15 @@ pub struct BarState {
     /// island; it slides between tiles.
     selector: Anim,
     selector_shown: bool,
+    /// Active desktop index animation for the GNOME-style desktop switcher.
+    desktop_pill: Anim,
+    desktop_pill_init: bool,
     /// The current workspace's app tiles last frame, for the windows panel.
     pub app_tiles: Vec<(Rect, crate::state::DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
     pub tray: Option<Rect>,
+    /// The audio icon last frame, for the bar-opened volume mixer.
+    pub audio: Option<Rect>,
     /// The network icon last frame, for the Wi-Fi panel.
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
@@ -51,8 +56,11 @@ impl Default for BarState {
         Self {
             selector: Anim::new(0.0),
             selector_shown: false,
+            desktop_pill: Anim::new(0.0),
+            desktop_pill_init: false,
             app_tiles: Vec::new(),
             tray: None,
+            audio: None,
             network: None,
             bluetooth: None,
             battery: None,
@@ -63,7 +71,7 @@ impl Default for BarState {
 
 impl BarState {
     pub fn animating(&self, now: Instant) -> bool {
-        self.selector.animating(now)
+        self.selector.animating(now) || self.desktop_pill.animating(now)
     }
 }
 
@@ -75,6 +83,7 @@ pub fn width(ui_inner: f32, border: f32, padding_small: f32) -> f32 {
 enum Entry {
     Logo,
     Workspaces,
+    Desktops,
     Spacer,
     ActiveWindow,
     Tray,
@@ -89,6 +98,7 @@ fn entry(id: &str) -> Option<Entry> {
     Some(match id {
         "logo" => Entry::Logo,
         "workspaces" => Entry::Workspaces,
+        "desktops" => Entry::Desktops,
         "spacer" => Entry::Spacer,
         "activeWindow" => Entry::ActiveWindow,
         "tray" => Entry::Tray,
@@ -200,6 +210,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
+                Entry::Desktops => Some(desktops_height(ui)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
@@ -280,6 +291,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
 
     state.app_tiles.clear();
     state.tray = None;
+    state.audio = None;
     state.network = None;
     state.bluetooth = None;
     state.battery = None;
@@ -300,6 +312,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         match entry {
             Entry::Logo => logo(ui, rect),
             Entry::Workspaces => workspaces(ui, rect, state, fit, along),
+            Entry::Desktops => desktops(ui, rect, state, along),
             Entry::Spacer => {}
             Entry::ActiveWindow => active_window(ui, rect, along),
             Entry::Tray => {
@@ -596,6 +609,123 @@ fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
         return 0.0;
     }
     groups.iter().sum::<f32>() + group_gap(t) * (groups.len() - 1) as f32 + t.padding.small * 2.0
+}
+
+/// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
+fn desktop_metrics(t: &crate::tokens::Tokens, count: usize) -> (f32, f32, f32, f32, bool) {
+    let dot = (t.icon.small * 0.42).clamp(6.0, 10.0);
+    let active_len = dot * 2.8;
+    let gap = t.spacing.extra_small.max(4.0);
+    let show_add = count < 20;
+    let add_len = dot * 1.4;
+    (dot, active_len, gap, add_len, show_add)
+}
+
+fn desktops_height(ui: &Ui) -> f32 {
+    let t = ui.t;
+    let count = ui.state.desktops.list.len().max(1);
+    let (dot, active_len, gap, add_len, show_add) = desktop_metrics(t, count);
+    let slots = count + usize::from(show_add);
+    t.padding.small * 2.0
+        + (count - 1) as f32 * dot
+        + active_len
+        + if show_add { add_len } else { 0.0 }
+        + gap * slots.saturating_sub(1) as f32
+}
+
+/// GNOME-style pill switcher for Windows virtual desktops: dots for inactive
+/// desktops, an elongated gradient pill for the active one, and a `+` button
+/// to add a new desktop.
+fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let (a, b) = accents(ui);
+    ui.p.rect(rect, t.full, ui.layer);
+    if ui.config.bar.scroll_actions.workspaces {
+        ui.scroll(rect, Action::StepDesktop(0));
+    }
+
+    let count = ui.state.desktops.list.len().max(1);
+    let current = ui.state.desktops.current.min(count - 1);
+    let target = current as f32;
+    if !state.desktop_pill_init {
+        state.desktop_pill.snap(target);
+        state.desktop_pill_init = true;
+    } else {
+        state.desktop_pill.set(
+            target,
+            Curve::ExpressiveFastSpatial,
+            ui.config.appearance.anim(),
+            ui.now,
+        );
+    }
+    let active_pos = state
+        .desktop_pill
+        .value(ui.now)
+        .clamp(0.0, (count - 1) as f32);
+
+    let (dot, active_len, gap, add_len, show_add) = desktop_metrics(&t, count);
+    let (cross_start, cross_len) = along.cross(rect);
+    let cross_mid = cross_start + cross_len / 2.0;
+    let mut pos = along.span(rect).0 + t.padding.small;
+
+    for i in 0..count {
+        let weight = (1.0 - (active_pos - i as f32).abs()).clamp(0.0, 1.0);
+        let len = dot + (active_len - dot) * weight;
+        let hit = along.rect((pos - gap * 0.5, len + gap), (cross_start, cross_len));
+        ui.click(hit, Action::GoToDesktop(i));
+        let hovered = ui.hovered(hit);
+
+        let has_windows = ui
+            .state
+            .desktop_apps
+            .get(i)
+            .is_some_and(|apps| apps.iter().any(|app| !app.windows.is_empty()));
+        let thick = if hovered && i != current {
+            dot * 1.2
+        } else {
+            dot
+        };
+        let pill = along.rect((pos, len), (cross_mid - thick / 2.0, thick));
+        let radius = thick / 2.0;
+        let base_alpha = if hovered {
+            0.85
+        } else if has_windows {
+            0.65
+        } else {
+            0.35
+        };
+        ui.p.rect(pill, radius, pal.on_surface_variant.with_alpha(base_alpha));
+        if weight > 0.01 {
+            if hovered && i == current {
+                ui.p.glow(pill, radius, a.with_alpha(0.45 * weight), 6.0);
+            }
+            ui.p.faded(weight, |p| {
+                p.rect_gradient(pill, radius, a, b);
+            });
+        }
+        pos += len + gap;
+    }
+
+    if show_add {
+        let hit = along.rect((pos - gap * 0.5, add_len + gap), (cross_start, cross_len));
+        ui.click(hit, Action::GoToDesktop(count));
+        let hovered = ui.hovered(hit);
+        let add_rect = along.rect((pos, add_len), (cross_mid - add_len / 2.0, add_len));
+        let (ax, ay) = add_rect.center();
+        if hovered {
+            ui.p.circle(ax, ay, add_len * 0.65, pal.on_surface.with_alpha(0.1));
+        }
+        ui.p.icon(
+            icons::ADD,
+            ax,
+            ay,
+            dot * 1.45,
+            1.0,
+            pal.on_surface_variant
+                .with_alpha(if hovered { 0.95 } else { 0.45 }),
+        );
+    }
 }
 
 /// Space between two workspaces' apps, with a divider in it.
@@ -1161,7 +1291,8 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                     .volume
                     .map_or((0.0, true), |v| (f32::from(v.percent) / 100.0, v.muted));
                 ui.p.icon(volume_icon(percent, muted), cx, cy, t.icon.small, 1.0, a);
-                ui.click(cell, Action::ToggleMute);
+                state.audio = Some(cell);
+                ui.click(cell, Action::ToggleBarMixer);
             }
             Status::Microphone => {
                 ui.p.icon(icons::MIC, cx, cy, t.icon.small, 1.0, a);

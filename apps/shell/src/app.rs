@@ -417,12 +417,30 @@ fn wallpaper_result_is_current(current: u64, received: u64) -> bool {
     current == received
 }
 
-fn battery_click_outside(
+fn bar_audio_enabled(config: &Config) -> bool {
+    config
+        .bar
+        .entries
+        .iter()
+        .any(|e| e.enabled && e.id == "statusIcons")
+        && config
+            .bar
+            .status_icons
+            .iter()
+            .any(|e| e.enabled && e.id == "audio")
+}
+
+fn should_poll_mixer(config: &Config, mixer_open: bool) -> bool {
+    (config.osd.enabled && config.osd.enable_mixer) || bar_audio_enabled(config) || mixer_open
+}
+
+fn click_outside(
     content: norbanner_core::geom::Rect,
     point: (f32, f32),
     action: Option<&Action>,
+    toggle: &Action,
 ) -> bool {
-    !content.contains(point.0, point.1) && action != Some(&Action::ToggleBattery)
+    !content.contains(point.0, point.1) && action != Some(toggle)
 }
 
 /// Whether a full-screen app (a game, a presentation) is in front: the
@@ -1788,11 +1806,15 @@ impl App {
     /// while the volume slider shows, every six seconds otherwise (so they
     /// are ready when it opens).
     fn mixer_tick(&mut self) {
-        if !self.config.osd.enabled || !self.config.osd.enable_mixer || self.mixer_pending {
+        let mixer_open = self.screens.iter().any(|s| s.mixer.wanted);
+        if !should_poll_mixer(&self.config, mixer_open) {
+            return;
+        }
+        if self.mixer_pending {
             return;
         }
         let now = Instant::now();
-        let shown = self.screens.iter().any(|s| s.osd.wanted);
+        let shown = self.screens.iter().any(|s| s.osd.wanted || s.mixer.wanted);
         let every = Duration::from_millis(if shown { 1500 } else { 6000 });
         if self
             .mixer_asked
@@ -2543,6 +2565,10 @@ impl App {
         if launcher {
             screen.session.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            if screen.mixer_pinned {
+                screen.mixer.set(false, scale, now);
+                screen.mixer_pinned = false;
+            }
             screen
                 .dash_state
                 .select(crate::modules::dashboard::Page::Dashboard, now);
@@ -2570,6 +2596,7 @@ impl App {
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
             screen.mixer.set(false, scale, now);
+            screen.mixer_pinned = false;
             screen.session.set(true, scale, now);
             screen.session_pinned = true;
             self.session.focused = 0;
@@ -2602,6 +2629,10 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            if screen.mixer_pinned {
+                screen.mixer.set(false, scale, now);
+                screen.mixer_pinned = false;
+            }
             screen
                 .dash_state
                 .select(crate::modules::dashboard::Page::Dashboard, now);
@@ -2703,6 +2734,39 @@ impl App {
         self.keyboard = Some(id);
         take_focus(hwnd);
         self.bluetooth_work(|| None, true);
+    }
+
+    /// Opens the volume mixer beside the bar's audio icon (pinned, takes Esc/focus),
+    /// or closes it.
+    fn toggle_bar_mixer(&mut self) {
+        if self
+            .screens
+            .iter()
+            .any(|s| s.mixer.wanted && s.mixer_pinned)
+        {
+            self.close_keyboard_drawers();
+            return;
+        }
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        self.close_keyboard_drawers();
+        let (scale, now) = (self.config.appearance.anim(), Instant::now());
+        let screen = &mut self.screens[i];
+        screen.mixer_pinned = true;
+        screen.mixer_from_bar = true;
+        screen.mixer.set(true, scale, now);
+        screen.set_activatable(true);
+        screen.dirty = true;
+        let (hwnd, id) = (screen.hwnd, screen.id());
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) {
+            self.previous_front = front;
+        }
+        self.keyboard = Some(id);
+        take_focus(hwnd);
+        self.mixer_asked = None;
+        self.mixer_tick();
     }
 
     /// Runs `job` (a Bluetooth change), then a quick look at the paired
@@ -3096,6 +3160,16 @@ impl App {
         }
     }
 
+    fn show_osd_unless_bar_mixer(&mut self) {
+        if self
+            .pointer_screen()
+            .is_some_and(|i| self.screens[i].mixer.wanted && self.screens[i].mixer_pinned)
+        {
+            return;
+        }
+        self.show_osd();
+    }
+
     fn show_osd(&mut self) {
         if !self.config.osd.enabled {
             return;
@@ -3270,6 +3344,7 @@ impl App {
             }
             Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
             Action::StepDesktop(delta) => desktops::step(delta),
+            Action::GoToDesktop(index) => desktops::go_to(index),
             Action::Media(control) => {
                 if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
                     watch.send(track, control);
@@ -3390,7 +3465,11 @@ impl App {
                 // opens it too, on the screen under the pointer, closing a
                 // panel it would cover.
                 if self.screens.iter().any(|s| {
-                    s.wifi.wanted || s.bluetooth.wanted || s.battery.wanted || s.launcher.wanted
+                    s.wifi.wanted
+                        || s.bluetooth.wanted
+                        || s.battery.wanted
+                        || (s.mixer.wanted && s.mixer_pinned)
+                        || s.launcher.wanted
                 }) {
                     self.close_keyboard_drawers();
                 }
@@ -3426,7 +3505,7 @@ impl App {
                     }
                     norbanner_shell::mixer::set_level(&app.path, app.level);
                 }
-                self.show_osd();
+                self.show_osd_unless_bar_mixer();
                 self.mark_all_dirty();
             }
             Action::SetAudioDevice(id) => {
@@ -3453,7 +3532,7 @@ impl App {
                 }
                 // Fresh lists and levels for the new device.
                 self.mixer_asked = None;
-                self.show_osd();
+                self.show_osd_unless_bar_mixer();
                 self.mark_all_dirty();
             }
             Action::ToggleMicTest => {
@@ -3462,7 +3541,7 @@ impl App {
                     None => Some(norbanner_shell::audio_devices::MicTest::start()),
                 };
                 self.state.mic_level = self.mic_test.as_ref().map(|_| 0.0);
-                self.show_osd();
+                self.show_osd_unless_bar_mixer();
                 self.mark_all_dirty();
             }
             Action::OpenSpatialSound => {
@@ -3474,7 +3553,7 @@ impl App {
                 {
                     app.muted = muted;
                 }
-                self.show_osd();
+                self.show_osd_unless_bar_mixer();
                 self.mark_all_dirty();
             }
             Action::ToggleWifi => self.toggle_wifi(),
@@ -3633,16 +3712,22 @@ impl App {
                 }
             }
             Action::ToggleMixer => {
+                if self.screens.iter().any(|s| s.mixer_pinned) {
+                    self.close_keyboard_drawers();
+                }
                 let (scale, now) = (self.config.appearance.anim(), Instant::now());
                 if let Some(i) = self.pointer_screen() {
                     let screen = &mut self.screens[i];
                     let open = !screen.mixer.wanted;
+                    screen.mixer_pinned = false;
+                    screen.mixer_from_bar = false;
                     screen.mixer.set(open, scale, now);
                     screen.dirty = true;
                 }
                 // Fresh levels as it opens.
                 self.mixer_asked = None;
             }
+            Action::ToggleBarMixer => self.toggle_bar_mixer(),
             Action::OpenSettings => {
                 self.close_keyboard_drawers();
                 if !self.config.launcher.settings_seen {
@@ -3898,7 +3983,9 @@ impl App {
                 self.mark_all_dirty();
             }
         }
-        if let Some(i) = self.pointer_screen() {
+        if let Some(i) = self.pointer_screen()
+            && !self.screens[i].mixer_pinned
+        {
             let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
             self.screens[i].osd_state.until = Some(Instant::now() + delay);
         }
@@ -3943,7 +4030,11 @@ impl App {
             ["osd", "show"] => self.show_osd(),
             ["osd", "mixer"] => {
                 self.show_osd();
-                if !self.screens.iter().any(|s| s.mixer.wanted) {
+                if !self
+                    .screens
+                    .iter()
+                    .any(|s| s.mixer.wanted && !s.mixer_pinned)
+                {
                     self.perform(Action::ToggleMixer);
                 }
             }
@@ -4083,7 +4174,7 @@ impl App {
                 };
                 let (lx, ly) = self.screens[i].to_logical(x, y);
                 let screen = &mut self.screens[i];
-                screen.drag = None;
+                let was_dragging = screen.drag.take().is_some();
                 let pressed = screen.pressed.take();
                 screen.dirty = true;
                 // A pinned app dropped in its new place: the order is kept.
@@ -4102,14 +4193,28 @@ impl App {
                         HitKind::Click(action) => Some(action.clone()),
                         _ => None,
                     });
-                let battery_outside = screen.battery.wanted
-                    && battery_click_outside(
+                let battery_outside = !was_dragging
+                    && screen.battery.wanted
+                    && click_outside(
                         screen.placements.battery.content,
                         (lx, ly),
                         released.as_ref(),
+                        &Action::ToggleBattery,
+                    );
+                let mixer_outside = !was_dragging
+                    && screen.mixer.wanted
+                    && screen.mixer_pinned
+                    && click_outside(
+                        screen.placements.mixer.content,
+                        (lx, ly),
+                        released.as_ref(),
+                        &Action::ToggleBarMixer,
                     );
                 if battery_outside {
                     self.close_battery();
+                }
+                if mixer_outside {
+                    self.close_keyboard_drawers();
                 }
                 if let (Some(pressed), Some(released)) = (pressed, released)
                     && pressed == released
@@ -4464,6 +4569,16 @@ impl App {
             if self.state.bt_panel.selected.take().is_none() {
                 self.close_keyboard_drawers();
             }
+            self.mark_all_dirty();
+            return;
+        }
+        if self
+            .screens
+            .iter()
+            .any(|s| s.mixer.wanted && s.mixer_pinned)
+            && vk == VK_ESCAPE
+        {
+            self.close_keyboard_drawers();
             self.mark_all_dirty();
             return;
         }
@@ -5070,8 +5185,9 @@ impl App {
             if screen.is_fullscreen {
                 continue;
             }
-            // Dashboard: the edge it opens from, and the drawer itself.
+            // Dashboard: the edge it opens from, the hover notch, and the drawer itself.
             if config.dashboard.enabled && config.dashboard.show_on_hover {
+                let (w, h) = p.size;
                 let edge = Edge::from(config.dashboard.side);
                 let open = p.dashboard_open;
                 let open_len = match edge {
@@ -5091,31 +5207,35 @@ impl App {
                 // top edge knows whether another monitor shares it.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
                 let reachable = (screen.dashboard.wanted || !shared) && !screen.launcher.wanted;
+                let over_notch = p
+                    .dashboard_notch
+                    .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
                 // The strip hugs the drawer's own edge of the hole, so it
                 // stays outside the bar when they share a side.
                 let inside = reachable
-                    && pointer.is_some_and(|(x, y)| match edge {
-                        Edge::Top => {
-                            x >= open.x - rounding
-                                && x <= open.right() + rounding
-                                && y < open.y.max(3.0) + shown
-                        }
-                        Edge::Bottom => {
-                            x >= open.x - rounding
-                                && x <= open.right() + rounding
-                                && y > open.bottom() - shown
-                        }
-                        Edge::Left => {
-                            y >= open.y - rounding
-                                && y <= open.bottom() + rounding
-                                && x < open.x.max(3.0) + shown
-                        }
-                        Edge::Right => {
-                            y >= open.y - rounding
-                                && y <= open.bottom() + rounding
-                                && x > open.right() - shown
-                        }
-                    });
+                    && (over_notch
+                        || pointer.is_some_and(|(x, y)| match edge {
+                            Edge::Top => {
+                                x >= open.x - rounding
+                                    && x <= open.right() + rounding
+                                    && y < open.y.max(3.0) + shown
+                            }
+                            Edge::Bottom => {
+                                x >= open.x - rounding
+                                    && x <= open.right() + rounding
+                                    && y > open.bottom().min(h - 3.0) - shown
+                            }
+                            Edge::Left => {
+                                y >= open.y - rounding
+                                    && y <= open.bottom() + rounding
+                                    && x < open.x.max(3.0) + shown
+                            }
+                            Edge::Right => {
+                                y >= open.y - rounding
+                                    && y <= open.bottom() + rounding
+                                    && x > open.right().min(w - 3.0) - shown
+                            }
+                        }));
                 if screen.dashboard_pinned {
                     if inside {
                         screen.dashboard_pinned = false;
@@ -5133,24 +5253,28 @@ impl App {
                     }
                 }
             }
-            // OSD: the right edge beside it, the drawer itself, or a recent
-            // volume change.
+            // OSD: the right edge beside it, the hover notch, the drawer itself,
+            // or a recent volume change.
             if config.osd.enabled {
                 let (w, _) = p.size;
                 let open = p.osd_open;
                 let shown = if screen.osd.wanted { open.w } else { 0.0 };
                 let reachable = screen.osd.wanted || !screen.right_shared;
-                // With the mixer out, its bubble counts as part of the OSD.
+                // With the mixer out from the OSD, its bubble counts as part of the OSD.
                 let mix = p.mixer_open;
-                let mixing = screen.mixer.wanted;
+                let mixing = screen.mixer.wanted && !screen.mixer_pinned;
+                let over_notch = p
+                    .osd_notch
+                    .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
                 let hovered = reachable
-                    && pointer.is_some_and(|(x, y)| {
-                        (x > w - p.border.max(3.0) - shown && y >= open.y && y <= open.bottom())
-                            || (mixing
-                                && x >= mix.x - 8.0
-                                && y >= mix.y - 8.0
-                                && y <= mix.bottom() + 8.0)
-                    });
+                    && (over_notch
+                        || pointer.is_some_and(|(x, y)| {
+                            (x > w - p.border.max(3.0) - shown && y >= open.y && y <= open.bottom())
+                                || (mixing
+                                    && x >= mix.x - 8.0
+                                    && y >= mix.y - 8.0
+                                    && y <= mix.bottom() + 8.0)
+                        }));
                 let timed = screen.osd_state.until.is_some_and(|until| now < until);
                 let dragging = screen.drag.is_some();
                 let want = hovered || timed || dragging;
@@ -5183,6 +5307,7 @@ impl App {
                 let panel_open = screen.wifi.wanted
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
+                    || (screen.mixer.wanted && screen.mixer_pinned)
                     || screen.launcher.wanted;
                 let want = (over_button || over_bubble) && !panel_open;
                 if want != screen.tray.wanted {
@@ -5683,15 +5808,49 @@ mod tests {
     }
 
     #[test]
-    fn battery_clicks_only_close_outside_the_popout() {
+    fn popout_clicks_only_close_outside_the_popout() {
         let content = norbanner_core::geom::Rect::new(100.0, 100.0, 200.0, 200.0);
-        assert!(!battery_click_outside(content, (150.0, 150.0), None));
-        assert!(battery_click_outside(content, (50.0, 50.0), None));
-        assert!(!battery_click_outside(
+        assert!(!click_outside(
+            content,
+            (150.0, 150.0),
+            None,
+            &Action::ToggleBattery
+        ));
+        assert!(click_outside(
             content,
             (50.0, 50.0),
-            Some(&Action::ToggleBattery)
+            None,
+            &Action::ToggleBattery
         ));
+        assert!(!click_outside(
+            content,
+            (50.0, 50.0),
+            Some(&Action::ToggleBattery),
+            &Action::ToggleBattery
+        ));
+        assert!(!click_outside(
+            content,
+            (50.0, 50.0),
+            Some(&Action::ToggleBarMixer),
+            &Action::ToggleBarMixer
+        ));
+    }
+
+    #[test]
+    fn mixer_polls_when_bar_audio_icon_is_enabled() {
+        let mut config = Config::default();
+        config.osd.enabled = false;
+        config.osd.enable_mixer = false;
+        assert!(!should_poll_mixer(&config, false));
+        assert!(should_poll_mixer(&config, true));
+
+        for icon in &mut config.bar.status_icons {
+            if icon.id == "audio" {
+                icon.enabled = true;
+            }
+        }
+        assert!(bar_audio_enabled(&config));
+        assert!(should_poll_mixer(&config, false));
     }
 
     #[test]

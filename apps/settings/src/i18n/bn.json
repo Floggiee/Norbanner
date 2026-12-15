@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "লোগো (লঞ্চার খোলে)",
     "workspaces": "ডেস্কটপ",
+    "desktops": "ভার্চুয়াল ডেস্কটপ",
     "spacer": "ফাঁকা স্থান",
     "activeWindow": "সক্রিয় উইন্ডো",
     "tray": "লুকানো আইকন",
@@ -258,5 +259,12 @@
   "neonExpand": "তালের সঙ্গে বিস্তার",
   "neonExpandHint": "সংগীত আভাকে কতটা বিস্তৃত করে।",
   "neonIntensity": "উজ্জ্বলতা",
-  "neonIntensityHint": "নিয়ন আলোর উজ্জ্বলতা।"
+  "neonIntensityHint": "নিয়ন আলোর উজ্জ্বলতা।",
+  "barThickness": "পুরুত্ব",
+  "barDesktops": "ভার্চুয়াল ডেস্কটপ সুইচার",
+  "barDesktopsHint": "ভার্চুয়াল ডেস্কটপ বদলানোর জন্য বারে GNOME-ধাঁচের পিল নির্দেশক।",
+  "borderHighlight": "বর্ডার হাইলাইট",
+  "borderHighlightHint": "ফ্রেম ও প্যানেলের ভেতরের কিনারায় পাতলা রঙিন রেখা।",
+  "hoverNotches": "হোভার নচ",
+  "hoverNotchesHint": "উপরের ও ডান প্রান্তে ছোট উঁচু ট্যাব যা হোভারে প্যানেল খোলার জায়গা দেখায়।"
 }

@@ -113,7 +113,7 @@ impl Tokens {
                 large: 24.0 * font,
             },
             full: 10_000.0,
-            bar_inner: 44.0 * d,
+            bar_inner: config.bar.thickness * d,
             dash_date_width: 110.0 * d,
             dash_media_width: 200.0 * d,
             dash_cover: 150.0 * d,

@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "Logo (abre o lançador)",
     "workspaces": "Áreas de trabalho",
+    "desktops": "Áreas de trabalho virtuais",
     "spacer": "Espaço",
     "activeWindow": "Janela ativa",
     "tray": "Ícones ocultos",
@@ -258,5 +259,12 @@
   "neonExpand": "Expansão no ritmo",
   "neonExpandHint": "O quanto a música faz o brilho expandir.",
   "neonIntensity": "Intensidade",
-  "neonIntensityHint": "Brilho da luz neon."
+  "neonIntensityHint": "Brilho da luz neon.",
+  "barThickness": "Espessura",
+  "barDesktops": "Alternador de áreas virtuais",
+  "barDesktopsHint": "Indicador estilo GNOME na barra para alternar entre áreas de trabalho virtuais.",
+  "borderHighlight": "Destaque da borda",
+  "borderHighlightHint": "Linha colorida fina na borda interna da moldura e dos painéis.",
+  "hoverNotches": "Entalhes ao passar o mouse",
+  "hoverNotchesHint": "Pequenas abas salientes nas bordas superior e direita indicando onde os painéis abrem ao passar o mouse."
 }

@@ -125,41 +125,44 @@ impl Exclusive {
         self.current = Some((monitor, reserve));
     }
 
-    /// Registers (or moves) the four edge AppBars, so Explorer's own
-    /// recomputing of the work area keeps the reservation.
+    /// Registers (or moves) AppBars for edges with a non-zero reservation, so
+    /// Explorer's own recomputing of the work area keeps the reservation.
     fn reserve_edges(&mut self, monitor: RECT, reserve: Reserve, force: bool) {
-        if self.bars.is_empty() {
-            register_class();
-            for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
-                // SAFETY: A hidden, never-shown popup owned by this thread.
-                let hwnd = unsafe {
-                    CreateWindowExW(
-                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                        CLASS,
-                        w!("Norbanner edge"),
-                        WS_POPUP,
-                        0,
-                        0,
-                        0,
-                        0,
-                        None,
-                        None,
-                        GetModuleHandleW(None).ok().map(Into::into),
-                        None,
-                    )
-                };
-                let Ok(hwnd) = hwnd else { continue };
-                let appbar = AppBar::register(hwnd, WM_APPBAR);
-                self.bars.push(Bar { edge, hwnd, appbar });
+        let depth_of = |edge: Edge| match edge {
+            Edge::Left => reserve.left,
+            Edge::Top => reserve.top,
+            Edge::Right => reserve.right,
+            Edge::Bottom => reserve.bottom,
+        };
+        self.bars.retain(|bar| depth_of(bar.edge) > 0);
+        register_class();
+        for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
+            if depth_of(edge) <= 0 || self.bars.iter().any(|b| b.edge == edge) {
+                continue;
             }
+            // SAFETY: A hidden, never-shown popup owned by this thread.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    CLASS,
+                    w!("Norbanner edge"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    GetModuleHandleW(None).ok().map(Into::into),
+                    None,
+                )
+            };
+            let Ok(hwnd) = hwnd else { continue };
+            let appbar = AppBar::register(hwnd, WM_APPBAR);
+            self.bars.push(Bar { edge, hwnd, appbar });
         }
         for bar in &mut self.bars {
-            let depth = match bar.edge {
-                Edge::Left => reserve.left,
-                Edge::Top => reserve.top,
-                Edge::Right => reserve.right,
-                Edge::Bottom => reserve.bottom,
-            };
+            let depth = depth_of(bar.edge);
             if force || bar.appbar.is_none() {
                 // Explorer may have forgotten the AppBar altogether (it
                 // restarted, or reset its list): asking for a position
@@ -168,7 +171,7 @@ impl Exclusive {
                 bar.appbar = AppBar::register(bar.hwnd, WM_APPBAR);
             }
             if let Some(appbar) = &mut bar.appbar {
-                appbar.reserve(bar.edge, monitor, depth.max(1));
+                appbar.reserve(bar.edge, monitor, depth);
             }
         }
     }

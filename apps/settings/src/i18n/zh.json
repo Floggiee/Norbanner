@@ -59,6 +59,7 @@
   "entryNames": {
     "logo": "标志（打开启动器）",
     "workspaces": "桌面",
+    "desktops": "虚拟桌面切换器",
     "spacer": "间隔",
     "activeWindow": "活动窗口",
     "tray": "隐藏的图标",
@@ -258,5 +259,12 @@
   "neonExpand": "节奏扩张",
   "neonExpandHint": "音乐让光晕扩张的程度。",
   "neonIntensity": "亮度",
-  "neonIntensityHint": "霓虹灯光的亮度。"
+  "neonIntensityHint": "霓虹灯光的亮度。",
+  "barThickness": "粗细",
+  "barDesktops": "虚拟桌面切换器",
+  "barDesktopsHint": "栏中 GNOME 风格的胶囊指示器，用于切换虚拟桌面。",
+  "borderHighlight": "边框高亮",
+  "borderHighlightHint": "边框和面板内边缘的细彩色线条。",
+  "hoverNotches": "悬停提示凸起",
+  "hoverNotchesHint": "顶部和右边缘的小凸起，提示悬停可打开面板的位置。"
 }

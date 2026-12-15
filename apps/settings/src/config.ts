@@ -56,10 +56,18 @@ export interface Config {
     checkUpdates: boolean;
     autoUpdate: boolean;
   };
-  border: { thickness: number; rounding: number; smoothing: number };
+  border: {
+    thickness: number;
+    rounding: number;
+    smoothing: number;
+    highlight?: boolean;
+    hoverNotches?: boolean;
+  };
   bar: {
     /** The screen edge the bar sits on. */
     side: "left" | "right" | "top" | "bottom";
+    /** Inner thickness of the bar in logical pixels. */
+    thickness?: number;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     persistent: boolean;

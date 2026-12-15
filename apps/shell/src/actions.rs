@@ -51,6 +51,8 @@ pub enum Action {
         windows: Vec<isize>,
     },
     StepDesktop(i32),
+    /// Switches directly to virtual desktop `index` (creating it if needed).
+    GoToDesktop(usize),
     Media(Control),
     /// Shows or hides the lyrics island.
     ToggleLyrics,
@@ -66,6 +68,8 @@ pub enum Action {
     MixerMute(u64),
     /// Opens or closes the volume mixer beside the volume slider.
     ToggleMixer,
+    /// Opens or closes the volume mixer beside the bar's audio icon.
+    ToggleBarMixer,
     /// Makes this sound device (an endpoint id) Windows' default.
     SetAudioDevice(String),
     /// Starts or stops listening to the microphone in the mixer.

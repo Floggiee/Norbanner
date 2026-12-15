@@ -1479,12 +1479,14 @@ fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
             ui.p.rect(e, 0.0, glass);
         }
         ui.p.unclip();
-        ui.p.outline(
-            inner,
-            (ui.config.border.rounding * k).min(inner.h / 2.0),
-            1.0,
-            pal.outline_variant.with_alpha(0.6),
-        );
+        if ui.config.border.highlight {
+            ui.p.outline(
+                inner,
+                (ui.config.border.rounding * k).min(inner.h / 2.0),
+                1.0,
+                pal.outline_variant.with_alpha(0.6),
+            );
+        }
     } else {
         ui.p.clip(r);
         ui.p.rect(bar_rect, 0.0, glass);
