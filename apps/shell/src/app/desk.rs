@@ -16,20 +16,34 @@ use windows::Win32::{
 };
 
 use super::{App, Work, wake};
+
 use crate::{
     actions::{Action, Desk},
     desktop::{DesktopLayer, Drag, Grab},
     menu::Entry,
-    modules::widgets::{self, CELL, DeskIcon, DeskView, GRID},
+    modules::widgets::{self, DeskIcon, DeskView, GRID},
+    screen::BarDrop,
     strings::{self, word},
     tokens::Tokens,
     ui::{HitKind, Ui},
 };
 
+/// Balances a successful COM apartment initialization on this worker thread.
+struct ComApartment;
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        // SAFETY: This guard is created only after CoInitializeEx succeeds.
+        unsafe {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
+
 const COLORS: [&str; 3] = ["primary", "secondary", "tertiary"];
 const BACKGROUNDS: [&str; 4] = ["glass", "liquid", "solid", "none"];
 /// Icons of the widget kinds, in `widgets::KINDS` order.
-const WIDGET_GLYPHS: [char; 7] = [
+const WIDGET_GLYPHS: [char; widgets::KINDS.len()] = [
     crate::icons::SCHEDULE,
     crate::icons::MUSIC_NOTE,
     crate::icons::CHAT,
@@ -37,6 +51,7 @@ const WIDGET_GLYPHS: [char; 7] = [
     crate::icons::CONTENT_PASTE,
     crate::icons::MEMORY,
     crate::icons::TERMINAL,
+    crate::icons::GRAPHIC_EQ,
 ];
 
 /// Vertical tilt presets of the widget menu: degrees and their words.
@@ -188,12 +203,14 @@ impl App {
             .name("desktop-items".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
-                let _ = unsafe {
+                let _com = unsafe {
                     windows::Win32::System::Com::CoInitializeEx(
                         None,
                         windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
                     )
-                };
+                }
+                .ok()
+                .map(|()| ComApartment);
                 let items = desktop_items::list();
                 let layout = if first {
                     desktop_items::windows_layout()
@@ -220,11 +237,12 @@ impl App {
                 let desk = &self.desks[main];
                 let work = desk.work_area();
                 let s = desk.scale;
+                let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
                 for (id, x, y) in layout {
                     let lx = *x as f32 / s - work.x;
                     let ly = *y as f32 / s - work.y;
-                    let col = (lx / CELL.0).round().max(0.0) as u32;
-                    let row = (ly / CELL.1).round().max(0.0) as u32;
+                    let col = (lx / cell.0).round().max(0.0) as u32;
+                    let row = (ly / cell.1).round().max(0.0) as u32;
                     self.config
                         .desktop
                         .icon_cells
@@ -278,7 +296,13 @@ impl App {
             .filter(|w| w.screen == 0)
             .map(|w| widgets::rect_of(w, bounds, safe))
             .collect();
-        widgets::blocked_cells((work.x, work.y), cols, rows, &rects)
+        widgets::blocked_cells(
+            (work.x, work.y),
+            cols,
+            rows,
+            &rects,
+            widgets::icon_cell(self.config.desktop.icon_size_px()),
+        )
     }
 
     pub(super) fn save_icon_cells(&mut self) {
@@ -371,7 +395,64 @@ impl App {
             .widgets
             .iter()
             .any(|w| w.kind == "clock" && crate::modules::clocks::flipping(w));
-        music || fading || dragging || draining || flipping
+        let live = self
+            .live
+            .as_ref()
+            .is_some_and(crate::live_wallpaper::Live::moving);
+        music || fading || dragging || draining || flipping || live
+    }
+
+    /// Starts, changes or stops the animated wallpaper to match the
+    /// settings: never while Wallpaper Engine runs (looked at every few
+    /// seconds, or now when `now`), paused while every desktop is covered.
+    pub(super) fn sync_live(&mut self, now: bool) {
+        let path = self.config.desktop.live_wallpaper.clone();
+        if path.is_empty() {
+            if let Some(live) = self.live.take() {
+                live.forget();
+                self.mark_desks_dirty();
+            }
+            return;
+        }
+        let stale = self
+            .live_checked
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5));
+        if now || stale {
+            self.live_checked = Some(Instant::now());
+            let blocked = norbanner_shell::wallpaper::engine_running();
+            if blocked != self.live_blocked {
+                self.live_blocked = blocked;
+                norbanner_shell::log::line(if blocked {
+                    "live wallpaper: Wallpaper Engine runs; it comes first"
+                } else {
+                    "live wallpaper: Wallpaper Engine is gone; playing again"
+                });
+            }
+        }
+        let want = !self.live_blocked && !self.desks.is_empty();
+        let same = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.path() == std::path::Path::new(&path));
+        if (!want || !same)
+            && let Some(live) = self.live.take()
+        {
+            live.forget();
+            self.mark_desks_dirty();
+        }
+        if want && self.live.is_none() {
+            self.live = crate::live_wallpaper::Live::open(&path, &self.gpu);
+            if self.live.is_none() {
+                // Not playable (moved, deleted): Windows' wallpaper again.
+                self.config.desktop.live_wallpaper.clear();
+                self.save_config(|c| c.desktop.live_wallpaper.clear());
+            }
+            self.mark_desks_dirty();
+        }
+        let covered = self.desks.iter().all(|d| d.covered && !d.raised());
+        if let Some(live) = self.live.as_mut() {
+            live.set_paused(covered);
+        }
     }
 
     /// Moves the drip widgets' liquid on: while a song plays it drips and
@@ -444,7 +525,16 @@ impl App {
                 .widgets
                 .iter()
                 .any(|w| w.kind == "lyrics" && w.style == "beautiful");
-        let every = self.config.appearance.frame_ms(smooth);
+        // A video wallpaper plays as smoothly as the screen allows.
+        let video = self
+            .live
+            .as_ref()
+            .is_some_and(|l| matches!(l, crate::live_wallpaper::Live::Video(_)) && l.moving());
+        let every = if video {
+            16
+        } else {
+            self.config.appearance.frame_ms(smooth)
+        };
         if want == self.desk_anim && (!want || every == self.desk_anim_ms) {
             return;
         }
@@ -554,6 +644,7 @@ impl App {
         for desk in &mut self.desks {
             desk.check_covered();
         }
+        self.sync_live(false);
         if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
             self.request_desk_items();
         }
@@ -663,6 +754,11 @@ impl App {
             .as_ref()
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
+        // The animated wallpaper's newest frame, once for every layer.
+        if let Some(live) = self.live.as_mut() {
+            live.advance(&self.gpu);
+        }
+        let live = self.live.as_ref();
         for (i, desk) in self.desks.iter_mut().enumerate() {
             if !drawn[i] {
                 continue;
@@ -695,6 +791,10 @@ impl App {
                 ..view
             };
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
+                // The animated wallpaper first, under everything.
+                if let Some(live) = live {
+                    live.paint(p, bounds, now);
+                }
                 let mut ui = Ui {
                     p,
                     pal: &palette,
@@ -862,6 +962,26 @@ impl App {
                 drag.moved = true;
                 self.desks[i].dirty = true;
             }
+            let held = drag.moved.then(|| (drag.ids.clone(), drag.anchor.clone()));
+            // Over the bar or a folder (another window): it lights up where
+            // they land, and the item is drawn there.
+            let over = held.and_then(|(ids, anchor)| {
+                let (n, drop, at) = self.bar_under(i, x, y)?;
+                ids.iter()
+                    .any(|id| super::lands(drop, id))
+                    .then_some((n, drop, (anchor, at)))
+            });
+            for (n, screen) in self.screens.iter_mut().enumerate() {
+                let (drop, ghost) = match &over {
+                    Some((s, drop, ghost)) if *s == n => (Some(*drop), Some(ghost.clone())),
+                    _ => (None, None),
+                };
+                if screen.bar_drop != drop || screen.desk_ghost != ghost {
+                    screen.bar_drop = drop;
+                    screen.desk_ghost = ghost;
+                    screen.dirty = true;
+                }
+            }
             return;
         }
         let Some(mut drag) = self.desks[i].drag else {
@@ -997,6 +1117,24 @@ impl App {
         }
     }
 
+    /// The screen whose bar (or open folder) is under the point (`x`, `y`)
+    /// of desktop layer `i` (its window's pixels), where a drop there lands,
+    /// and the point in that screen's logical pixels.
+    fn bar_under(&self, i: usize, x: i32, y: i32) -> Option<(usize, BarDrop, (f32, f32))> {
+        let rect = self.desks[i].rect;
+        let (px, py) = (rect.left + x, rect.top + y);
+        let side = self.config.bar.side;
+        self.screens.iter().enumerate().find_map(|(n, s)| {
+            let inside =
+                px >= s.rect.left && px < s.rect.right && py >= s.rect.top && py < s.rect.bottom;
+            if !inside {
+                return None;
+            }
+            let (lx, ly) = s.to_logical(px - s.rect.left, py - s.rect.top);
+            s.drop_at(lx, ly, side).map(|drop| (n, drop, (lx, ly)))
+        })
+    }
+
     pub(super) fn desk_mouse_up(&mut self, i: usize, x: i32, y: i32, right: bool) {
         let (lx, ly) = self.desks[i].to_logical(x, y);
         let pressed = self.desks[i].pressed.take();
@@ -1023,6 +1161,20 @@ impl App {
             return;
         }
         if let Some(drag) = self.desk_icon_drag.take() {
+            for screen in &mut self.screens {
+                if screen.bar_drop.take().is_some() | screen.desk_ghost.take().is_some() {
+                    screen.dirty = true;
+                }
+            }
+            // Let go over the bar: pinned (or put in the folder under the
+            // pointer), not moved on the desktop.
+            if drag.moved
+                && let Some((_, drop, _)) = self.bar_under(i, x, y)
+            {
+                self.drop_on_bar(drop, &drag.ids);
+                self.mark_desks_dirty();
+                return;
+            }
             if drag.moved {
                 self.drop_icons(i, &drag, (lx, ly));
             } else {
@@ -1059,7 +1211,7 @@ impl App {
             return;
         };
         // A notch of the wheel moves a row; the layout clamps the rest.
-        let step = -delta as f32 / 120.0 * widgets::CELL.1;
+        let step = -delta as f32 / 120.0 * widgets::icon_cell(self.config.desktop.icon_size_px()).1;
         let offset = self.fence_scroll.entry(key).or_insert(0.0);
         *offset = (*offset + step).max(0.0);
         self.desks[i].dirty = true;
@@ -1341,7 +1493,7 @@ impl App {
     /// first, then Windows' (New, Paste, Display settings, Personalize…).
     fn desktop_menu(&mut self, i: usize, at: (i32, i32)) {
         let s = strings::text();
-        let names = [
+        let names: [&str; widgets::KINDS.len()] = [
             s.w_clock,
             s.w_music,
             word("lyrics"),
@@ -1349,6 +1501,7 @@ impl App {
             s.w_notes,
             s.w_system,
             "Claude",
+            word("visualizer"),
         ];
         let entries = vec![
             Entry::SubIcon(
@@ -1382,10 +1535,21 @@ impl App {
             Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
             Entry::Icon(4, word("open_desktop_folder").into(), crate::icons::FOLDER),
             Entry::Icon(6, word("wallpapers").into(), crate::icons::WALLPAPER),
+            Entry::Icon(12, word("live_wallpaper").into(), crate::icons::WALLPAPER),
             Entry::Icon(8, word("norbanner_settings").into(), crate::icons::SETTINGS),
         ];
         // With more than one arrangement of screens saved: copy this one.
         let mut entries = entries;
+        if !self.config.desktop.live_wallpaper.is_empty()
+            && let Some(at) = entries
+                .iter()
+                .position(|e| matches!(e, Entry::Icon(12, ..)))
+        {
+            entries.insert(
+                at + 1,
+                Entry::Icon(13, word("live_wallpaper_off").into(), crate::icons::CLOSE),
+            );
+        }
         let number = self.desk_number(i);
         if self.state.drip.level(number) > 0.0 {
             entries.insert(
@@ -1458,6 +1622,27 @@ impl App {
             9 => self.sync_layouts(),
             10 => self.perform(Action::CleanDrip(number)),
             11 => self.perform(Action::ToggleNeon),
+            // An animated wallpaper: a GIF or a video, behind everything.
+            12 => {
+                let owner = windows::Win32::Foundation::HWND(self.desks[i].id() as *mut _);
+                if let Some(path) = crate::picker::animation(owner, word("live_wallpaper"))
+                    .filter(|p| crate::live_wallpaper::playable(p))
+                {
+                    self.config.desktop.live_wallpaper.clone_from(&path);
+                    self.save_config(|c| c.desktop.live_wallpaper = path);
+                    self.sync_live(true);
+                    if self.live_blocked {
+                        norbanner_shell::log::line(
+                            "live wallpaper: saved; it plays once Wallpaper Engine closes",
+                        );
+                    }
+                }
+            }
+            13 => {
+                self.config.desktop.live_wallpaper.clear();
+                self.save_config(|c| c.desktop.live_wallpaper.clear());
+                self.sync_live(true);
+            }
             _ => {}
         }
     }

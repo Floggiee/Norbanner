@@ -44,11 +44,19 @@ pub struct BarState {
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
     pub bluetooth: Option<Rect>,
+    /// The keyboard language last frame, for its bubble.
+    pub keyboard: Option<Rect>,
     /// The battery icon last frame, for the battery panel.
     pub battery: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
+    /// The app folders' tiles last frame (with each folder's place), and
+    /// the + that makes one.
+    pub folder_tiles: Vec<(Rect, usize)>,
+    pub add_folder: Option<Rect>,
+    /// The folder whose bubble is open (or closing).
+    pub folder_open: Option<usize>,
 }
 
 impl Default for BarState {
@@ -63,8 +71,12 @@ impl Default for BarState {
             audio: None,
             network: None,
             bluetooth: None,
+            keyboard: None,
             battery: None,
             power: None,
+            folder_tiles: Vec::new(),
+            add_folder: None,
+            folder_open: None,
         }
     }
 }
@@ -219,13 +231,31 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             })
             .collect()
     };
+    // The app's name at an end of the bar with a spacer beside it (the
+    // icons and the name swapped): the name takes that spacer's room and
+    // sits in the middle of the gap, not against the edge.
+    let last = entries.len().saturating_sub(1);
+    let absorbed = if centered || entries.len() < 2 {
+        None
+    } else if matches!(entries[0], Entry::ActiveWindow) && matches!(entries[1], Entry::Spacer) {
+        Some(1)
+    } else if matches!(entries[last], Entry::ActiveWindow)
+        && matches!(entries[last - 1], Entry::Spacer)
+    {
+        Some(last - 1)
+    } else {
+        None
+    };
     // Each entry as a flex item: a fixed length, or a share of the rest.
     let items_for = |heights: &[Option<f32>], active_h: f32| -> Vec<Item> {
         entries
             .iter()
             .zip(heights)
-            .map(|(entry, height)| match (entry, height) {
+            .enumerate()
+            .map(|(n, (entry, height))| match (entry, height) {
+                _ if absorbed == Some(n) => Item::fixed(0.0),
                 (_, Some(h)) => Item::fixed(*h),
+                (Entry::ActiveWindow, None) if absorbed.is_some() => Item::grow(1.0),
                 (Entry::ActiveWindow, None) => Item::fixed(active_h),
                 _ => Item::grow(1.0),
             })
@@ -290,10 +320,13 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     }
 
     state.app_tiles.clear();
+    state.folder_tiles.clear();
+    state.add_folder = None;
     state.tray = None;
     state.audio = None;
     state.network = None;
     state.bluetooth = None;
+    state.keyboard = None;
     state.battery = None;
     state.power = None;
     if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
@@ -605,10 +638,21 @@ fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
         .map(|&i| item_height(ui, i, fit))
         .filter(|&h| h > 0.0)
         .collect();
+    // The app folders and the + after the apps.
+    let folders = folders_length(ui);
     if groups.is_empty() {
-        return 0.0;
+        return folders + t.padding.small * 2.0;
     }
-    groups.iter().sum::<f32>() + group_gap(t) * (groups.len() - 1) as f32 + t.padding.small * 2.0
+    groups.iter().sum::<f32>()
+        + group_gap(t) * groups.len() as f32
+        + folders
+        + t.padding.small * 2.0
+}
+
+/// The length the app folders and the + take along the bar.
+fn folders_length(ui: &Ui) -> f32 {
+    let n = ui.config.bar.folders.len() + 1;
+    n as f32 * (app_cell(ui.t) + 2.0) - 2.0
 }
 
 /// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
@@ -783,6 +827,31 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         }
         pos -= 2.0;
     }
+    // The app folders and the +, after a divider.
+    let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
+    {
+        if !first {
+            let gap = group_gap(&t);
+            let divider = match along {
+                Along::Vertical => {
+                    Rect::new(cx - side * 0.3, pos + gap / 2.0 - 0.75, side * 0.6, 1.5)
+                }
+                Along::Horizontal => {
+                    Rect::new(pos + gap / 2.0 - 0.75, cy - side * 0.3, 1.5, side * 0.6)
+                }
+            };
+            ui.p.rect(divider, 0.75, pal.outline_variant);
+            pos += gap;
+        }
+        for k in 0..=ui.config.bar.folders.len() {
+            let tile = match along {
+                Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
+                Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
+            };
+            folder_tiles.push((k, tile));
+            pos += side + 2.0;
+        }
+    }
 
     // The selector slides to the app in front: a soft tinted square with a
     // short accent bar on the island's edge.
@@ -866,6 +935,85 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             ui.p.rect(marker, 1.25, if is_front { b } else { pal.outline });
         }
     }
+    folders(ui, state, &folder_tiles, side, a);
+}
+
+/// The app folders' tiles (up to four of their apps' icons in a square)
+/// and the + that makes one.
+fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32, a: Color) {
+    let pal = *ui.pal;
+    let count = ui.config.bar.folders.len();
+    for &(k, tile) in tiles {
+        if k == count {
+            state.add_folder = Some(tile);
+            ui.button(tile, side * 0.24, pal.on_surface, Action::NewFolder);
+            let (x, y) = tile.center();
+            ui.p.outline(
+                tile.inset(side * 0.14),
+                side * 0.2,
+                1.2,
+                pal.outline.with_alpha(0.6),
+            );
+            ui.p.icon(
+                crate::icons::ADD,
+                x,
+                y,
+                side * 0.5,
+                0.0,
+                pal.on_surface_variant,
+            );
+            continue;
+        }
+        state.folder_tiles.push((tile, k));
+        let open = state.folder_open == Some(k) && ui.hovered(tile);
+        ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(k));
+        let square = tile.inset(side * 0.1);
+        ui.p.rect(
+            square,
+            side * 0.22,
+            if open {
+                a.with_alpha(0.24)
+            } else {
+                pal.surface_container_highest.with_alpha(0.85)
+            },
+        );
+        let apps: Vec<String> = ui.config.bar.folders[k]
+            .apps
+            .iter()
+            .take(4)
+            .cloned()
+            .collect();
+        // A little gallery: four places in a square, filled with the first
+        // apps' icons.
+        let inner = square.inset(side * 0.1);
+        let mini = inner.w / 2.0 - 1.0;
+        for n in 0..4 {
+            let (col, row) = ((n % 2) as f32, (n / 2) as f32);
+            let at = Rect::new(
+                inner.x + col * (mini + 2.0),
+                inner.y + row * (mini + 2.0),
+                mini,
+                mini,
+            );
+            let Some(id) = apps.get(n) else {
+                // Still empty. A group with no apps at all shows its four
+                // places in the accent colour, so it reads as a gallery.
+                let (colour, alpha) = if apps.is_empty() {
+                    (a, 0.75)
+                } else {
+                    (pal.on_surface, 0.1)
+                };
+                ui.p.rect(at.inset(1.0), mini * 0.28, colour.with_alpha(alpha));
+                continue;
+            };
+            if let Some(image) = ui.state.icons.get(id) {
+                ui.p.image_fit(image_key(id), &image, at);
+            } else {
+                let (x, y) = at.center();
+                ui.p.circle(x, y, mini / 3.0, pal.outline);
+            }
+        }
+    }
 }
 
 /// The active app's name ("Antigravity IDE"), not its window title. Until
@@ -912,11 +1060,13 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             let (cx, _) = rect.center();
             if let Some(active) = active {
                 ui.click(
-                    Rect::new(rect.x, rect.y, rect.w, shown),
+                    Rect::new(rect.x, rect.center().1 - shown / 2.0, rect.w, shown),
                     Action::FocusWindow(active.hwnd),
                 );
             }
-            let cy = rect.y + shown / 2.0;
+            // In the middle of its room (which is the name's own length,
+            // or a whole gap at an end of the bar).
+            let cy = rect.center().1;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
             ui.p.rotated(90.0, cx, cy, |p| {
                 p.text_gradient(&label, text_rect, style, a, b);
@@ -926,11 +1076,11 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             let (_, cy) = rect.center();
             if let Some(active) = active {
                 ui.click(
-                    Rect::new(rect.x, rect.y, shown, rect.h),
+                    Rect::new(rect.center().0 - shown / 2.0, rect.y, shown, rect.h),
                     Action::FocusWindow(active.hwnd),
                 );
             }
-            let cx = rect.x + shown / 2.0;
+            let cx = rect.center().0;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
             ui.p.text_gradient(&label, text_rect, style, a, b);
         }
@@ -1092,7 +1242,7 @@ fn statuses(ui: &Ui) -> Vec<Status> {
                 "lockStatus" if ui.state.caps_lock || ui.state.num_lock => Status::Lock,
                 "audio" => Status::Audio,
                 "microphone" => Status::Microphone,
-                "kbLayout" if ui.state.kb_layout.is_some() => Status::KbLayout,
+                "kbLayout" if ui.state.keyboard.code().is_some() => Status::KbLayout,
                 "network" => Status::Network,
                 "bluetooth" if ui.state.bluetooth.is_some() => Status::Bluetooth,
                 "battery" if ui.state.battery.is_some() => Status::Battery,
@@ -1299,14 +1449,18 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 ui.click(cell, Action::OpenSoundSettings);
             }
             Status::KbLayout => {
-                let layout = ui.state.kb_layout.clone().unwrap_or_default();
-                let short: String = layout.chars().take(2).collect::<String>().to_uppercase();
-                ui.p.text(
-                    &short,
-                    cell,
-                    TextStyle::new(t.font.smaller).weight(700.0).center().mono(),
-                    a,
-                );
+                let code = ui.state.keyboard.code().unwrap_or_default();
+                // Three letters fit the same place as two.
+                let size = if code.len() > 2 {
+                    t.font.small * 0.95
+                } else {
+                    t.font.smaller
+                };
+                let style = TextStyle::new(size).weight(700.0).center();
+                ui.p.text(code, cell, style, a);
+                // The languages come out beside it.
+                state.keyboard = Some(cell);
+                ui.click(cell, Action::ToggleKeyboard);
             }
             Status::Network => {
                 let online = !matches!(ui.state.network, Some(Network::Offline) | None);
@@ -1350,7 +1504,7 @@ pub(crate) fn avatar_time() -> f32 {
 }
 
 /// Seconds from one heartbeat to the next.
-pub(crate) const HEARTBEAT: f32 = 1.4;
+pub(crate) const HEARTBEAT: f32 = 3.5;
 /// When, in each heartbeat, the beats and the ripple are over.
 pub(crate) const HEARTBEAT_STILL: f32 = 0.85;
 

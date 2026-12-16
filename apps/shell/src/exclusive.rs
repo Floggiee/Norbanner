@@ -10,7 +10,10 @@
 //!   with the AppBars registered it lands on the reserved area instead of
 //!   the whole screen, so maximized windows never go under the bar;
 //! - the work area also set directly with `SPI_SETWORKAREA`, computed from
-//!   the monitor's rectangle, for when Explorer drops or moves the AppBars.
+//!   the monitor's rectangle, only as a fallback when the AppBars cannot
+//!   reserve an edge. Setting it directly right after a successful AppBar
+//!   reservation leaves Explorer's snap target out of step: `Win+Left` and
+//!   `Win+Right` then stop working while `Win+Up` and `Win+Down` still do.
 //!
 //! The original work area is saved before the first change (see
 //! `norbanner_shell::workarea`), so it is put back on exit, or by the
@@ -120,14 +123,24 @@ impl Exclusive {
         {
             workarea::release(old);
         }
-        self.reserve_edges(monitor, reserve, force);
-        workarea::reserve(monitor, reserve);
+        let by_appbars = self.reserve_edges(monitor, reserve, force);
+        // Explorer computes Windows' snap target from the AppBar strips.
+        // Setting the work area directly right after moving them leaves that
+        // snap target out of step: Win+Left and Win+Right then do nothing
+        // while Win+Up and Win+Down still work. The direct reservation is
+        // only the fallback for when an AppBar could not reserve its edge.
+        if !by_appbars {
+            norbanner_shell::log::line(
+                "an edge could not be reserved as an AppBar; setting the work area directly",
+            );
+            workarea::reserve(monitor, reserve);
+        }
         self.current = Some((monitor, reserve));
     }
 
-    /// Registers (or moves) AppBars for edges with a non-zero reservation, so
-    /// Explorer's own recomputing of the work area keeps the reservation.
-    fn reserve_edges(&mut self, monitor: RECT, reserve: Reserve, force: bool) {
+    /// Registers (or moves) AppBars for edges with a non-zero reservation.
+    /// Returns whether every required edge was granted.
+    fn reserve_edges(&mut self, monitor: RECT, reserve: Reserve, force: bool) -> bool {
         let depth_of = |edge: Edge| match edge {
             Edge::Left => reserve.left,
             Edge::Top => reserve.top,
@@ -135,6 +148,10 @@ impl Exclusive {
             Edge::Bottom => reserve.bottom,
         };
         self.bars.retain(|bar| depth_of(bar.edge) > 0);
+        let required = [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom]
+            .into_iter()
+            .filter(|&edge| depth_of(edge) > 0)
+            .count();
         register_class();
         for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
             if depth_of(edge) <= 0 || self.bars.iter().any(|b| b.edge == edge) {
@@ -161,6 +178,7 @@ impl Exclusive {
             let appbar = AppBar::register(hwnd, WM_APPBAR);
             self.bars.push(Bar { edge, hwnd, appbar });
         }
+        let mut reserved = self.bars.len() == required;
         for bar in &mut self.bars {
             let depth = depth_of(bar.edge);
             if force || bar.appbar.is_none() {
@@ -170,10 +188,12 @@ impl Exclusive {
                 bar.appbar = None;
                 bar.appbar = AppBar::register(bar.hwnd, WM_APPBAR);
             }
-            if let Some(appbar) = &mut bar.appbar {
-                appbar.reserve(bar.edge, monitor, depth);
-            }
+            reserved &= bar
+                .appbar
+                .as_mut()
+                .is_some_and(|appbar| appbar.reserve(bar.edge, monitor, depth));
         }
+        reserved
     }
 
     /// Whether Windows still keeps the reservation: the monitor's work area

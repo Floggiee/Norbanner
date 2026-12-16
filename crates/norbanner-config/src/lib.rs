@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -311,7 +311,8 @@ section!(
             ("lockStatus", true),
             ("audio", false),
             ("microphone", false),
-            ("kbLayout", false),
+            // Only shows with two or more keyboard layouts installed.
+            ("kbLayout", true),
             ("network", true),
             ("bluetooth", true),
             ("battery", true),
@@ -325,13 +326,27 @@ section!(
         /// first pin or unpin in the bar starts this list from them.
         #[serde(skip_serializing_if = "Option::is_none")]
         pins: Option<Vec<String>> = None,
+        /// The user's app folders beside the pins (Games, Office…), each
+        /// opening as a bubble of its apps.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        folders: Vec<BarFolder> = Vec::new(),
     }
 );
+
+/// An app folder in the bar: a name the user gave it and its apps' ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarFolder {
+    pub name: String,
+    pub apps: Vec<String>,
+}
 
 section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
         enabled: bool = true,
+        /// Ordered dashboard tabs. `terminal` is available but hidden by default.
+        sections: Vec<String> = vec!["dashboard".into(), "media".into(), "performance".into(), "weather".into(), "workspaces".into()],
         show_on_hover: bool = true,
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: top (the default), bottom, left or right.
@@ -349,6 +364,8 @@ section!(
         /// How the playing song looks: `front` (the cover fills the card,
         /// the title over it) or `classic` (a round cover in a progress arc).
         media_style: String = "front".into(),
+        /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
+        performance_style: String = "rings".into(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
     }
@@ -378,7 +395,8 @@ section!(
 );
 
 section!(
-    /// Volume and brightness sliders on the right edge.
+    /// Volume and brightness sliders on the right edge (the left one when
+    /// the bar is on the right).
     Osd {
         enabled: bool = true,
         hide_delay: u32 = 2000,
@@ -768,6 +786,10 @@ section!(
         sample_screen: bool = true,
         /// Show the Desktop folder's files and shortcuts.
         icons: bool = true,
+        /// Desktop icon size preset: `small`, `medium`, `large` or `custom`.
+        icon_size: String = "medium".into(),
+        /// Custom desktop icon size, in logical pixels (16–64).
+        custom_icon_size: u32 = 46,
         /// What an icon does under the pointer: `lift`, `glow`, `tile` or
         /// `none`.
         hover_effect: String = "lift".into(),
@@ -785,6 +807,11 @@ section!(
         icon_categories: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// Each category box's place, columns and state, by category key.
         fences: std::collections::BTreeMap<String, FenceSetting> = std::collections::BTreeMap::new(),
+        /// An animated wallpaper behind the icons and widgets: a GIF or a
+        /// video file. Empty: Windows' wallpaper shows. Wallpaper Engine,
+        /// while it runs, always comes first.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        live_wallpaper: String = String::new(),
         /// Arrangements the user saved as themes.
         themes: Vec<DesktopTheme> = Vec::new(),
         /// The widgets of each arrangement of screens (keyed by their sizes,
@@ -799,6 +826,19 @@ section!(
         ],
     }
 );
+
+impl Desktop {
+    /// The desktop icon image size selected by the user, in logical pixels.
+    #[must_use]
+    pub fn icon_size_px(&self) -> u32 {
+        match self.icon_size.as_str() {
+            "small" => 32,
+            "large" => 64,
+            "custom" => self.custom_icon_size,
+            _ => 46,
+        }
+    }
+}
 
 section!(
     /// The whole configuration.
@@ -820,6 +860,16 @@ section!(
 );
 
 impl Config {
+    /// Whether the bar shows the keyboard language, and so the shell (not
+    /// Windows) answers Win+Space.
+    #[must_use]
+    pub fn keyboard_switcher(&self) -> bool {
+        self.bar
+            .status_icons
+            .iter()
+            .any(|e| e.id == "kbLayout" && e.enabled)
+    }
+
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -896,6 +946,25 @@ impl Config {
                 },
             );
         }
+        // Version 3: the language indicator became the keyboard switcher,
+        // on by default; before, it did nothing and was off.
+        if self.version < 3 {
+            match self
+                .bar
+                .status_icons
+                .iter_mut()
+                .find(|e| e.id == "kbLayout")
+            {
+                Some(entry) => entry.enabled = true,
+                None => self.bar.status_icons.insert(
+                    0,
+                    Entry {
+                        id: "kbLayout".to_string(),
+                        enabled: true,
+                    },
+                ),
+            }
+        }
         self.launcher.max_shown = self.launcher.max_shown.clamp(1, 20);
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         if !matches!(
@@ -913,6 +982,13 @@ impl Config {
         ) {
             self.desktop.hover_effect = "lift".into();
         }
+        if !matches!(
+            self.desktop.icon_size.as_str(),
+            "small" | "medium" | "large" | "custom"
+        ) {
+            self.desktop.icon_size = "medium".into();
+        }
+        self.desktop.custom_icon_size = self.desktop.custom_icon_size.clamp(16, 64);
         if !matches!(self.desktop.arrange.as_str(), "free" | "categories") {
             self.desktop.arrange = "free".into();
         }
@@ -1130,8 +1206,50 @@ mod tests {
         assert_eq!(config.border.rounding, 25.0);
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
+        assert_eq!(config.desktop.icon_size, "medium");
+        assert_eq!(config.desktop.icon_size_px(), 46);
         assert_eq!(config.bar.entries.len(), 12);
+        assert_eq!(config.dashboard.sections.len(), 5);
+        assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
         Ok(())
+    }
+
+    #[test]
+    fn custom_desktop_icon_size_is_clamped_to_supported_range() {
+        let mut config = Config::default();
+        config.desktop.icon_size = "custom".into();
+        config.desktop.custom_icon_size = 100;
+
+        let config = config.sanitized();
+
+        assert_eq!(config.desktop.icon_size_px(), 64);
+    }
+
+    #[test]
+    fn desktop_icon_presets_resolve_to_their_sizes() {
+        let small = Desktop {
+            icon_size: "small".into(),
+            ..Desktop::default()
+        };
+        assert_eq!(small.icon_size_px(), 32);
+        let large = Desktop {
+            icon_size: "large".into(),
+            ..Desktop::default()
+        };
+        assert_eq!(large.icon_size_px(), 64);
+    }
+
+    #[test]
+    fn unknown_desktop_icon_size_uses_the_legacy_medium_size() {
+        let mut config = Config::default();
+        config.desktop.icon_size = "unknown".into();
+        config.desktop.custom_icon_size = 4;
+
+        let config = config.sanitized();
+
+        assert_eq!(config.desktop.icon_size, "medium");
+        assert_eq!(config.desktop.icon_size_px(), 46);
+        assert_eq!(config.desktop.custom_icon_size, 16);
     }
 
     #[test]
@@ -1165,6 +1283,20 @@ mod tests {
     }
 
     #[test]
+    fn custom_desktop_icon_size_round_trips_through_shell_json() -> Result<(), serde_json::Error> {
+        let mut config = Config::default();
+        config.desktop.icon_size = "custom".into();
+        config.desktop.custom_icon_size = 37;
+
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(saved["desktop"]["iconSize"], "custom");
+        assert_eq!(saved["desktop"]["customIconSize"], 37);
+        let loaded: Config = serde_json::from_value(saved)?;
+        assert_eq!(loaded.desktop, config.desktop);
+        Ok(())
+    }
+
+    #[test]
     fn sanitizes_out_of_range_values() {
         let mut config = Config::default();
         config.border.thickness = 0.0;
@@ -1191,6 +1323,26 @@ mod tests {
         assert_eq!(config.appearance.neon_height, 4.0);
         assert_eq!(config.appearance.neon_expand, 0.0);
         assert_eq!(config.appearance.neon_intensity, 2.0);
+    }
+
+    #[test]
+    fn the_keyboard_switcher_turns_on_once() {
+        let off = |version| {
+            let mut config = Config {
+                version,
+                ..Config::default()
+            };
+            for entry in &mut config.bar.status_icons {
+                entry.enabled = false;
+            }
+            config.sanitized()
+        };
+        // Saved by an older version: on, and saved as this one.
+        let config = off(2);
+        assert!(config.keyboard_switcher());
+        assert_eq!(config.version, CURRENT_VERSION);
+        // Turned off by the user since: it stays off.
+        assert!(!off(CURRENT_VERSION).keyboard_switcher());
     }
 
     #[test]

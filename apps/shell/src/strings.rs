@@ -52,6 +52,7 @@ pub struct Strings {
     pub action_quit_desc: &'static str,
     pub no_wallpapers: &'static str,
     pub nothing_playing: &'static str,
+    pub os_build: &'static str,
     /// The background apps bubble.
     pub tray_close: &'static str,
     /// The bubble about a newer version.
@@ -137,6 +138,7 @@ const EN: Strings = Strings {
     action_quit_desc: "Close Norbanner and bring back the taskbar",
     no_wallpapers: "No wallpapers in Pictures\\Wallpapers",
     nothing_playing: "Nothing playing",
+    os_build: "Build",
     tray_close: "Close",
     update_title: "New version",
     pin_to_bar: "Pin to bar",
@@ -216,6 +218,7 @@ const ES: Strings = Strings {
     action_quit_desc: "Cierra Norbanner y devuelve la barra de tareas",
     no_wallpapers: "No hay fondos en Imágenes\\Wallpapers",
     nothing_playing: "No se reproduce nada",
+    os_build: "Compilación",
     tray_close: "Cerrar",
     update_title: "Nueva versión",
     pin_to_bar: "Fijar en la barra",
@@ -295,6 +298,7 @@ const FR: Strings = Strings {
     action_quit_desc: "Fermer Norbanner et rendre la barre des tâches",
     no_wallpapers: "Aucun fond dans Images\\Wallpapers",
     nothing_playing: "Aucune lecture",
+    os_build: "Build",
     tray_close: "Fermer",
     update_title: "Nouvelle version",
     pin_to_bar: "Épingler à la barre",
@@ -374,6 +378,7 @@ const PT: Strings = Strings {
     action_quit_desc: "Feche o Norbanner e devolva a barra de tarefas",
     no_wallpapers: "Nenhum papel de parede em Imagens\\Wallpapers",
     nothing_playing: "Nada tocando",
+    os_build: "Build",
     tray_close: "Fechar",
     update_title: "Nova versão",
     pin_to_bar: "Fixar na barra",
@@ -713,6 +718,101 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "star_continue",
+        ["CONTINUE?", "CONTINUAR?", "CONTINUER ?", "CONTINUAR?"],
+    ),
+    ("star_yes", ["YES", "SI", "OUI", "SIM"]),
+    (
+        "live_wallpaper",
+        [
+            "Animated wallpaper (GIF or video)…",
+            "Fondo animado (GIF o vídeo)…",
+            "Fond animé (GIF ou vidéo)…",
+            "Fundo animado (GIF ou vídeo)…",
+        ],
+    ),
+    (
+        "live_wallpaper_off",
+        [
+            "Remove the animated wallpaper",
+            "Quitar el fondo animado",
+            "Retirer le fond animé",
+            "Remover o fundo animado",
+        ],
+    ),
+    (
+        "folder_empty",
+        [
+            "Drag apps here from the menu, or right-click an app",
+            "Arrastra apps aquí desde el menú, o clic derecho en una app",
+            "Glissez des apps ici depuis le menu, ou clic droit sur une app",
+            "Arraste apps para cá do menu, ou clique com o botão direito numa app",
+        ],
+    ),
+    (
+        "new_folder",
+        [
+            "New app folder",
+            "Nueva carpeta de apps",
+            "Nouveau dossier d'apps",
+            "Nova pasta de apps",
+        ],
+    ),
+    (
+        "new_folder_desc",
+        [
+            "A folder in the bar for your apps (Games, Office…)",
+            "Una carpeta en la barra para tus apps (Juegos, Office…)",
+            "Un dossier dans la barre pour vos apps (Jeux, Office…)",
+            "Uma pasta na barra para as suas apps (Jogos, Office…)",
+        ],
+    ),
+    (
+        "folder_type_name",
+        [
+            "Type the folder's name",
+            "Escribe el nombre de la carpeta",
+            "Tapez le nom du dossier",
+            "Escreva o nome da pasta",
+        ],
+    ),
+    (
+        "folder_create",
+        [
+            "Create the folder",
+            "Crear la carpeta",
+            "Créer le dossier",
+            "Criar a pasta",
+        ],
+    ),
+    (
+        "folder_add",
+        ["Add to {}", "Añadir a {}", "Ajouter à {}", "Adicionar a {}"],
+    ),
+    (
+        "folder_remove",
+        [
+            "Remove from {}",
+            "Quitar de {}",
+            "Retirer de {}",
+            "Remover de {}",
+        ],
+    ),
+    (
+        "folder_rename",
+        ["Rename", "Renombrar", "Renommer", "Renomear"],
+    ),
+    (
+        "folder_delete",
+        [
+            "Delete the folder",
+            "Eliminar la carpeta",
+            "Supprimer le dossier",
+            "Excluir a pasta",
+        ],
+    ),
+    ("star_no", ["NO", "NO", "NON", "NAO"]),
+    (
         "star_auto",
         ["STARTING IN", "EMPIEZA EN", "DEBUT DANS", "COMECA EM"],
     ),
@@ -1024,6 +1124,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "keyboard_title",
+        [
+            "Keyboard language",
+            "Idioma del teclado",
+            "Langue du clavier",
+            "Idioma do teclado",
+        ],
+    ),
+    (
+        "keyboard_settings",
+        [
+            "Add or remove languages",
+            "Añadir o quitar idiomas",
+            "Ajouter ou retirer des langues",
+            "Adicionar ou remover idiomas",
+        ],
+    ),
+    (
         "battery_title",
         ["Battery", "Batería", "Batterie", "Bateria"],
     ),
@@ -1148,6 +1266,28 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "tab_workspaces",
         ["Workspaces", "Espacios", "Espaces", "Espaços"],
     ),
+    (
+        "tab_terminal",
+        ["Terminal", "Terminal", "Terminal", "Terminal"],
+    ),
+    (
+        "terminal_open",
+        [
+            "Open Windows Terminal",
+            "Abrir Windows Terminal",
+            "Ouvrir Windows Terminal",
+            "Abrir Windows Terminal",
+        ],
+    ),
+    (
+        "terminal_hint",
+        [
+            "Launch a command line in your current workspace.",
+            "Abre una consola en el espacio actual.",
+            "Ouvre un terminal dans l’espace actuel.",
+            "Abre um terminal no espaço atual.",
+        ],
+    ),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
     (
         "workspaces_empty",
@@ -1174,6 +1314,23 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Ninguna app tiene sonido",
             "Aucune application ne joue de son",
             "Nenhum app está com som",
+        ],
+    ),
+    (
+        "mixer_apps",
+        ["apps", "aplicaciones", "applications", "aplicativos"],
+    ),
+    (
+        "mixer_one_app",
+        ["app", "aplicación", "application", "aplicativo"],
+    ),
+    (
+        "sound_settings",
+        [
+            "Sound settings",
+            "Configuración de sonido",
+            "Paramètres du son",
+            "Configurações de som",
         ],
     ),
     ("spectrum", ["Spectrum", "Espectro", "Spectre", "Espectro"]),

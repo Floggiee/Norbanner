@@ -6,6 +6,128 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.94]
+
+### English
+
+- **Keyboard language in the bar**: with two or more layouts installed, the bar shows the one in use (ES, EN; LAA or ESP with both Spanish keyboards). Click it to open a bubble and change to another, or to add languages. Turn it off in Settings → Bar → Status icons.
+- **Win+Space is Norbanner's**: it goes to the next keyboard language (with Shift, the previous one) and shows the bubble instead of Windows' switcher.
+- **The Windows key opens the launcher over administrator apps too**: with Task Manager or similar in front, Windows kept the key and opened its own Start menu; Norbanner's launcher now takes its place.
+- **App folders open as a gallery**, and no longer overlap the window previews of other apps.
+- **Drag from the desktop into app folders**: onto a folder in the bar or into its open gallery.
+- **Volume and brightness on the side opposite the bar**: with the bar on the right they come out on the left, and the other way round. At an edge shared with another monitor, rest the pointer there for a moment.
+- Closing the launcher gives the keyboard back to the app you were using.
+- The battery panel has its background again.
+- The bar's mascot and its settings are gone.
+
+### Español
+
+- **Idioma del teclado en la barra**: con dos o más distribuciones instaladas, la barra muestra la que está en uso (ES, EN; LAA o ESP si tienes los dos teclados de español). Haz clic para abrir una burbuja y cambiar a otra, o para añadir idiomas. Se desactiva en Ajustes → Barra → Iconos de estado.
+- **Win+Espacio es de Norbanner**: pasa al siguiente idioma del teclado (con Mayús, al anterior) y muestra la burbuja en vez del selector de Windows.
+- **La tecla Windows abre el lanzador también sobre apps de administrador**: con el Administrador de tareas o similares delante, Windows se quedaba la tecla y abría su menú Inicio; ahora el lanzador de Norbanner ocupa su lugar.
+- **Las carpetas de apps se abren como una galería** y ya no se montan sobre las vistas previas de otras apps.
+- **Arrastra desde el escritorio a las carpetas de apps**: sobre una carpeta de la barra o dentro de su galería abierta.
+- **Volumen y brillo en el lado opuesto a la barra**: con la barra a la derecha salen a la izquierda, y viceversa. En un borde compartido con otro monitor, deja el puntero quieto un momento.
+- Al cerrar el lanzador, el teclado vuelve a la app que estabas usando.
+- El panel de la batería vuelve a tener fondo.
+- Se han quitado la mascota de la barra y sus ajustes.
+
+## [0.1.93]
+
+### English
+
+- **Much lighter while music plays**: the neon frame and the bar used to follow the music by redrawing whole screens 30 times a second, which kept a CPU core busy (7–15% of the machine). They now follow it at 15 frames a second on the Balanced profile (8 on Max performance; Visual keeps 30), and the profile picture's heartbeat beats every 3.5 s instead of every 1.4 s.
+- **Drag from the desktop to pin works**: programs and shortcuts dragged from the desktop onto the bar are pinned (or put in the app folder under the pointer); the bar lights up while you hold them over it.
+- **Readable dashboard meters**: the CPU, memory and disk percentages are bigger, in the text colour and never cut off; the card is a little wider and the GB amounts clearer.
+- **The app's name centred after swapping**: with the app icons and the name swapped, the name sits in the middle of the gap between the bar's edge and the icons, not against the edge.
+
+### Español
+
+- **Mucho más ligero con música**: el marco neón y la barra seguían la música redibujando las pantallas enteras 30 veces por segundo, lo que mantenía ocupado un núcleo de la CPU (7–15 % del equipo). Ahora la siguen a 15 fotogramas por segundo en el perfil Equilibrado (8 en Máximo rendimiento; Visual mantiene 30), y el latido de la foto de perfil late cada 3,5 s en vez de cada 1,4 s.
+- **Arrastrar desde el escritorio para anclar ya funciona**: los programas y accesos directos arrastrados desde el escritorio a la barra se anclan (o van a la carpeta de apps bajo el puntero); la barra se ilumina mientras los mantienes encima.
+- **Medidores del panel legibles**: los porcentajes de CPU, memoria y disco son más grandes, en color de texto y nunca se cortan; la tarjeta es un poco más ancha y los GB se leen mejor.
+- **El nombre de la app centrado tras el intercambio**: con los iconos y el nombre intercambiados, el nombre queda en medio del hueco entre el borde de la barra y los iconos, no pegado al borde.
+
+## [0.1.92]
+
+### English
+
+- **Updates come from Norbanner again**: since 0.1.89, Settings looked for updates in a contributor's fork (and trusted its signing key) instead of this project, so 0.1.90 and 0.1.91 never showed up. Settings checks this project's releases with this project's key again. **If you have 0.1.89, 0.1.90 or 0.1.91, install 0.1.92 once by hand** (download `Norbanner-Setup.exe` from this release); updates then arrive on their own again.
+- Releases now refuse to publish if the updater points anywhere else or trusts a different key.
+
+### Español
+
+- **Las actualizaciones vuelven a llegar desde Norbanner**: desde la 0.1.89, Ajustes buscaba actualizaciones en el fork de un colaborador (y confiaba en su clave de firma) en vez de en este proyecto, así que la 0.1.90 y la 0.1.91 nunca aparecían. Ajustes vuelve a consultar las versiones de este proyecto con su propia clave. **Si tienes la 0.1.89, 0.1.90 o 0.1.91, instala la 0.1.92 a mano una vez** (descarga `Norbanner-Setup.exe` de esta versión); después las actualizaciones vuelven a llegar solas.
+- Las publicaciones ahora se niegan a salir si el actualizador apunta a otro sitio o confía en otra clave.
+
+## [0.1.91]
+
+### English
+
+- **CONTINUE? at startup**: the intro now asks "CONTINUE?" in a glitchy arcade style painted with your theme's colours. YES (the default, after the countdown) enters Norbanner; NO goes back to plain Windows with its own taskbar. Choose with the arrows, Enter/Space or the mouse.
+- **App folders in the bar**: a new **+** after your apps creates a folder (type its name, e.g. "Games" or "Office"). Hover or click a folder to open a bubble with its apps. Add apps by dragging them from the launcher onto the folder, or with right-click → "Add to…"; right-click an app in the bubble to remove it, and right-click a folder to rename or delete it. Typing `>folder Name` in the launcher works too.
+- **Drag to pin**: drag an app from the launcher, or programs and shortcuts from the desktop, onto the bar to pin them. The bar lights up where they land.
+- **Animated wallpapers (GIF and video)**: desktop right-click → "Animated wallpaper (GIF or video)…". Videos play muted in a loop and are decoded by the graphics card, so they stay smooth and light. GIFs play with their own timing. Playback pauses while windows cover the desktop, and **Wallpaper Engine always comes first**: while it runs, Norbanner leaves the wallpaper to it.
+- **Google Fonts**: Settings → Appearance → Fonts can now search Google's free fonts, install one for your user with one click and use it in Norbanner (and in any app).
+- **A smaller dashboard top row**: a shorter profile and cells, and icons instead of the CPU, RAM and Disk titles on the meters.
+- **Desktop icon sizes** (thanks to @greikol4321-hub): Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
+- **The visualizer widget is back** in the desktop's right-click "Add widget" menu.
+
+### Español
+
+- **¿CONTINUAR? al empezar**: la intro ahora pregunta "¿CONTINUAR?" con un estilo arcade con glitch pintado con los colores de tu tema. SÍ (la opción por defecto, al acabar la cuenta atrás) entra en Norbanner; NO vuelve al Windows normal con su propia barra de tareas. Elige con las flechas, Enter/Espacio o el ratón.
+- **Carpetas de apps en la barra**: un nuevo **+** tras tus apps crea una carpeta (escribe su nombre, p. ej. "Juegos" u "Office"). Pasa el ratón o haz clic sobre una carpeta para abrir una burbuja con sus apps. Añade apps arrastrándolas desde el menú hasta la carpeta, o con clic derecho → "Añadir a…"; clic derecho en una app de la burbuja para quitarla, y clic derecho en una carpeta para renombrarla o eliminarla. También funciona escribir `>folder Nombre` en el menú.
+- **Arrastrar para anclar**: arrastra una app desde el menú, o programas y accesos directos desde el escritorio, hasta la barra para anclarlos. La barra se ilumina donde caen.
+- **Fondos animados (GIF y vídeo)**: clic derecho en el escritorio → "Fondo animado (GIF o vídeo)…". Los vídeos se reproducen en silencio y en bucle, decodificados por la tarjeta gráfica, así que van fluidos y ligeros. Los GIF se reproducen con sus propios tiempos. Se pausan mientras hay ventanas tapando el escritorio, y **Wallpaper Engine siempre tiene prioridad**: mientras esté abierto, Norbanner le deja el fondo a él.
+- **Google Fonts**: Ajustes → Apariencia → Fuentes ahora busca las fuentes gratuitas de Google, instala una para tu usuario con un clic y la usa en Norbanner (y en cualquier app).
+- **Fila de arriba del panel más pequeña**: perfil y celdas más bajos, e iconos en lugar de los títulos CPU, RAM y Disco en los medidores.
+- **Tamaño de los iconos del escritorio** (gracias a @greikol4321-hub): Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
+- **Vuelve el widget visualizador** al menú "Añadir widget" del clic derecho del escritorio.
+
+## [0.1.90]
+
+### English
+
+- **A tidier dashboard top row**: the profile card no longer cuts off your name and uptime. The separate Windows box is gone; Windows and its build now sit on a small line under the uptime ("Windows 11 · Build 26300"), without the edition name.
+- **More weather at a glance**: the weather card shows today's high and low beside the temperature, and the chance of rain next to the condition.
+- **Meters with amounts**: under the memory and disk percentages, the dashboard shows how much is in use, in GB.
+
+### Español
+
+- **Fila de arriba del panel más ordenada**: la tarjeta del perfil ya no corta tu nombre ni el tiempo de encendido. Desaparece el recuadro aparte de Windows; Windows y su compilación van en una línea pequeña bajo el tiempo de encendido ("Windows 11 · Compilación 26300"), sin el nombre de la edición.
+- **Más tiempo de un vistazo**: la tarjeta del tiempo muestra la máxima y la mínima del día junto a la temperatura, y la probabilidad de lluvia junto al estado del cielo.
+- **Medidores con cantidades**: debajo de los porcentajes de memoria y disco, el panel muestra cuánto se usa, en GB.
+
+## [0.1.89]
+
+### English
+
+- **A unified, more compact dashboard**: the user header, clock, month, CPU, memory and disk meters, weather and currently playing song appear together again without category tabs. Click the weather summary to open the full forecast. The large workspace strip has been removed from the dashboard.
+- **Desktop widgets and category boxes**: boxes now respect screen height and support scrolling, resizing by dragging the bottom-right corner, locking, rolling up and selecting different surface styles.
+- **Screen-aware glass effects**: a new screen-sampling option in Settings → Panels → Desktop samples screen colours every 10 seconds to better match wallpapers and applications such as Wallpaper Engine. Sampling pauses while an application is full screen.
+- **Improved font selection**: Settings → Appearance → Fonts now lists installed font families with a live preview, while retaining a text-field fallback.
+- **Redesigned Settings application**: updated glass styling, clearer navigation, a redesigned header, quick actions for appearance and performance, and Ctrl+K search to find settings directly.
+- **Customizable neon frame**: new controls for rhythm, width, height, beat expansion and brightness are available in Settings → Appearance.
+- **Dedicated Performance page**: new Maximum Performance, Balanced and Visual profiles, animation controls, switches for demanding effects and one-click performance actions.
+- **Improved bar positioning controls**: the position selector in Settings → Bar now retains its proper layout and remains visible.
+- **Reliability and safety improvements**: improved desktop widget handling, wallpaper file size validation and COM apartment lifecycle management.
+- **Win+Left and Win+Right snap again**: the bar's space is now reserved through Windows' own AppBar strips, and the work area is only set directly when an edge could not be reserved. Setting it right after the strips left Windows' snap target out of step, so Win+Left and Win+Right did nothing while Win+Up and Win+Down still worked.
+- **A redesigned volume mixer**: the mixer shows how many apps are playing sound and has a shortcut to Windows' sound settings.
+
+### Español
+
+- **Un panel unificado y más compacto**: la cabecera del usuario, el reloj, el mes, los indicadores de CPU, memoria y disco, el tiempo y la canción actual vuelven a mostrarse juntos, sin pestañas de categorías. Al pulsar el resumen del tiempo se abre el pronóstico completo. Se eliminó la gran franja de espacios de trabajo del panel.
+- **Widgets y cajas del escritorio**: las cajas ahora respetan la altura de la pantalla y permiten desplazamiento, cambio de tamaño arrastrando la esquina inferior derecha, bloqueo, modo plegado y selección de distintos estilos de superficie.
+- **Efectos de cristal adaptados a la pantalla**: una nueva opción en Configuración → Paneles → Escritorio toma muestras de los colores de la pantalla cada 10 segundos para adaptarse mejor a fondos y aplicaciones como Wallpaper Engine. El muestreo se pausa cuando una aplicación está a pantalla completa.
+- **Selección de fuentes mejorada**: Configuración → Apariencia → Fuentes ahora muestra las familias instaladas con una vista previa en directo y conserva un campo de texto como alternativa.
+- **Aplicación de Configuración renovada**: nuevo estilo de cristal, navegación más clara, cabecera rediseñada, acciones rápidas de apariencia y rendimiento, y búsqueda con Ctrl+K para encontrar ajustes directamente.
+- **Marco neón configurable**: ahora hay controles de ritmo, ancho, altura, expansión con el ritmo e intensidad en Configuración → Apariencia.
+- **Página dedicada al Rendimiento**: nuevos perfiles Rendimiento máximo, Equilibrado y Visual, controles de animación, interruptores para efectos exigentes y acciones de rendimiento con un solo clic.
+- **Controles de posición de la barra mejorados**: el selector de posición en Configuración → Barra conserva ahora su diseño y permanece visible.
+- **Mejoras de fiabilidad y seguridad**: gestión mejorada de los widgets del escritorio, validación del tamaño de los archivos de fondos y gestión del ciclo de vida de los apartamentos COM.
+- **Win+Izquierda y Win+Derecha vuelven a acomodar ventanas**: el espacio de la barra se reserva ahora con las franjas AppBar de Windows, y el área de trabajo solo se fija directamente cuando un borde no se pudo reservar. Fijarla justo después de las franjas dejaba desfasado el destino del acomodo de Windows, así que Win+Izquierda y Win+Derecha no hacían nada mientras Win+Arriba y Win+Abajo sí funcionaban.
+- **Mezclador de volumen rediseñado**: el mezclador muestra cuántas apps están sonando y tiene un acceso a la configuración de sonido de Windows.
+
 ## [0.1.88]
 
 ### English

@@ -5,13 +5,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { DesktopThemes } from "./DesktopThemes";
+import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "about";
@@ -41,7 +42,11 @@ function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
 function FontRow({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
   const [fonts, setFonts] = useState<string[]>([]);
   useEffect(() => {
-    listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+    const load = () => listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+    void load();
+    // A font installed from Google Fonts joins the list.
+    window.addEventListener(FONTS_CHANGED, load);
+    return () => window.removeEventListener(FONTS_CHANGED, load);
   }, []);
   // The configured font may not be installed: keep it visible as the choice.
   const options = fonts.includes(value) || !value ? fonts : [value, ...fonts];
@@ -110,7 +115,6 @@ interface SearchEntry {
 
 const normalizeText = (value: string) =>
   value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-
 /** Line icons for the navigation pane, drawn on a 24-unit grid. */
 function NavIcon({ section }: { section: Section }) {
   const paths: Record<Section, ReactNode> = {
@@ -367,6 +371,7 @@ export function App() {
     { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
+    { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
     { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
     { section: "bar", label: t.clockIcon, target: "bar-clock", keywords: "clock icon reloj icono" },
     { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
@@ -395,6 +400,7 @@ export function App() {
     { section: "panels", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
     { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar" },
     { section: "panels", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
+    { section: "panels", label: t.iconSize, target: "desktop", keywords: "desktop icon size tamaño iconos escritorio" },
     { section: "panels", label: t.themedFolders, target: "desktop", keywords: "themed folders carpetas tema" },
     { section: "panels", label: t.desktopSampleScreen, target: "desktop", keywords: "sample screen colours colores pantalla" },
     { section: "panels", label: t.hoverEffect, target: "desktop", keywords: "hover effect efecto pasar raton" },
@@ -659,6 +665,13 @@ export function App() {
         </Row>
       </Card>
       <Card id="bar-status" title={t.statusIcons}>
+        <Row label={t.keyboardLanguage} hint={t.keyboardLanguageHint}>
+          <Toggle label={t.keyboardLanguage}
+            checked={config.bar.statusIcons.some((e) => e.id === "kbLayout" && e.enabled)}
+            onChange={(enabled) => change({ bar: {
+              statusIcons: config.bar.statusIcons.map((e) => e.id === "kbLayout" ? { ...e, enabled } : e),
+            } })} />
+        </Row>
         <ListEditor items={config.bar.statusIcons} names={statusNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
@@ -683,6 +696,23 @@ export function App() {
           <Toggle label={t.desktop} checked={config.desktop?.enabled ?? true}
             onChange={(enabled) => change({ desktop: { enabled } })} />
         </Row>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.iconSize} hint={t.iconSizeHint}>
+          <Select<DesktopIconSize> label={t.iconSize}
+            value={config.desktop?.iconSize ?? "medium"}
+            options={DESKTOP_ICON_SIZES.map((value) => ({
+              value,
+              label: value === "small" ? t.iconSizeSmall
+                : value === "large" ? t.iconSizeLarge
+                  : value === "custom" ? t.iconSizeCustom : t.iconSizeMedium,
+            }))}
+            onChange={(iconSize) => change({ desktop: { iconSize } })} />
+        </SubRow>
+        <SubRow open={(config.desktop?.enabled ?? true) && config.desktop?.iconSize === "custom"}
+          label={t.iconSizeCustom}>
+          <Slider label={t.iconSizeCustom} min={16} max={64}
+            value={config.desktop?.customIconSize ?? 46}
+            onChange={(customIconSize) => change({ desktop: { customIconSize } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.editDesktop}>
           <button type="button" className="tonal-button" onClick={() => void editDesktop()}>{t.editDesktop}</button>
         </SubRow>
@@ -716,6 +746,24 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
+        <SubRow open={config.dashboard.enabled} label={t.dashboardSections}>
+          <div className="dashboard-sections">
+            {([
+              ["dashboard", t.dashboard], ["media", t.dashboardMedia], ["performance", t.dashboardPerformance],
+              ["weather", t.dashboardWeather], ["workspaces", t.dashboardWorkspaces], ["terminal", t.dashboardTerminal],
+            ] as const).map(([id, label]) => {
+              const enabledSections = config.dashboard.sections ?? ["dashboard", "media", "performance", "weather", "workspaces"];
+              const enabled = enabledSections.includes(id);
+              return <Row key={id} label={label}>
+                <Toggle label={label} checked={enabled}
+                  disabled={enabled && enabledSections.length <= 1}
+                  onChange={(next) => change({ dashboard: { sections: next
+                    ? [...enabledSections, id]
+                    : enabledSections.filter((section) => section !== id) } })} />
+              </Row>;
+            })}
+          </div>
+        </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />
@@ -751,6 +799,15 @@ export function App() {
               { value: "classic", label: t.mediaClassic },
             ]}
             onChange={(mediaStyle) => change({ dashboard: { mediaStyle: mediaStyle as "front" | "classic" } })} />
+        </Row>
+        <Row label={t.performanceLayout} hint={t.performanceLayoutHint}>
+          <Select label={t.performanceLayout} value={config.dashboard.performanceStyle ?? "rings"}
+            options={[
+              { value: "rings", label: t.performanceOrbit },
+              { value: "tiles", label: t.performanceTiles },
+              { value: "caelestia", label: t.performanceCaelestia },
+            ]}
+            onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
       </Card>
       <Card id="launcher" title={t.launcher}>
@@ -898,6 +955,9 @@ export function App() {
           onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
         <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
           onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
+        <Row label={t.googleFonts} stacked>
+          <GoogleFonts t={t} onUse={(sans) => change({ appearance: { font: { family: { sans } } } })} />
+        </Row>
       </Card>
     </>,
     performance: <>

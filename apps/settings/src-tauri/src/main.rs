@@ -329,7 +329,7 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let types = [COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()),
-                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"),
             }];
             dialog.SetFileTypes(&types).ok()?;
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;
@@ -572,7 +572,9 @@ fn main() {
             wallpapers::apply_wallpaper_file,
             wallpapers::wallpaper_engine_running,
             wallpapers::clear_wallpaper,
-            fonts::list_fonts
+            fonts::list_fonts,
+            fonts::search_google_fonts,
+            fonts::install_google_font
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
