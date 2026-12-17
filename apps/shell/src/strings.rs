@@ -854,6 +854,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Sleep", "Suspender", "Veille", "Suspender"],
     ),
     (
+        "session_hibernate",
+        ["Hibernate", "Hibernar", "Hiberner", "Hibernar"],
+    ),
+    (
         "session_restart",
         ["Restart", "Reiniciar", "Redémarrer", "Reiniciar"],
     ),

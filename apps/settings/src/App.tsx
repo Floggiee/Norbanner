@@ -398,6 +398,9 @@ export function App() {
     { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
     { section: "bar", label: t.taskbarIconSize, target: "bar-workspaces", keywords: "taskbar app icon size larger" },
+    { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
+    { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
+    { section: "bar", label: t.openIndicatorScope, target: "bar-workspaces", keywords: "taskbar open app dot marker current all desktop workspace" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
     { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
@@ -707,6 +710,26 @@ export function App() {
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
             onChange={(showWindows) => change({ bar: { workspaces: { showWindows } } })} />
         </Row>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.dimInactiveApps} hint={t.dimInactiveAppsHint}>
+          <Toggle label={t.dimInactiveApps} checked={config.bar.workspaces.dimInactiveApps}
+            onChange={(dimInactiveApps) => change({ bar: { workspaces: { dimInactiveApps } } })} />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.openAppIndicator} hint={t.openAppIndicatorHint}>
+          <Toggle label={t.openAppIndicator} checked={config.bar.workspaces.showOpenIndicators}
+            onChange={(showOpenIndicators) => change({ bar: { workspaces: { showOpenIndicators } } })} />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows && config.bar.workspaces.showOpenIndicators}
+          label={t.openIndicatorScope} hint={t.openIndicatorScopeHint}>
+          <Segmented
+            label={t.openIndicatorScope}
+            value={config.bar.workspaces.openIndicatorScope}
+            options={[
+              { value: "current", label: t.openIndicatorCurrent },
+              { value: "all", label: t.openIndicatorAll },
+            ]}
+            onChange={(openIndicatorScope) => change({ bar: { workspaces: { openIndicatorScope } } })}
+          />
+        </SubRow>
         <SubRow open={config.bar.workspaces.showWindows} label={t.workspacesApps}>
           <Stepper label={t.workspacesApps} min={1} max={20} value={config.bar.workspaces.maxWindowIcons}
             onChange={(maxWindowIcons) => change({ bar: { workspaces: { maxWindowIcons } } })} />

@@ -1,6 +1,6 @@
 //! The session bubble beside the power button (the user's picture): who is
-//! signed in, then sign out, shut down, sleep and restart as a row of small
-//! coloured buttons with their names, navigable with the keyboard.
+//! signed in, then sign out, shut down, sleep, hibernate and restart as a row
+//! of small coloured buttons with their names, navigable with the keyboard.
 
 use norbanner_core::geom::Rect;
 use norbanner_shell::session::Action as SessionAction;
@@ -14,10 +14,11 @@ use crate::{
     ui::{Ctx, Ui},
 };
 
-pub const BUTTONS: [(SessionAction, char); 4] = [
+pub const BUTTONS: [(SessionAction, char); 5] = [
     (SessionAction::Logout, icons::LOGOUT),
     (SessionAction::Shutdown, icons::POWER_SETTINGS_NEW),
     (SessionAction::Sleep, icons::BEDTIME),
+    (SessionAction::Hibernate, icons::HARD_DRIVE),
     (SessionAction::Reboot, icons::RESTART_ALT),
 ];
 
@@ -39,16 +40,19 @@ fn colours(action: SessionAction, pal: &Palette) -> (Color, Color) {
         SessionAction::Shutdown => (pal.error, pal.tertiary),
         SessionAction::Logout => (pal.tertiary, pal.primary),
         SessionAction::Sleep => (pal.secondary, pal.primary),
+        SessionAction::Hibernate => (pal.secondary, pal.tertiary),
         _ => (pal.primary, pal.tertiary),
     }
 }
 
 fn name(action: SessionAction) -> &'static str {
     word(match action {
+        SessionAction::Lock => "lock",
         SessionAction::Logout => "session_logout",
         SessionAction::Shutdown => "session_shutdown",
         SessionAction::Sleep => "session_sleep",
-        _ => "session_restart",
+        SessionAction::Hibernate => "session_hibernate",
+        SessionAction::Reboot => "session_restart",
     })
 }
 
@@ -115,6 +119,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
             ui.p.icon(icons::ACCOUNT_CIRCLE, cx, cy, side, 1.0, pal.primary);
         }
     }
+
     let name_x = picture.right() + t.spacing.medium;
     ui.p.text(
         &ui.state.user_name,
@@ -168,5 +173,24 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
             },
         );
         x += cell;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_can_reach_hibernate_and_wraps_over_the_new_button() {
+        let mut session = SessionState { focused: 2 };
+
+        session.move_focus(1);
+        assert_eq!(BUTTONS[session.focused].0, SessionAction::Hibernate);
+
+        session.move_focus(1);
+        assert_eq!(BUTTONS[session.focused].0, SessionAction::Reboot);
+
+        session.move_focus(1);
+        assert_eq!(BUTTONS[session.focused].0, SessionAction::Logout);
     }
 }

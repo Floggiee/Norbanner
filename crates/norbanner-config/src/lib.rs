@@ -157,6 +157,16 @@ pub enum WorkspaceAppDisplay {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum WorkspaceIndicatorScope {
+    /// Mark apps with windows on the current desktop.
+    #[default]
+    Current,
+    /// Mark apps with windows on any desktop.
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GalleryStyle {
     #[default]
     Cinematic,
@@ -273,6 +283,9 @@ section!(Workspaces {
     active_indicator: bool = true,
     show_windows: bool = true,
     switch_animation: bool = true,
+    dim_inactive_apps: bool = true,
+    show_open_indicators: bool = false,
+    open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
     max_window_icons: u32 = 10,
     app_icon_scale: f32 = 1.0,
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
@@ -1244,6 +1257,12 @@ mod tests {
             WorkspaceAppDisplay::Grouped
         );
         assert!(config.bar.workspaces.switch_animation);
+        assert!(config.bar.workspaces.dim_inactive_apps);
+        assert!(!config.bar.workspaces.show_open_indicators);
+        assert_eq!(
+            config.bar.workspaces.open_indicator_scope,
+            WorkspaceIndicatorScope::Current
+        );
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
         assert_eq!(config.bar.entries.len(), 12);
         assert_eq!(config.dashboard.sections.len(), 5);

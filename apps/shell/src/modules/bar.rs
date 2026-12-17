@@ -850,6 +850,53 @@ fn group_gap(t: &crate::tokens::Tokens) -> f32 {
     t.spacing.medium
 }
 
+fn taskbar_app_opacity(dim_inactive: bool, has_windows: bool, is_front: bool, here: bool) -> f32 {
+    if !dim_inactive {
+        1.0
+    } else if !has_windows {
+        0.55
+    } else if is_front || here {
+        1.0
+    } else {
+        0.5
+    }
+}
+
+fn app_open_on_desktop(
+    app_id: &str,
+    desktop_apps: &[Vec<crate::state::DesktopApp>],
+    desktop: usize,
+) -> bool {
+    desktop_apps.get(desktop).is_some_and(|apps| {
+        apps.iter()
+            .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
+    })
+}
+
+fn app_open_anywhere(app_id: &str, desktop_apps: &[Vec<crate::state::DesktopApp>]) -> bool {
+    desktop_apps
+        .iter()
+        .flatten()
+        .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
+}
+
+fn show_open_app_indicator(
+    app_id: &str,
+    desktop_apps: &[Vec<crate::state::DesktopApp>],
+    current: usize,
+    tile_desktop: usize,
+    pinned: bool,
+    scope: norbanner_config::WorkspaceIndicatorScope,
+) -> bool {
+    match scope {
+        norbanner_config::WorkspaceIndicatorScope::Current => {
+            (pinned || tile_desktop == current)
+                && app_open_on_desktop(app_id, desktop_apps, current)
+        }
+        norbanner_config::WorkspaceIndicatorScope::All => app_open_anywhere(app_id, desktop_apps),
+    }
+}
+
 fn workspaces(
     ui: &mut Ui,
     rect: Rect,
@@ -984,13 +1031,12 @@ fn workspaces(
         let icon = tile.inset(side * 0.12);
         // Apps on other workspaces are dimmed.
         // Pinned apps that are not open are dimmed too.
-        let opacity = if app.windows.is_empty() {
-            0.55
-        } else if is_front || here {
-            1.0
-        } else {
-            0.5
-        };
+        let opacity = taskbar_app_opacity(
+            ui.config.bar.workspaces.dim_inactive_apps,
+            !app.windows.is_empty(),
+            is_front,
+            here,
+        );
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             ui.p.faded(opacity, |p| {
                 p.image_fit(image_key(&app.app_id), &image, icon);
@@ -998,6 +1044,22 @@ fn workspaces(
         } else {
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
+        }
+        if ui.config.bar.workspaces.show_open_indicators
+            && show_open_app_indicator(
+                &app.app_id,
+                &ui.state.desktop_apps,
+                current,
+                i,
+                app.pinned,
+                ui.config.bar.workspaces.open_indicator_scope,
+            )
+        {
+            let radius = (side * 0.075).max(2.0);
+            let x = tile.right() - side * 0.12;
+            let y = tile.bottom() - side * 0.12;
+            ui.p.circle(x, y, radius + 1.2, pal.surface);
+            ui.p.circle(x, y, radius, pal.primary);
         }
         // Several windows: a short bar beside the icon, longer with more.
         let n = app.windows.len();
@@ -1744,6 +1806,62 @@ mod tests {
             levels.iter().map(|fit| fit.max_tiles).collect::<Vec<_>>(),
             vec![3, 3, 2, 1, 0]
         );
+    }
+
+    #[test]
+    fn disabling_inactive_app_dimming_keeps_all_tiles_fully_opaque() {
+        assert_eq!(taskbar_app_opacity(false, false, false, false), 1.0);
+        assert_eq!(taskbar_app_opacity(false, true, false, false), 1.0);
+    }
+
+    #[test]
+    fn inactive_app_dimming_preserves_existing_opacity_levels() {
+        assert_eq!(taskbar_app_opacity(true, false, false, false), 0.55);
+        assert_eq!(taskbar_app_opacity(true, true, false, false), 0.5);
+        assert_eq!(taskbar_app_opacity(true, true, false, true), 1.0);
+        assert_eq!(taskbar_app_opacity(true, true, true, false), 1.0);
+    }
+
+    #[test]
+    fn open_indicator_scope_selects_current_or_all_workspaces() {
+        let desktops = vec![vec![app("editor", false)], vec![app("browser", false)]];
+        assert!(show_open_app_indicator(
+            "editor",
+            &desktops,
+            0,
+            0,
+            false,
+            norbanner_config::WorkspaceIndicatorScope::Current,
+        ));
+        assert!(!show_open_app_indicator(
+            "browser",
+            &desktops,
+            0,
+            1,
+            false,
+            norbanner_config::WorkspaceIndicatorScope::Current,
+        ));
+        assert!(show_open_app_indicator(
+            "browser",
+            &desktops,
+            0,
+            1,
+            false,
+            norbanner_config::WorkspaceIndicatorScope::All,
+        ));
+    }
+
+    #[test]
+    fn pinned_open_indicator_checks_current_desktop_independently_of_pin_position() {
+        let desktops = vec![vec![app("editor", false)], vec![]];
+        assert!(show_open_app_indicator(
+            "editor",
+            &desktops,
+            0,
+            1,
+            true,
+            norbanner_config::WorkspaceIndicatorScope::Current,
+        ));
     }
 
     #[test]
