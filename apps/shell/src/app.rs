@@ -112,6 +112,9 @@ const WM_LANGUAGE: u32 = WM_APP + 43;
 const TIMER_POLL: usize = 1;
 const TIMER_SECOND: usize = 2;
 const TIMER_WINDOWS: usize = 3;
+/// Coalesces rapid registry updates while Windows changes virtual desktops.
+const TIMER_DESKTOPS: usize = 11;
+const DESKTOP_CHANGE_SETTLE: Duration = Duration::from_millis(500);
 const TIMER_OSD: usize = 4;
 /// A moment after the wallpaper's key changes, so the new file is in place.
 const TIMER_WALLPAPER: usize = 5;
@@ -1039,6 +1042,7 @@ pub struct App {
     /// Timing corrections the user made per song this session, in ms.
     lyrics_offsets: std::collections::HashMap<crate::lyrics::Song, i32>,
     desktops_watch: Option<RegistryWatch>,
+    desktop_refresh_deadline: Option<Instant>,
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
     wallpaper_watch: Option<RegistryWatch>,
@@ -1236,6 +1240,7 @@ impl App {
             media: media::Watch::start(control, WM_MEDIA),
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
             lyrics_offsets: std::collections::HashMap::new(),
+            desktop_refresh_deadline: None,
             preview_counter: 0,
             wave_running: false,
             desktops_watch: RegistryWatch::new(
@@ -1838,8 +1843,10 @@ impl App {
         self.update_ambient();
         self.refresh_keyboard();
         self.refresh_lock_keys();
-        self.refresh_desktops();
-        self.refresh_active();
+        if self.desktop_refresh_deadline.is_none() {
+            self.refresh_desktops();
+            self.refresh_active();
+        }
     }
 
     fn refresh_lock_keys(&mut self) {
@@ -1869,6 +1876,7 @@ impl App {
                 None => list.push(DesktopApp {
                     app_id: window.app_id.clone(),
                     windows: vec![window.hwnd],
+                    pinned: false,
                 }),
             }
         }
@@ -1878,6 +1886,7 @@ impl App {
         let mut alive_windows = std::collections::HashSet::new();
         for list in &mut apps {
             for app in list.iter_mut() {
+                app.pinned = self.pins.iter().any(|pin| pin.owns(&app.app_id));
                 alive_apps.insert(app.app_id.clone());
                 for &hwnd in &app.windows {
                     alive_windows.insert(hwnd);
@@ -1905,26 +1914,37 @@ impl App {
         self.first_seen.retain(|id, _| alive_apps.contains(id));
         self.window_seen
             .retain(|hwnd, _| alive_windows.contains(hwnd));
-        // The taskbar's pins lead the current desktop, open or not, as on
-        // Windows' taskbar; the other open apps follow.
-        if let Some(list) = apps.get_mut(self.state.desktops.current) {
-            let mut front: Vec<DesktopApp> = Vec::new();
-            for pin in &self.pins {
-                match list.iter().position(|app| pin.owns(&app.app_id)) {
-                    Some(i) => front.push(list.remove(i)),
-                    None => front.push(DesktopApp {
-                        app_id: pin.id.clone(),
-                        windows: Vec::new(),
-                    }),
+        let current = self.state.desktops.current;
+        self.state.pinned_apps = self
+            .pins
+            .iter()
+            .map(|pin| {
+                let on_current = apps
+                    .get(current)
+                    .and_then(|list| list.iter().find(|app| pin.owns(&app.app_id)));
+                let elsewhere = apps.iter().enumerate().find_map(|(desktop, list)| {
+                    list.iter()
+                        .find(|app| pin.owns(&app.app_id))
+                        .map(|app| (desktop, app))
+                });
+                let (desktop, windows) = on_current
+                    .map(|app| (current, app.windows.clone()))
+                    .or_else(|| elsewhere.map(|(desktop, app)| (desktop, app.windows.clone())))
+                    .unwrap_or((current, Vec::new()));
+                crate::state::PinnedApp {
+                    id: pin.id.clone(),
+                    desktop,
+                    windows,
                 }
-            }
-            front.append(list);
-            *list = front;
-        }
+            })
+            .collect();
         for list in &apps {
             for app in list {
                 let _ = self.state.icons.get(&app.app_id);
             }
+        }
+        for pin in &self.state.pinned_apps {
+            let _ = self.state.icons.get(&pin.id);
         }
         if let Some((desktop, windows)) = self.pending_activation.take() {
             if self.state.desktops.current == desktop {
@@ -2208,6 +2228,7 @@ impl App {
             // The bar's menu swaps the app icons and the app's name.
             saved.bar.entries.clone_from(&config.bar.entries);
             saved.launcher.settings_seen = config.launcher.settings_seen;
+            saved.launcher.pins.clone_from(&config.launcher.pins);
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
             // The desktop is the shell's to keep (widgets, icon places).
@@ -2258,6 +2279,7 @@ impl App {
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
+                self.config.launcher.pins = saved.launcher.pins;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
             }
             Err(error) => {
@@ -2268,6 +2290,7 @@ impl App {
                 self.config.bar.folders = config.bar.folders;
                 self.config.bar.entries = config.bar.entries;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
+                self.config.launcher.pins = config.launcher.pins;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
@@ -2389,6 +2412,29 @@ impl App {
             let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&id)));
             wake(control);
         });
+    }
+
+    fn toggle_launcher_pin(&mut self, app_id: &str) {
+        let mut pins = self.config.launcher.pins.clone();
+        if let Some(index) = pins.iter().position(|id| id.eq_ignore_ascii_case(app_id)) {
+            pins.remove(index);
+        } else {
+            pins.push(app_id.to_owned());
+        }
+        self.save_config(|config| config.launcher.pins = pins);
+        self.launcher.refresh(&self.state.apps, &self.config);
+        if let Some(index) = self.launcher.items.iter().position(|item| {
+            matches!(&item.kind, crate::modules::launcher::Kind::App(id) if id.eq_ignore_ascii_case(app_id))
+        }) {
+            self.launcher.selected = index;
+            let shown = (self.config.launcher.max_shown as usize).max(1);
+            if index < self.launcher.first {
+                self.launcher.first = index;
+            } else if index >= self.launcher.first + shown {
+                self.launcher.first = index + 1 - shown;
+            }
+        }
+        self.mark_all_dirty();
     }
 
     /// Pins an app by its id (a launcher entry), unless it already is.
@@ -2587,6 +2633,7 @@ impl App {
         const PIN: u32 = 1;
         const NEW: u32 = 2;
         const CLOSE: u32 = 3;
+        const PIN_START: u32 = 5;
         let screen = &self.screens[i];
         let tile = screen
             .bar_state
@@ -2684,20 +2731,36 @@ impl App {
             .pins
             .iter()
             .any(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id));
+        let start_pinned = self
+            .config
+            .launcher
+            .pins
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&app_id));
         let s = strings::text();
         if from_launcher {
             // The Start menu's menu: Windows' own commands for the app,
             // with ours above them (run as administrator, pin).
             use crate::menu::{Entry, ShellChoice, ShellTarget};
             const RUN_AS_ADMIN: u32 = 4;
-            let mut ours = vec![Entry::Item(
-                PIN,
-                if pinned {
-                    s.unpin_from_bar.to_string()
-                } else {
-                    s.pin_to_bar.to_string()
-                },
-            )];
+            let mut ours = vec![
+                Entry::Item(
+                    PIN_START,
+                    if start_pinned {
+                        s.unpin_from_start.to_string()
+                    } else {
+                        s.pin_to_start.to_string()
+                    },
+                ),
+                Entry::Item(
+                    PIN,
+                    if pinned {
+                        s.unpin_from_bar.to_string()
+                    } else {
+                        s.pin_to_bar.to_string()
+                    },
+                ),
+            ];
             // `runas` works on a file: packaged (Store) apps have none behind
             // their id, so the entry would only fail.
             if can_run_as_admin(&app_id) {
@@ -2719,6 +2782,7 @@ impl App {
             match chosen {
                 ShellChoice::Ours(RUN_AS_ADMIN) => self.perform(Action::LaunchAsAdmin(app_id)),
                 ShellChoice::Ours(PIN) => self.perform(Action::TogglePin(app_id)),
+                ShellChoice::Ours(PIN_START) => self.perform(Action::ToggleLauncherPin(app_id)),
                 ShellChoice::Ours(n) if n >= FOLDER_ITEMS => {
                     self.toggle_in_folder((n - FOLDER_ITEMS) as usize, &app_id);
                 }
@@ -3009,9 +3073,12 @@ impl App {
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
             for item in
-                self.launcher.items.iter().take(
-                    crate::modules::launcher::GRID_COLUMNS * crate::modules::launcher::GRID_ROWS,
-                )
+                self.launcher
+                    .items
+                    .iter()
+                    .take(crate::modules::launcher::home_grid_capacity(
+                        self.config.launcher.show_categories,
+                    ))
             {
                 if let crate::modules::launcher::Kind::App(id) = &item.kind {
                     let _ = self.state.icons.get(id);
@@ -4507,6 +4574,7 @@ impl App {
             Action::FocusWindow(hwnd) => shell_launcher::activate(&[hwnd]),
             Action::CloseWindow(hwnd) => shell_launcher::close(&[hwnd]),
             Action::TogglePin(app_id) => self.toggle_pin(&app_id),
+            Action::ToggleLauncherPin(app_id) => self.toggle_launcher_pin(&app_id),
             Action::NewFolder => self.ask_folder_name(None),
             Action::OpenFolder(k) => {
                 if let Some(i) = self.pointer_screen() {
@@ -5041,6 +5109,7 @@ impl App {
                         } else {
                             self.launcher.scroll(-step, shown);
                         }
+                        self.request_visible_icons();
                         self.mark_all_dirty();
                     }
                     _ => {}
@@ -5277,10 +5346,33 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_WINDOWS);
                 }
-                self.refresh_desktops();
+                if self.desktop_refresh_deadline.is_none() {
+                    self.refresh_desktops();
+                }
                 self.keep_desks_low();
                 for desk in &mut self.desks {
                     desk.check_covered();
+                }
+            }
+            Event::Timer(TIMER_DESKTOPS) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_DESKTOPS);
+                }
+                if let Some(deadline) = self.desktop_refresh_deadline {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        self.desktop_refresh_deadline = None;
+                        self.refresh_desktops();
+                        self.refresh_active();
+                    } else {
+                        let milliseconds = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
+                        // SAFETY: Restart the one-shot timer if an older tick
+                        // arrived while a newer registry change was pending.
+                        unsafe {
+                            SetTimer(Some(self.control), TIMER_DESKTOPS, milliseconds, None);
+                        }
+                    }
                 }
             }
             Event::Timer(TIMER_WALLPAPER) => {
@@ -5357,7 +5449,9 @@ impl App {
                     self.replace_start_menu();
                 }
                 self.refresh_keyboard();
-                self.refresh_active();
+                if self.desktop_refresh_deadline.is_none() {
+                    self.refresh_active();
+                }
                 self.keep_desks_low();
                 for desk in &mut self.desks {
                     desk.check_covered();
@@ -5393,8 +5487,9 @@ impl App {
     }
 
     fn request_visible_icons(&self) {
-        let shown = (self.config.launcher.max_shown as usize)
-            .max(crate::modules::launcher::GRID_COLUMNS * crate::modules::launcher::GRID_ROWS);
+        let shown = (self.config.launcher.max_shown as usize).max(
+            crate::modules::launcher::home_grid_capacity(self.config.launcher.show_categories),
+        );
         for item in self
             .launcher
             .items
@@ -5462,6 +5557,8 @@ impl App {
             match vk {
                 VK_ESCAPE | VK_BACK
                     if self.launcher.home
+                        && self.config.launcher.design
+                            != norbanner_config::LauncherDesign::Typebar
                         && self.launcher.view != crate::modules::launcher::View::Categories =>
                 {
                     self.launcher
@@ -5474,6 +5571,24 @@ impl App {
                 VK_RETURN => self.perform(Action::LauncherRun(self.launcher.selected)),
                 VK_LEFT if self.launcher.slider => self.launcher.move_selection(-1, shown),
                 VK_RIGHT if self.launcher.slider => self.launcher.move_selection(1, shown),
+                VK_UP
+                    if self.launcher.home
+                        && self.config.launcher.design
+                            == norbanner_config::LauncherDesign::Typebar =>
+                {
+                    self.launcher.move_selection(-1, shown)
+                }
+                VK_DOWN
+                    if self.launcher.home
+                        && self.config.launcher.design
+                            == norbanner_config::LauncherDesign::Typebar =>
+                {
+                    self.launcher.move_selection(1, shown)
+                }
+                VK_LEFT | VK_RIGHT
+                    if self.launcher.home
+                        && self.config.launcher.design
+                            == norbanner_config::LauncherDesign::Typebar => {}
                 VK_UP if self.launcher.home => self.launcher.move_grid(0, -1),
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
@@ -5539,7 +5654,19 @@ impl App {
                 if let Some(watch) = &mut self.desktops_watch {
                     watch.arm();
                 }
-                self.refresh_desktops();
+                // Desktop jumps write the current id once per intermediate
+                // desktop. Read only after the burst so the pill and app
+                // highlight animate to the final desktop once.
+                // SAFETY: One-shot timer on our window, restarted by each change.
+                self.desktop_refresh_deadline = Some(Instant::now() + DESKTOP_CHANGE_SETTLE);
+                unsafe {
+                    SetTimer(
+                        Some(self.control),
+                        TIMER_DESKTOPS,
+                        DESKTOP_CHANGE_SETTLE.as_millis() as u32,
+                        None,
+                    );
+                }
             }
             WM_WALLPAPER => {
                 if let Some(watch) = &mut self.wallpaper_watch {

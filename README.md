@@ -25,9 +25,9 @@ Caelestia's design, not its code.
   frame with Material 3 expressive motion instead of popping up as windows.
   Maximized windows stay inside the frame.
 - **Bar.** Logo (opens the launcher), virtual desktops as workspaces with an
-  animated indicator and the apps on each one, the active window, hidden tray
-  icons, a vertical clock, network/Bluetooth/battery/Caps Lock status and a
-  power button. Battery opens a popout with charge, charging and Energy Saver
+  animated indicator, adjustable app icons and the apps on each one, the active
+  window, hidden tray icons, a vertical clock, network/Bluetooth/battery/Caps
+  Lock status and a power button. Battery opens a popout with charge, charging and Energy Saver
   state. Scroll on the bar to switch desktops, change the volume (top half)
   or brightness (bottom half).
 - **Dashboard** (hover the top edge): everything in one view — you and your
@@ -41,9 +41,15 @@ Caelestia's design, not its code.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
-  sleep, restart, shut down. Arithmetic shows its result as you type.
-- **Pinned apps.** Right-click an app on the bar to pin it; pinned and
-  running apps share one strip.
+  sleep, restart, shut down. Arithmetic shows its result as you type. The home
+  page's automatic app folders can be hidden to fit more pinned apps while
+  keeping the A–Z list button. Settings also offers a search-first layout that
+  shows starred apps at home and switches to filtered results when you type.
+- **Pinned apps.** Right-click an app on the bar to pin it, then reorder pins
+  in Settings → Bar. Pins stay in a fixed position as you switch desktops;
+  choose whether running apps are grouped by desktop, limited to the current
+  desktop, or shown together from every desktop. Right-click a launcher app to
+  pin it separately to Start, then reorder Start pins in Settings → Panels.
 - **Background apps bubble.** The tray's hidden icons in a small bubble,
   icons only, with a right-click menu to open an app, show it in its folder
   or close it.

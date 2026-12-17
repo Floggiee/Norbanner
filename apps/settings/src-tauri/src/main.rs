@@ -20,7 +20,7 @@ use std::{
 };
 
 use norbanner_config::Config;
-use norbanner_shell::{autostart, launcher, shell_link};
+use norbanner_shell::{autostart, launcher, pins, shell_link};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -33,6 +33,90 @@ fn shell_exe() -> io::Result<PathBuf> {
 #[tauri::command]
 fn get_config() -> Result<Config, String> {
     read_config(&norbanner_config::default_path())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BarPin {
+    id: String,
+    name: String,
+}
+
+struct ComApartment;
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        // SAFETY: Balanced with successful COM initialization in a pin command.
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+}
+
+fn pin_name(id: &str, apps: &[norbanner_shell::apps::App]) -> String {
+    apps.iter()
+        .find(|app| app.id.eq_ignore_ascii_case(id))
+        .map(|app| app.name.clone())
+        .or_else(|| id.strip_prefix("shell:AppsFolder\\").map(str::to_owned))
+        .or_else(|| {
+            Path::new(id)
+                .file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// Resolves the order currently used by the bar, including Windows' pins
+/// before the user has customized Norbanner's own list.
+#[tauri::command]
+async fn get_bar_pins() -> Result<Vec<BarPin>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: COM is initialized on this blocking worker for shell APIs.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok()
+            .map_err(|error| error.to_string())?;
+        let _apartment = ComApartment;
+        let config = read_config(&norbanner_config::default_path())?;
+        let apps = norbanner_shell::apps::list();
+        let resolved = match config.bar.pins {
+            Some(ids) => pins::configured(&ids),
+            None => pins::taskbar(&apps),
+        };
+        Ok(resolved
+            .into_iter()
+            .map(|pin| BarPin {
+                name: pin_name(&pin.id, &apps),
+                id: pin.id,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Resolves the user's explicit launcher pins in their configured order.
+#[tauri::command]
+async fn get_launcher_pins() -> Result<Vec<BarPin>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: COM is initialized on this blocking worker for shell APIs.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok()
+            .map_err(|error| error.to_string())?;
+        let _apartment = ComApartment;
+        let config = read_config(&norbanner_config::default_path())?;
+        let apps = norbanner_shell::apps::list();
+        Ok(config
+            .launcher
+            .pins
+            .into_iter()
+            .map(|id| BarPin {
+                name: pin_name(&id, &apps),
+                id,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn read_config(path: &Path) -> Result<Config, String> {
@@ -552,6 +636,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            get_bar_pins,
+            get_launcher_pins,
             default_config,
             set_config,
             get_autostart,

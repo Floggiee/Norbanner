@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 export type Language = "system" | "en" | "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn";
 export type Mode = "dark" | "light" | "system";
 export type SchemeSource = "wallpaper" | "accent" | "custom";
+export type WorkspaceAppDisplay = "grouped" | "current" | "all";
+export type LauncherDesign = "windows" | "typebar";
 export const VARIANTS = [
   "tonalSpot", "vibrant", "expressive", "neutral", "monochrome",
   "fidelity", "content", "rainbow", "fruitSalad",
@@ -13,6 +15,7 @@ export const LYRICS_ANIMATIONS = ["beautiful", "sweep", "word", "line", "fade"] 
 export type LyricsAnimation = typeof LYRICS_ANIMATIONS[number];
 
 export interface Entry { id: string; enabled: boolean }
+export interface BarPin { id: string; name: string }
 export const HOVER_EFFECTS = ["lift", "glow", "tile", "none"] as const;
 export type HoverEffect = typeof HOVER_EFFECTS[number];
 export const DESKTOP_ICON_SIZES = ["small", "medium", "large", "custom"] as const;
@@ -78,8 +81,12 @@ export interface Config {
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];
+    pins?: string[] | null;
     statusIcons: Entry[];
-    workspaces: { shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number };
+    workspaces: {
+      shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number;
+      appIconScale: number; appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
+    };
     clock: { showIcon: boolean; showDate: boolean; showSeconds: boolean };
     scrollActions: { workspaces: boolean; volume: boolean; brightness: boolean };
     popouts: { activeWindow: boolean; tray: boolean; statusIcons: boolean };
@@ -99,9 +106,13 @@ export interface Config {
     enabled: boolean; showOnHover: boolean; dragThreshold: number; maxShown: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
+    design: LauncherDesign;
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
     galleryStyle: "cinematic" | "minimal" | "neon";
     galleryAnimation: boolean;
+    showCategories: boolean;
+    /** Apps pinned to the launcher's home screen, in display order. */
+    pins?: string[];
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -156,6 +167,8 @@ export function merge<T>(config: T, patch: Patch<T>): T {
 export type Palette = Record<string, string>;
 
 export const loadConfig = () => invoke<Config>("get_config");
+export const getBarPins = () => invoke<BarPin[]>("get_bar_pins");
+export const getLauncherPins = () => invoke<BarPin[]>("get_launcher_pins");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
 export const schemePreview = (theme: Config["theme"]) => invoke<Palette>("scheme_preview", { theme });

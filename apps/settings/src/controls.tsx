@@ -264,6 +264,38 @@ export function ListEditor({ items, names, upLabel, downLabel, reorder = true, o
   );
 }
 
+interface OrderedListProps {
+  items: readonly string[];
+  names: Record<string, string>;
+  upLabel: string;
+  downLabel: string;
+  onChange: (items: string[]) => void;
+}
+
+export function OrderedList({ items, names, upLabel, downLabel, onChange }: OrderedListProps) {
+  const move = (index: number, delta: number) => {
+    const next = [...items];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item);
+    onChange(next);
+  };
+  return (
+    <ol className="list-editor">
+      {items.map((item, index) => (
+        <li key={`${item}-${index}`} className="list-item">
+          <span className="list-name">{names[item] ?? item}</span>
+          <span className="list-move">
+            <button type="button" aria-label={upLabel} disabled={index === 0}
+              onClick={() => move(index, -1)}>▲</button>
+            <button type="button" aria-label={downLabel} disabled={index === items.length - 1}
+              onClick={() => move(index, 1)}>▼</button>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 interface ColourInputProps {
   value: string;
   label: string;

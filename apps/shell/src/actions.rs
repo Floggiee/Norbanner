@@ -147,6 +147,8 @@ pub enum Action {
     CloseWindow(isize),
     /// Pins an app to the bar, or unpins it (an app's id or a window's).
     TogglePin(String),
+    /// Pins an app to the launcher's Start page, or unpins it.
+    ToggleLauncherPin(String),
     /// The bar's +: a new app folder, named in the launcher.
     NewFolder,
     /// The app folder at this place in the bar: its bubble opens.

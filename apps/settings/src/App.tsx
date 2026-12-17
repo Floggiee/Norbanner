@@ -3,11 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
-import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
+import { Card, ColourInput, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
@@ -169,6 +169,10 @@ export function App() {
   const [config, setConfigState] = useState<Config | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const [autostart, setAutostartState] = useState<boolean | undefined>(undefined);
+  const [barPins, setBarPins] = useState<BarPin[] | null>(null);
+  const [barPinsError, setBarPinsError] = useState(false);
+  const [launcherPins, setLauncherPins] = useState<BarPin[] | null>(null);
+  const [launcherPinsError, setLauncherPinsError] = useState(false);
   const [section, setSection] = useState<Section>("style");
   const [error, setError] = useState<string | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
@@ -197,6 +201,14 @@ export function App() {
 
   useEffect(() => {
     loadConfig().then(setConfigState).catch((e) => setError(String(e)));
+    getBarPins().then((pins) => setBarPins(pins)).catch((e) => {
+      setBarPinsError(true);
+      setError(String(e));
+    });
+    getLauncherPins().then((pins) => setLauncherPins(pins)).catch((e) => {
+      setLauncherPinsError(true);
+      setError(String(e));
+    });
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
@@ -333,6 +345,20 @@ export function App() {
         const defaults = await defaultConfig();
         const saved = await saveConfig(defaults as Patch<Config>);
         setConfigState(saved);
+        getBarPins().then((pins) => {
+          setBarPins(pins);
+          setBarPinsError(false);
+        }).catch((e) => {
+          setBarPinsError(true);
+          setError(String(e));
+        });
+        getLauncherPins().then((pins) => {
+          setLauncherPins(pins);
+          setLauncherPinsError(false);
+        }).catch((e) => {
+          setLauncherPinsError(true);
+          setError(String(e));
+        });
         setError(null);
       } catch (e) {
         setError(String(e));
@@ -369,6 +395,9 @@ export function App() {
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
+    { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
+    { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
+    { section: "bar", label: t.taskbarIconSize, target: "bar-workspaces", keywords: "taskbar app icon size larger" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
     { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
@@ -390,7 +419,10 @@ export function App() {
     { section: "panels", label: t.mediaStyle, target: "dashboard", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "dashboard", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
+    { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar starred favorites design" },
     { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
+    { section: "panels", label: t.launcherCategories, hint: t.launcherCategoriesHint, target: "launcher", keywords: "launcher automatic categories folders pinned apps az" },
+    { section: "panels", label: t.launcherPins, hint: t.launcherPinsHint, target: "launcher-pinned-apps", keywords: "launcher start pinned apps reorder" },
     { section: "panels", label: t.galleryStyle, target: "launcher", keywords: "gallery style estilo galeria" },
     { section: "panels", label: t.calculator, target: "launcher", keywords: "calculator calculadora" },
     { section: "panels", label: t.galleryAnimation, target: "launcher", keywords: "gallery wallpaper animation galeria animacion" },
@@ -623,7 +655,36 @@ export function App() {
         <ListEditor items={config.bar.entries} names={entryNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>
+      <Card id="bar-pinned-apps" title={t.pinnedApps} hint={t.pinnedAppsHint}>
+        {barPins === null ? (
+          <div className="list-item"><span className="list-name">
+            {barPinsError ? t.pinnedAppsError : t.pinnedAppsLoading}
+          </span></div>
+        ) : barPins.length === 0 ? (
+          <div className="list-item"><span className="list-name">{t.pinnedAppsEmpty}</span></div>
+        ) : (
+          <OrderedList
+            items={barPins.map((pin) => pin.id)}
+            names={Object.fromEntries(barPins.map((pin) => [pin.id, pin.name]))}
+            upLabel={t.moveUp}
+            downLabel={t.moveDown}
+            onChange={(ids) => {
+              const byId = new Map(barPins.map((pin) => [pin.id, pin]));
+              setBarPins(ids.flatMap((id) => {
+                const pin = byId.get(id);
+                return pin ? [pin] : [];
+              }));
+              change({ bar: { pins: ids } });
+            }}
+          />
+        )}
+      </Card>
       <Card id="bar-workspaces" title={t.workspaces}>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.taskbarIconSize}>
+          <Slider label={t.taskbarIconSize} unit="%" min={75} max={150}
+            value={Math.round(config.bar.workspaces.appIconScale * 100)}
+            onChange={(size) => change({ bar: { workspaces: { appIconScale: size / 100 } } })} />
+        </SubRow>
         <Row label={t.barDesktops} hint={t.barDesktopsHint}>
           <Toggle
             label={t.barDesktops}
@@ -637,6 +698,11 @@ export function App() {
             }}
           />
         </Row>
+        <Row label={t.workspaceSwitchAnimation} hint={t.workspaceSwitchAnimationHint}>
+          <Toggle label={t.workspaceSwitchAnimation}
+            checked={config.bar.workspaces.switchAnimation}
+            onChange={(switchAnimation) => change({ bar: { workspaces: { switchAnimation } } })} />
+        </Row>
         <Row label={t.workspacesShowWindows}>
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
             onChange={(showWindows) => change({ bar: { workspaces: { showWindows } } })} />
@@ -644,6 +710,19 @@ export function App() {
         <SubRow open={config.bar.workspaces.showWindows} label={t.workspacesApps}>
           <Stepper label={t.workspacesApps} min={1} max={20} value={config.bar.workspaces.maxWindowIcons}
             onChange={(maxWindowIcons) => change({ bar: { workspaces: { maxWindowIcons } } })} />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.workspaceAppDisplay}
+          hint={t.workspaceAppDisplayHint}>
+          <Segmented
+            label={t.workspaceAppDisplay}
+            value={config.bar.workspaces.appDisplay}
+            options={[
+              { value: "grouped", label: t.workspaceGrouped },
+              { value: "current", label: t.workspaceCurrent },
+              { value: "all", label: t.workspaceAll },
+            ]}
+            onChange={(appDisplay) => change({ bar: { workspaces: { appDisplay } } })}
+          />
         </SubRow>
       </Card>
       <Card id="bar-clock" title={t.clock}>
@@ -815,6 +894,17 @@ export function App() {
           <Toggle label={t.launcher} checked={config.launcher.enabled}
             onChange={(enabled) => change({ launcher: { enabled } })} />
         </Row>
+        <Row label={t.launcherDesign} hint={t.launcherDesignHint}>
+          <Segmented
+            label={t.launcherDesign}
+            value={config.launcher.design}
+            options={[
+              { value: "windows", label: t.launcherDesignWindows },
+              { value: "typebar", label: t.launcherDesignTypebar },
+            ]}
+            onChange={(design) => change({ launcher: { design } })}
+          />
+        </Row>
         <Row label={t.hotkey}>
           <Select label={t.hotkey} value={config.launcher.hotkey}
             options={HOTKEYS.map((value) => ({ value, label: hotkeyLabel(value) }))}
@@ -838,6 +928,10 @@ export function App() {
           <Toggle label={t.calculator} checked={config.launcher.enableCalculator}
             onChange={(enableCalculator) => change({ launcher: { enableCalculator } })} />
         </Row>
+        <Row label={t.launcherCategories} hint={t.launcherCategoriesHint}>
+          <Toggle label={t.launcherCategories} checked={config.launcher.showCategories}
+            onChange={(showCategories) => change({ launcher: { showCategories } })} />
+        </Row>
         <Row label={t.galleryStyle}>
           <Segmented label={t.galleryStyle} value={config.launcher.galleryStyle}
             options={[
@@ -851,6 +945,30 @@ export function App() {
           <Toggle label={t.galleryAnimation} checked={config.launcher.galleryAnimation}
             onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
         </Row>
+      </Card>
+      <Card id="launcher-pinned-apps" title={t.launcherPins} hint={t.launcherPinsHint}>
+        {launcherPins === null ? (
+          <div className="list-item"><span className="list-name">
+            {launcherPinsError ? t.launcherPinsError : t.launcherPinsLoading}
+          </span></div>
+        ) : launcherPins.length === 0 ? (
+          <div className="list-item"><span className="list-name">{t.launcherPinsEmpty}</span></div>
+        ) : (
+          <OrderedList
+            items={launcherPins.map((pin) => pin.id)}
+            names={Object.fromEntries(launcherPins.map((pin) => [pin.id, pin.name]))}
+            upLabel={t.moveUp}
+            downLabel={t.moveDown}
+            onChange={(ids) => {
+              const byId = new Map(launcherPins.map((pin) => [pin.id, pin]));
+              setLauncherPins(ids.flatMap((id) => {
+                const pin = byId.get(id);
+                return pin ? [pin] : [];
+              }));
+              change({ launcher: { pins: ids } });
+            }}
+          />
+        )}
       </Card>
       <Card id="osd" title={t.osd}>
         <Row label={t.enabled} hint={t.osdHint}>

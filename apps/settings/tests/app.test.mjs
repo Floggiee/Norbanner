@@ -89,6 +89,32 @@ test("the list editor renders entries with switches and reorder buttons", async 
   assert.match(html, /aria-label="Down" disabled/);
 });
 
+test("the pinned-app order list has labels and reorder buttons but no switches", async () => {
+  const { OrderedList } = await load("controls.tsx");
+  const changes = [];
+  const items = ["browser", "editor"];
+  const list = OrderedList({
+    items,
+    names: { browser: "Browser", editor: "Editor" },
+    upLabel: "Up", downLabel: "Down",
+    onChange: (next) => changes.push(next),
+  });
+  const html = renderToStaticMarkup(React.createElement(OrderedList, {
+    items,
+    names: { browser: "Browser", editor: "Editor" },
+    upLabel: "Up", downLabel: "Down", onChange: () => {},
+  }));
+  assert.match(html, /Browser/);
+  assert.match(html, /Editor/);
+  assert.equal((html.match(/role="switch"/g) ?? []).length, 0);
+  assert.equal((html.match(/aria-label="Up"/g) ?? []).length, 2);
+  assert.equal((html.match(/aria-label="Down"/g) ?? []).length, 2);
+  const upButtons = list.props.children[1].props.children[1].props.children;
+  upButtons[0].props.onClick();
+  assert.deepEqual(changes, [["editor", "browser"]]);
+  assert.deepEqual(items, ["browser", "editor"]);
+});
+
 test("the stepper clamps to its range", async () => {
   const { Stepper } = await load("controls.tsx");
   const html = renderToStaticMarkup(React.createElement(Stepper, {

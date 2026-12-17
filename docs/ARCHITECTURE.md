@@ -74,9 +74,9 @@ liquid.
 |---|---|---|
 | `modules/drawers` (frame + blob surface) | `screen.rs`, `render/blob.hlsl`, `norbanner_core::sdf` | ✅ |
 | Exclusive zones | `apps/shell/src/exclusive.rs`: four hidden AppBars per monitor (Explorer then fits windows, desktop icons and its panels inside the frame) | ✅ |
-| `modules/bar`: logo, workspaces, active window, tray, clock, status icons, power | `modules/bar.rs` | ✅ (tray opens Windows' hidden-icons flyout) |
+| `modules/bar`: logo, fixed pinned apps, running apps grouped or filtered by workspace with configurable icon size, active window, tray, clock, status icons, power | `modules/bar.rs` | ✅ (tray opens Windows' hidden-icons flyout) |
 | Hyprland workspaces | Windows virtual desktops (registry + `IVirtualDesktopManager`, switching via Ctrl+Win+←/→) | ✅ |
-| `modules/dashboard` Dash tab (user, date/time, calendar, resources, media) | `modules/dashboard.rs` | ✅ |
+| Top drawer: Dashboard, Weather and Workspaces pages (running apps only) | `modules/dashboard.rs` | ✅ |
 | Dashboard Media and Performance tabs | — | Phase 2 |
 | Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
 | `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |

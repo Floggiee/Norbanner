@@ -34,6 +34,7 @@ pub struct BarState {
     /// Active desktop index animation for the GNOME-style desktop switcher.
     desktop_pill: Anim,
     desktop_pill_init: bool,
+    last_desktop: Option<usize>,
     /// The current workspace's app tiles last frame, for the windows panel.
     pub app_tiles: Vec<(Rect, crate::state::DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
@@ -66,6 +67,7 @@ impl Default for BarState {
             selector_shown: false,
             desktop_pill: Anim::new(0.0),
             desktop_pill_init: false,
+            last_desktop: None,
             app_tiles: Vec::new(),
             tray: None,
             audio: None,
@@ -129,7 +131,6 @@ fn entry(id: &str) -> Option<Entry> {
 #[derive(Clone, Copy, Debug)]
 struct Fit {
     max_tiles: usize,
-    no_tray: bool,
     no_weekday: bool,
 }
 
@@ -138,18 +139,12 @@ impl Fit {
     fn levels(max_tiles: usize) -> Vec<Self> {
         let full = Self {
             max_tiles,
-            no_tray: false,
             no_weekday: false,
         };
         let mut levels = vec![
             full,
             Self {
                 no_weekday: true,
-                ..full
-            },
-            Self {
-                no_weekday: true,
-                no_tray: true,
                 ..full
             },
         ];
@@ -177,6 +172,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     let t = *ui.t;
     let inner = t.bar_inner;
     let along = Along::of(bar);
+    let current_desktop = ui.state.desktops.current;
+    let desktop_switched = state
+        .last_desktop
+        .is_some_and(|last| last != current_desktop);
+    state.last_desktop = Some(current_desktop);
     let (cross_start, cross_len) = along.cross(bar);
     let cross = cross_start + (cross_len - inner) / 2.0;
     let entries: Vec<Entry> = ui
@@ -223,7 +223,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Desktops => Some(desktops_height(ui)),
-                Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
+                Entry::Tray => Some(inner * 0.6),
                 Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui, along)),
@@ -344,7 +344,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         let rect = along.rect(slot, (cross, inner));
         match entry {
             Entry::Logo => logo(ui, rect),
-            Entry::Workspaces => workspaces(ui, rect, state, fit, along),
+            Entry::Workspaces => workspaces(ui, rect, state, fit, along, desktop_switched),
             Entry::Desktops => desktops(ui, rect, state, along),
             Entry::Spacer => {}
             Entry::ActiveWindow => active_window(ui, rect, along),
@@ -599,46 +599,112 @@ fn logo(ui: &mut Ui, rect: Rect) {
     }
 }
 
-/// The workspaces holding windows, in order. A new one appears as soon as
-/// something opens on it.
-fn visible_desktops(ui: &Ui) -> Vec<usize> {
-    ui.state
-        .desktop_apps
-        .iter()
-        .enumerate()
-        .filter(|(_, apps)| !apps.is_empty())
-        .map(|(i, _)| i)
-        .collect()
-}
-
 /// Side of one app tile in a workspace.
-fn app_cell(t: &crate::tokens::Tokens) -> f32 {
-    (t.bar_inner * 0.72).round()
+fn app_cell(t: &crate::tokens::Tokens, icon_scale: f32) -> f32 {
+    (t.bar_inner * 0.72 * icon_scale).round()
 }
 
-fn apps_shown(ui: &Ui, index: usize, fit: Fit) -> usize {
-    if !ui.config.bar.workspaces.show_windows {
-        return 0;
+fn taskbar_sections(ui: &Ui, fit: Fit) -> Vec<Vec<(usize, crate::state::DesktopApp)>> {
+    taskbar_sections_from(
+        &ui.state.desktop_apps,
+        &ui.state.pinned_apps,
+        ui.state.desktops.current,
+        ui.config.bar.workspaces.app_display,
+        fit.max_tiles,
+        ui.config.bar.workspaces.show_windows,
+    )
+}
+
+fn taskbar_sections_from(
+    desktop_apps: &[Vec<crate::state::DesktopApp>],
+    pinned_apps: &[crate::state::PinnedApp],
+    current: usize,
+    mode: norbanner_config::WorkspaceAppDisplay,
+    max_tiles: usize,
+    show_windows: bool,
+) -> Vec<Vec<(usize, crate::state::DesktopApp)>> {
+    if !show_windows {
+        return Vec::new();
     }
-    ui.state
-        .desktop_apps
-        .get(index)
-        .map_or(0, |apps| apps.len().min(fit.max_tiles))
-}
-
-fn item_height(ui: &Ui, index: usize, fit: Fit) -> f32 {
-    let apps = apps_shown(ui, index, fit) as f32;
-    (apps * (app_cell(ui.t) + 2.0) - 2.0).max(0.0)
+    let pins: Vec<_> = pinned_apps
+        .iter()
+        .take(max_tiles)
+        .map(|pin| {
+            (
+                pin.desktop,
+                crate::state::DesktopApp {
+                    app_id: pin.id.clone(),
+                    windows: pin.windows.clone(),
+                    pinned: true,
+                },
+            )
+        })
+        .collect();
+    let mut sections = Vec::new();
+    if !pins.is_empty() {
+        sections.push(pins);
+    }
+    let running_apps = |index: usize| {
+        desktop_apps
+            .get(index)
+            .into_iter()
+            .flatten()
+            .filter(|app| !app.pinned)
+            .cloned()
+            .map(|app| (index, app))
+            .collect::<Vec<_>>()
+    };
+    match mode {
+        norbanner_config::WorkspaceAppDisplay::Grouped => {
+            for (index, desktop) in desktop_apps.iter().enumerate() {
+                if !desktop.iter().any(|app| !app.pinned) {
+                    continue;
+                }
+                let apps: Vec<_> = running_apps(index).into_iter().take(max_tiles).collect();
+                if !apps.is_empty() {
+                    sections.push(apps);
+                }
+            }
+        }
+        norbanner_config::WorkspaceAppDisplay::Current => {
+            let apps: Vec<_> = running_apps(current).into_iter().take(max_tiles).collect();
+            if !apps.is_empty() {
+                sections.push(apps);
+            }
+        }
+        norbanner_config::WorkspaceAppDisplay::All => {
+            let mut indexes: Vec<_> = desktop_apps
+                .iter()
+                .enumerate()
+                .filter_map(|(index, apps)| apps.iter().any(|app| !app.pinned).then_some(index))
+                .collect();
+            if let Some(position) = indexes.iter().position(|&index| index == current) {
+                indexes.swap(0, position);
+            }
+            let apps: Vec<_> = indexes
+                .into_iter()
+                .flat_map(running_apps)
+                .take(max_tiles)
+                .collect();
+            if !apps.is_empty() {
+                sections.push(apps);
+            }
+        }
+    }
+    sections
 }
 
 fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
     let t = ui.t;
-    let groups: Vec<f32> = visible_desktops(ui)
+    let sections = taskbar_sections(ui, fit);
+    let groups: Vec<f32> = sections
         .iter()
-        .map(|&i| item_height(ui, i, fit))
+        .map(|apps| {
+            let side = app_cell(t, ui.config.bar.workspaces.app_icon_scale);
+            (apps.len() as f32 * (side + 2.0) - 2.0).max(0.0)
+        })
         .filter(|&h| h > 0.0)
         .collect();
-    // The app folders and the + after the apps.
     let folders = folders_length(ui);
     if groups.is_empty() {
         return folders + t.padding.small * 2.0;
@@ -652,7 +718,7 @@ fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
 /// The length the app folders and the + take along the bar.
 fn folders_length(ui: &Ui) -> f32 {
     let n = ui.config.bar.folders.len() + 1;
-    n as f32 * (app_cell(ui.t) + 2.0) - 2.0
+    n as f32 * (app_cell(ui.t, ui.config.bar.workspaces.app_icon_scale) + 2.0) - 2.0
 }
 
 /// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
@@ -668,13 +734,15 @@ fn desktop_metrics(t: &crate::tokens::Tokens, count: usize) -> (f32, f32, f32, f
 fn desktops_height(ui: &Ui) -> f32 {
     let t = ui.t;
     let count = ui.state.desktops.list.len().max(1);
-    let (dot, active_len, gap, add_len, show_add) = desktop_metrics(t, count);
+    let (_, active_len, gap, _, show_add) = desktop_metrics(t, count);
     let slots = count + usize::from(show_add);
-    t.padding.small * 2.0
-        + (count - 1) as f32 * dot
-        + active_len
-        + if show_add { add_len } else { 0.0 }
-        + gap * slots.saturating_sub(1) as f32
+    t.padding.small * 2.0 + slots as f32 * desktop_hit_length(active_len, gap)
+}
+
+const MIN_DESKTOP_HIT_LENGTH: f32 = 28.0;
+
+fn desktop_hit_length(active_len: f32, gap: f32) -> f32 {
+    (active_len + gap).max(MIN_DESKTOP_HIT_LENGTH)
 }
 
 /// GNOME-style pill switcher for Windows virtual desktops: dots for inactive
@@ -695,6 +763,8 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     if !state.desktop_pill_init {
         state.desktop_pill.snap(target);
         state.desktop_pill_init = true;
+    } else if !ui.config.bar.workspaces.switch_animation {
+        state.desktop_pill.snap(target);
     } else {
         state.desktop_pill.set(
             target,
@@ -709,6 +779,7 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         .clamp(0.0, (count - 1) as f32);
 
     let (dot, active_len, gap, add_len, show_add) = desktop_metrics(&t, count);
+    let hit_len = desktop_hit_length(active_len, gap);
     let (cross_start, cross_len) = along.cross(rect);
     let cross_mid = cross_start + cross_len / 2.0;
     let mut pos = along.span(rect).0 + t.padding.small;
@@ -716,7 +787,7 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     for i in 0..count {
         let weight = (1.0 - (active_pos - i as f32).abs()).clamp(0.0, 1.0);
         let len = dot + (active_len - dot) * weight;
-        let hit = along.rect((pos - gap * 0.5, len + gap), (cross_start, cross_len));
+        let hit = along.rect((pos, hit_len), (cross_start, cross_len));
         ui.click(hit, Action::GoToDesktop(i));
         let hovered = ui.hovered(hit);
 
@@ -730,7 +801,8 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         } else {
             dot
         };
-        let pill = along.rect((pos, len), (cross_mid - thick / 2.0, thick));
+        let pill_pos = pos + (hit_len - len) / 2.0;
+        let pill = along.rect((pill_pos, len), (cross_mid - thick / 2.0, thick));
         let radius = thick / 2.0;
         let base_alpha = if hovered {
             0.85
@@ -748,14 +820,15 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 p.rect_gradient(pill, radius, a, b);
             });
         }
-        pos += len + gap;
+        pos += hit_len;
     }
 
     if show_add {
-        let hit = along.rect((pos - gap * 0.5, add_len + gap), (cross_start, cross_len));
+        let hit = along.rect((pos, hit_len), (cross_start, cross_len));
         ui.click(hit, Action::GoToDesktop(count));
         let hovered = ui.hovered(hit);
-        let add_rect = along.rect((pos, add_len), (cross_mid - add_len / 2.0, add_len));
+        let add_pos = pos + (hit_len - add_len) / 2.0;
+        let add_rect = along.rect((add_pos, add_len), (cross_mid - add_len / 2.0, add_len));
         let (ax, ay) = add_rect.center();
         if hovered {
             ui.p.circle(ax, ay, add_len * 0.65, pal.on_surface.with_alpha(0.1));
@@ -777,7 +850,14 @@ fn group_gap(t: &crate::tokens::Tokens) -> f32 {
     t.spacing.medium
 }
 
-fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Along) {
+fn workspaces(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut BarState,
+    fit: Fit,
+    along: Along,
+    desktop_switched: bool,
+) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
@@ -789,20 +869,17 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     }
     let current = ui.state.desktops.current;
     let front = ui.state.active.as_ref().map(|w| w.hwnd);
-    let side = app_cell(&t);
+    let side = app_cell(&t, ui.config.bar.workspaces.app_icon_scale);
     let (cx, cy) = rect.center();
     let start = along.span(rect).0;
 
-    // Lay out each workspace's apps, a divider between workspaces.
+    // Pins form one stable section; running apps follow in the selected mode.
     let mut tiles: Vec<(usize, Rect, crate::state::DesktopApp)> = Vec::new();
     let mut pos = start + t.padding.small;
     let mut first = true;
-    for i in visible_desktops(ui) {
-        let shown = apps_shown(ui, i, fit);
-        if shown == 0 {
-            continue;
-        }
-        if !first {
+    let sections = taskbar_sections(ui, fit);
+    for (section_index, apps) in sections.iter().enumerate() {
+        if section_index > 0 {
             let gap = group_gap(&t);
             let divider = match along {
                 Along::Vertical => {
@@ -816,13 +893,12 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             pos += gap;
         }
         first = false;
-        let apps = ui.state.desktop_apps.get(i).cloned().unwrap_or_default();
-        for app in apps.into_iter().take(shown) {
+        for (desktop, app) in apps {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
             };
-            tiles.push((i, tile, app));
+            tiles.push((*desktop, tile, app.clone()));
             pos += side + 2.0;
         }
         pos -= 2.0;
@@ -867,6 +943,9 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             state.selector.snap(at);
             state.selector_shown = true;
         }
+        Some(at) if desktop_switched && !ui.config.bar.workspaces.switch_animation => {
+            state.selector.snap(at);
+        }
         Some(at) => state
             .selector
             .set(at, Curve::ExpressiveFastSpatial, scale, ui.now),
@@ -889,7 +968,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     for (i, tile, app) in tiles {
         let here = i == current;
         let is_front = front.is_some_and(|hwnd| app.windows.contains(&hwnd));
-        if here {
+        if app.pinned || here {
             state.app_tiles.push((tile, app.clone()));
         }
         // A pinned app with no window opens it.
@@ -1611,6 +1690,40 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
 mod tests {
     use super::*;
 
+    fn app(id: &str, pinned: bool) -> crate::state::DesktopApp {
+        crate::state::DesktopApp {
+            app_id: id.into(),
+            windows: vec![1],
+            pinned,
+        }
+    }
+
+    fn taskbar_fixture() -> (
+        Vec<Vec<crate::state::DesktopApp>>,
+        Vec<crate::state::PinnedApp>,
+    ) {
+        (
+            vec![
+                vec![app("pinned", true), app("first", false)],
+                vec![app("second", false)],
+            ],
+            vec![crate::state::PinnedApp {
+                id: "pinned".into(),
+                desktop: 0,
+                windows: vec![1],
+            }],
+        )
+    }
+
+    #[test]
+    fn desktop_switcher_hit_area_fits_the_pill_and_minimum_target() {
+        for (pill, gap) in [(12.0, 4.0), (28.0, 4.0)] {
+            let hit_length = desktop_hit_length(pill, gap);
+            assert!(hit_length >= MIN_DESKTOP_HIT_LENGTH);
+            assert!(hit_length >= pill + gap);
+        }
+    }
+
     #[test]
     fn the_axis_follows_the_bar_shape() {
         let tall = Rect::new(0.0, 0.0, 40.0, 800.0);
@@ -1622,28 +1735,68 @@ mod tests {
     }
 
     #[test]
-    fn fit_levels_keep_weather_and_reduce_optional_content() {
+    fn fit_levels_keep_tray_and_reduce_optional_content() {
         let levels = Fit::levels(3);
-        assert_eq!(levels.len(), 6);
+        assert_eq!(levels.len(), 5);
+        assert_eq!((levels[0].max_tiles, levels[0].no_weekday), (3, false));
+        assert_eq!((levels[1].max_tiles, levels[1].no_weekday), (3, true));
         assert_eq!(
-            (levels[0].max_tiles, levels[0].no_weekday, levels[0].no_tray),
-            (3, false, false)
+            levels.iter().map(|fit| fit.max_tiles).collect::<Vec<_>>(),
+            vec![3, 3, 2, 1, 0]
         );
-        assert_eq!(
-            (levels[1].max_tiles, levels[1].no_weekday, levels[1].no_tray),
-            (3, true, false)
+    }
+
+    #[test]
+    fn grouped_taskbar_keeps_pins_fixed_and_groups_other_apps() {
+        let (desktops, pins) = taskbar_fixture();
+        let sections = taskbar_sections_from(
+            &desktops,
+            &pins,
+            0,
+            norbanner_config::WorkspaceAppDisplay::Grouped,
+            10,
+            true,
         );
-        assert_eq!(
-            (levels[2].max_tiles, levels[2].no_weekday, levels[2].no_tray),
-            (3, true, true)
+        let ids: Vec<Vec<_>> = sections
+            .iter()
+            .map(|section| section.iter().map(|(_, app)| app.app_id.as_str()).collect())
+            .collect();
+        assert_eq!(ids, vec![vec!["pinned"], vec!["first"], vec!["second"]]);
+    }
+
+    #[test]
+    fn current_workspace_taskbar_keeps_pins_and_limits_running_apps() {
+        let (desktops, pins) = taskbar_fixture();
+        let sections = taskbar_sections_from(
+            &desktops,
+            &pins,
+            1,
+            norbanner_config::WorkspaceAppDisplay::Current,
+            10,
+            true,
         );
-        assert_eq!(
-            levels
-                .iter()
-                .skip(3)
-                .map(|fit| fit.max_tiles)
-                .collect::<Vec<_>>(),
-            vec![2, 1, 0]
+        let ids: Vec<Vec<_>> = sections
+            .iter()
+            .map(|section| section.iter().map(|(_, app)| app.app_id.as_str()).collect())
+            .collect();
+        assert_eq!(ids, vec![vec!["pinned"], vec!["second"]]);
+    }
+
+    #[test]
+    fn all_workspace_taskbar_flattens_running_apps_after_pins() {
+        let (desktops, pins) = taskbar_fixture();
+        let sections = taskbar_sections_from(
+            &desktops,
+            &pins,
+            1,
+            norbanner_config::WorkspaceAppDisplay::All,
+            10,
+            true,
         );
+        let ids: Vec<Vec<_>> = sections
+            .iter()
+            .map(|section| section.iter().map(|(_, app)| app.app_id.as_str()).collect())
+            .collect();
+        assert_eq!(ids, vec![vec!["pinned"], vec!["second", "first"]]);
     }
 }

@@ -11,9 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use norbanner_config::{Config, GalleryStyle};
+use norbanner_config::{Config, GalleryStyle, LauncherDesign};
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
 use norbanner_shell::{apps::App, icons::IconImage, session};
+use norbanner_theme::Color;
 
 use super::categories::{self, Category};
 use crate::{
@@ -64,6 +65,8 @@ pub struct LauncherState {
     pub categories: Vec<(Category, Vec<Item>)>,
     /// The home view's grid: the most launched apps, then alphabetical.
     pub pinned: Vec<Item>,
+    /// The apps shown when the typebar search is empty.
+    pub typebar_starred: Vec<Item>,
     /// The home view's app list: "Most used", then every app under its
     /// letter.
     pub list: Vec<Row>,
@@ -128,8 +131,21 @@ pub enum Row {
 /// Columns and rows of the home view's app grid.
 pub const GRID_COLUMNS: usize = 6;
 pub const GRID_ROWS: usize = 2;
+pub const GRID_ROWS_WITHOUT_CATEGORIES: usize = 5;
 /// Columns of a category's app grid.
 pub const CATEGORY_COLUMNS: usize = 6;
+
+pub const fn home_grid_rows(show_categories: bool) -> usize {
+    if show_categories {
+        GRID_ROWS
+    } else {
+        GRID_ROWS_WITHOUT_CATEGORIES
+    }
+}
+
+pub const fn home_grid_capacity(show_categories: bool) -> usize {
+    GRID_COLUMNS * home_grid_rows(show_categories)
+}
 /// Help files, manuals, uninstallers and websites Start lists beside the
 /// apps they belong to.
 fn is_helper(name: &str) -> bool {
@@ -388,7 +404,7 @@ impl LauncherState {
     }
 
     /// Builds the home view: the grid, "Most used" and the A–Z list.
-    fn build_home(&mut self, apps: &[App]) {
+    fn build_home(&mut self, apps: &[App], config: &Config) {
         self.load_usage();
         let item = |app: &App| Item {
             kind: Kind::App(app.id.clone()),
@@ -407,12 +423,20 @@ impl LauncherState {
             self.usage.get(&app.id).copied().unwrap_or(0) * 5
                 + self.windows_usage.get(&app.id).copied().unwrap_or(0)
         };
-        let pins: Vec<&App> = self
+        let start_pins: Vec<&App> = config
+            .launcher
+            .pins
+            .iter()
+            .filter_map(|id| apps.iter().find(|app| app.id.eq_ignore_ascii_case(id)))
+            .collect();
+        let taskbar_pins: Vec<&App> = self
             .taskbar
             .iter()
             .filter_map(|id| apps.iter().find(|app| &app.id == id))
             .collect();
-        let is_pin = |app: &&App| pins.iter().any(|p| p.id == app.id);
+        let is_pin = |app: &&App| {
+            start_pins.iter().any(|p| p.id == app.id) || taskbar_pins.iter().any(|p| p.id == app.id)
+        };
         let mut used: Vec<&App> = alphabetical
             .iter()
             .copied()
@@ -428,7 +452,16 @@ impl LauncherState {
             .collect();
         // The grid: the taskbar's pins, then what is used most, then well
         // known apps, then the rest; never help files or uninstallers.
-        let mut pinned: Vec<&App> = pins.clone();
+        let capacity = home_grid_capacity(config.launcher.show_categories);
+        let mut pinned: Vec<&App> = start_pins.iter().copied().take(capacity).collect();
+        for app in taskbar_pins {
+            if pinned.len() >= capacity {
+                break;
+            }
+            if !pinned.iter().any(|p| p.id == app.id) {
+                pinned.push(app);
+            }
+        }
         let well_known = alphabetical
             .iter()
             .copied()
@@ -441,7 +474,7 @@ impl LauncherState {
             .chain(well_known)
             .chain(rest)
         {
-            if pinned.len() >= GRID_COLUMNS * GRID_ROWS {
+            if pinned.len() >= capacity {
                 break;
             }
             if !pinned.iter().any(|p| p.id == app.id) {
@@ -449,6 +482,7 @@ impl LauncherState {
             }
         }
         self.pinned = pinned.into_iter().map(item).collect();
+        self.typebar_starred = start_pins.iter().copied().map(item).collect();
         let mut list = Vec::new();
         if !most.is_empty() {
             list.push(Row::Header(text().most_used.to_string()));
@@ -528,8 +562,12 @@ impl LauncherState {
             // Back home (the drawer opened again, or the query was erased)
             // after `>wallpaper `: the apps are not slides.
             self.leave_slider();
-            self.build_home(apps);
-            self.items = self.pinned.clone();
+            self.build_home(apps, config);
+            self.items = if config.launcher.design == LauncherDesign::Typebar {
+                self.typebar_starred.clone()
+            } else {
+                self.pinned.clone()
+            };
             self.selected = self.selected.min(self.items.len().saturating_sub(1));
             self.first = 0;
             return;
@@ -1022,17 +1060,28 @@ fn metrics(ui: &Ctx) -> Metrics {
     let gap = 10.0 * d;
     let strip = 60.0 * d;
     let width = 640.0 * d;
-    let height = pad
-        + search
-        + 8.0 * d
-        + title
-        + cell_h * GRID_ROWS as f32
-        + 6.0 * d
-        + title
-        + tile_h * 2.0
-        + gap
-        + pad
-        + strip;
+    let row = 44.0 * d;
+    let header = 28.0 * d;
+    let height = if ui.config.launcher.design == LauncherDesign::Typebar {
+        pad * 2.0
+            + search
+            + 8.0 * d
+            + title
+            + header
+            + row * ui.config.launcher.max_shown as f32
+            + strip
+    } else {
+        pad + search
+            + 8.0 * d
+            + title
+            + cell_h * GRID_ROWS as f32
+            + 6.0 * d
+            + title
+            + tile_h * 2.0
+            + gap
+            + pad
+            + strip
+    };
     Metrics {
         d,
         width,
@@ -1045,8 +1094,8 @@ fn metrics(ui: &Ctx) -> Metrics {
         tile_h,
         gap,
         strip,
-        row: 44.0 * d,
-        header: 28.0 * d,
+        row,
+        header,
     }
 }
 
@@ -1104,25 +1153,38 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         results(ui, body, &m, launcher);
     } else if launcher.slider {
         wallpaper_slider(ui, body, &m, launcher);
+    } else if ui.config.launcher.design == LauncherDesign::Typebar {
+        if launcher.home {
+            typebar_home(ui, body, &m, launcher);
+        } else {
+            results(ui, body, &m, launcher);
+        }
     } else if !launcher.home {
         results(ui, body, &m, launcher);
     } else {
         match launcher.view {
             View::Categories => {
-                let pinned_h = m.title + m.cell_h * GRID_ROWS as f32;
-                pinned(
-                    ui,
-                    Rect::new(body.x, body.y, body.w, pinned_h),
-                    &m,
-                    launcher,
-                );
-                let rest = Rect::new(
-                    body.x,
-                    body.y + pinned_h + 6.0 * m.d,
-                    body.w,
-                    body.h - pinned_h - 6.0 * m.d,
-                );
-                category_tiles(ui, rest, &m, launcher);
+                if ui.config.launcher.show_categories {
+                    let rows = home_grid_rows(true);
+                    let pinned_h = m.title + m.cell_h * rows as f32;
+                    pinned(
+                        ui,
+                        Rect::new(body.x, body.y, body.w, pinned_h),
+                        &m,
+                        launcher,
+                        rows,
+                        false,
+                    );
+                    let rest = Rect::new(
+                        body.x,
+                        body.y + pinned_h + 6.0 * m.d,
+                        body.w,
+                        body.h - pinned_h - 6.0 * m.d,
+                    );
+                    category_tiles(ui, rest, &m, launcher);
+                } else {
+                    pinned(ui, body, &m, launcher, home_grid_rows(false), true);
+                }
             }
             View::Category(index) => category_view(ui, body, &m, launcher, index),
             View::List => list_view(ui, body, &m, launcher),
@@ -1664,13 +1726,25 @@ fn app_cell(ui: &mut Ui, cell: Rect, m: &Metrics, item: &Item, action: Action, s
     );
 }
 
-/// The pinned apps, two rows.
-fn pinned(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+/// The home grid. When categories are hidden, the A–Z shortcut sits in its
+/// heading and the grid expands into the freed space.
+fn pinned(
+    ui: &mut Ui,
+    area: Rect,
+    m: &Metrics,
+    launcher: &LauncherState,
+    rows: usize,
+    show_list_button: bool,
+) {
     let s = text();
-    title(ui, Rect::new(area.x, area.y, area.w, m.title), s.pinned);
+    let head = Rect::new(area.x, area.y, area.w, m.title);
+    title(ui, head, s.pinned);
+    if show_list_button {
+        list_button(ui, head, m);
+    }
     let top = area.y + m.title;
     let cell_w = area.w / GRID_COLUMNS as f32;
-    for (index, item) in launcher.pinned.iter().enumerate() {
+    for (index, item) in launcher.pinned.iter().take(GRID_COLUMNS * rows).enumerate() {
         let cell = Rect::new(
             area.x + (index % GRID_COLUMNS) as f32 * cell_w,
             top + (index / GRID_COLUMNS) as f32 * m.cell_h,
@@ -1683,14 +1757,10 @@ fn pinned(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     }
 }
 
-/// "All" with the view switch on the right, and the category tiles.
-fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+fn list_button(ui: &mut Ui, head: Rect, m: &Metrics) {
     let t = *ui.t;
     let pal = *ui.pal;
     let s = text();
-    let head = Rect::new(area.x, area.y, area.w, m.title);
-    title(ui, head, s.everything);
-    // The switch: a pill with the A–Z list.
     let style = TextStyle::new(t.font.small).weight(600.0);
     let (w, _) = ui.p.measure(s.view_list, style);
     let pill_w = w + t.icon.small + 22.0 * m.d;
@@ -1725,6 +1795,16 @@ fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState
         style,
         pal.on_surface,
     );
+}
+
+/// "All" with the view switch on the right, and the category tiles.
+fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let s = text();
+    let head = Rect::new(area.x, area.y, area.w, m.title);
+    title(ui, head, s.everything);
+    list_button(ui, head, m);
 
     let top = head.bottom();
     let columns = 4;
@@ -1880,6 +1960,106 @@ fn list_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     ui.p.unclip();
 }
 
+fn typebar_home(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let head = Rect::new(area.x, area.y, area.w, m.title);
+    title(ui, head, text().launcher_starred);
+    typebar_rows(
+        ui,
+        Rect::new(area.x, head.bottom(), area.w, area.bottom() - head.bottom()),
+        m,
+        launcher,
+    );
+    if launcher.items.is_empty() {
+        ui.p.text(
+            text().launcher_no_starred,
+            Rect::new(area.x, head.bottom(), area.w, m.row),
+            TextStyle::new(t.font.smaller).center(),
+            pal.on_surface_variant,
+        );
+    }
+}
+
+fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    ui.scroll(area, Action::LauncherSelect(usize::MAX));
+    ui.p.clip(area);
+    let mut y = area.y;
+    let mut index = launcher.first.min(launcher.items.len());
+    while let Some(item) = launcher.items.get(index) {
+        if y + m.row > area.bottom() {
+            break;
+        }
+        typebar_row(
+            ui,
+            Rect::new(area.x, y, area.w, m.row).inset_xy(0.0, 1.0),
+            m,
+            item,
+            index,
+            index == launcher.selected,
+        );
+        y += m.row;
+        index += 1;
+    }
+    ui.p.unclip();
+}
+
+fn star_button(ui: &mut Ui, rect: Rect, scale: f32, filled: bool, color: Color, action: Action) {
+    ui.button(rect, rect.w.min(rect.h) / 2.0, color, action);
+    let (cx, cy) = rect.center();
+    let outer_radius = 8.5 * scale;
+    let points: [(f32, f32); 11] = std::array::from_fn(|index| {
+        let point = index % 10;
+        let angle = -std::f32::consts::FRAC_PI_2 + point as f32 * std::f32::consts::PI / 5.0;
+        let radius = if point % 2 == 0 {
+            outer_radius
+        } else {
+            outer_radius * 0.45
+        };
+        (cx + radius * angle.cos(), cy + radius * angle.sin())
+    });
+    if filled {
+        ui.p.shape(&points[..10], color, color, None);
+    } else {
+        ui.p.polyline(&points, 1.7 * scale, color);
+    }
+}
+
+fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, selected: bool) {
+    let Kind::App(id) = &item.kind else {
+        app_row(ui, row, m, item, Action::LauncherRun(index), selected);
+        return;
+    };
+    let palette = *ui.pal;
+    let button_side = 32.0 * m.d;
+    let star_rect = Rect::new(
+        row.right() - button_side,
+        row.y + (row.h - button_side) / 2.0,
+        button_side,
+        button_side,
+    );
+    let app_area = Rect::new(row.x, row.y, row.w - button_side - 4.0 * m.d, row.h);
+    app_row(ui, app_area, m, item, Action::LauncherRun(index), selected);
+    let starred = ui
+        .config
+        .launcher
+        .pins
+        .iter()
+        .any(|pin| pin.eq_ignore_ascii_case(id));
+    star_button(
+        ui,
+        star_rect,
+        m.d,
+        starred,
+        if starred {
+            palette.primary
+        } else {
+            palette.on_surface_variant
+        },
+        Action::ToggleLauncherPin(id.clone()),
+    );
+}
+
 fn search_field(ui: &mut Ui, search: Rect, launcher: &LauncherState) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -2024,6 +2204,10 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     }
     if launcher.is_wallpaper_gallery() {
         wallpaper_results(ui, area, m, launcher);
+        return;
+    }
+    if ui.config.launcher.design == LauncherDesign::Typebar {
+        typebar_rows(ui, area, m, launcher);
         return;
     }
     ui.scroll(area, Action::LauncherSelect(usize::MAX));
@@ -2349,6 +2533,110 @@ mod tests {
 
         assert!(launcher.items[0].preview.is_some());
     }
+
+    #[test]
+    fn hiding_categories_expands_the_home_grid() {
+        let apps: Vec<App> = (0..36)
+            .map(|index| App {
+                id: format!("example-{index}"),
+                name: format!("Example app {index}"),
+                search: format!("example app {index}"),
+            })
+            .collect();
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            ..Default::default()
+        };
+        let mut config = Config::default();
+        config.launcher.show_categories = false;
+
+        launcher.refresh(&apps, &config);
+
+        assert_eq!(home_grid_rows(false), 5);
+        assert_eq!(launcher.pinned.len(), 30);
+        assert_eq!(launcher.items.len(), 30);
+    }
+
+    #[test]
+    fn explicit_start_pins_keep_order_and_precede_taskbar_pins() {
+        let apps: Vec<App> = (0..5)
+            .map(|index| App {
+                id: format!("example-{index}"),
+                name: format!("Example app {index}"),
+                search: format!("example app {index}"),
+            })
+            .collect();
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            taskbar: vec!["example-1".into(), "example-2".into()],
+            ..Default::default()
+        };
+        let mut config = Config::default();
+        config.launcher.pins = vec!["example-3".into(), "example-1".into()];
+
+        launcher.refresh(&apps, &config);
+
+        assert_eq!(
+            launcher
+                .pinned
+                .iter()
+                .take(3)
+                .map(|item| match &item.kind {
+                    Kind::App(id) => id.as_str(),
+                    _ => "",
+                })
+                .collect::<Vec<_>>(),
+            ["example-3", "example-1", "example-2"]
+        );
+    }
+
+    #[test]
+    fn typebar_shows_only_starred_apps_at_home_and_search_results_when_typing() {
+        fn app_ids(items: &[Item]) -> Vec<&str> {
+            items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    Kind::App(id) => Some(id.as_str()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        let apps: Vec<App> = [
+            ("app-charlie", "Charlie", "charlie"),
+            ("app-alpha", "Alpha", "alpha"),
+            ("app-delta", "Delta", "delta"),
+            ("app-bravo", "Bravo", "bravo"),
+        ]
+        .into_iter()
+        .map(|(id, name, search)| App {
+            id: id.into(),
+            name: name.into(),
+            search: format!("example {search}"),
+        })
+        .collect();
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            ..Default::default()
+        };
+        let mut config = Config::default();
+        config.launcher.design = LauncherDesign::Typebar;
+        config.launcher.pins = vec!["app-delta".into(), "app-alpha".into()];
+
+        launcher.refresh(&apps, &config);
+
+        assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
+
+        launcher.query = "brav".into();
+        launcher.refresh(&apps, &config);
+
+        assert_eq!(app_ids(&launcher.items), ["app-bravo"]);
+
+        launcher.query.clear();
+        launcher.refresh(&apps, &config);
+        assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
+    }
+
     #[test]
     fn opening_again_after_the_wallpaper_command_shows_home() {
         let mut launcher = LauncherState {

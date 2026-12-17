@@ -134,6 +134,16 @@ pub struct ActiveWindow {
 pub struct DesktopApp {
     pub app_id: String,
     pub windows: Vec<isize>,
+    pub pinned: bool,
+}
+
+/// A pinned app in its fixed taskbar position and the desktop with its
+/// windows, if it is currently open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinnedApp {
+    pub id: String,
+    pub desktop: usize,
+    pub windows: Vec<isize>,
 }
 
 /// The keyboard layouts the user can change between.
@@ -209,6 +219,8 @@ pub struct SystemState {
     pub desktops: Desktops,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
+    /// Pinned apps stay in this order rather than moving between desktops.
+    pub pinned_apps: Vec<PinnedApp>,
     pub active: Option<ActiveWindow>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.

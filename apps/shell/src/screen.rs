@@ -728,6 +728,7 @@ impl Screen {
         };
         let (dw, dh) = dashboard::animated_size(&dash_ctx, &self.dash_state, now);
         let (lw, lh) = launcher::size(ctx, launcher_state);
+        let launcher_bounds = launcher_bounds(w, h, border);
         let (sw, sh) = session::size(ctx);
         let (ow, oh) = osd::size(ctx, self.monitor);
         let (yw, yh) = lyrics::size(ctx);
@@ -902,12 +903,9 @@ impl Screen {
             },
             launcher: {
                 let edge = Edge::from(config.launcher.side);
-                let along = match edge {
-                    Edge::Top | Edge::Bottom => center_x,
-                    Edge::Left | Edge::Right => center_y,
-                };
+                let along = launcher_along(launcher_bounds, edge);
                 place(
-                    inner,
+                    launcher_bounds,
                     edge,
                     along,
                     lw,
@@ -1465,6 +1463,22 @@ fn next_mixer_from_bar(from_bar: bool, wanted: bool, progress: f32) -> bool {
     from_bar && (wanted || progress > 0.001)
 }
 
+fn launcher_bounds(width: f32, height: f32, border: f32) -> Rect {
+    Rect::new(
+        border,
+        border,
+        (width - border * 2.0).max(0.0),
+        (height - border * 2.0).max(0.0),
+    )
+}
+
+fn launcher_along(bounds: Rect, edge: Edge) -> f32 {
+    match edge {
+        Edge::Top | Edge::Bottom => bounds.x + bounds.w / 2.0,
+        Edge::Left | Edge::Right => bounds.y + bounds.h / 2.0,
+    }
+}
+
 /// Expands `inner` outward along any edge whose frame thickness is 0 so the
 /// SDF draws no frame, shadow, outline, or corner rounding on that edge.
 fn sdf_hole(inner: Rect, bar_side: Side, bar_w: f32, border: f32) -> Rect {
@@ -1727,5 +1741,14 @@ mod tests {
         assert!(next_mixer_from_bar(true, false, 0.4));
         assert!(!next_mixer_from_bar(true, false, 0.001));
         assert!(!next_mixer_from_bar(false, true, 1.0));
+    }
+
+    #[test]
+    fn launcher_stays_centered_in_screen_bounds_during_bar_reveal() {
+        let screen = launcher_bounds(1920.0, 1080.0, 10.0);
+        assert_eq!(launcher_along(screen, Edge::Top), 960.0);
+        assert_eq!(launcher_along(screen, Edge::Bottom), 960.0);
+        assert_eq!(launcher_along(screen, Edge::Left), 540.0);
+        assert_eq!(launcher_along(screen, Edge::Right), 540.0);
     }
 }

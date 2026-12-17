@@ -145,11 +145,31 @@ pub enum Side {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum WorkspaceAppDisplay {
+    /// Running apps remain grouped by desktop.
+    #[default]
+    Grouped,
+    /// Show only running apps on the current desktop.
+    Current,
+    /// Show running apps from every desktop without group separators.
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GalleryStyle {
     #[default]
     Cinematic,
     Minimal,
     Neon,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LauncherDesign {
+    #[default]
+    Windows,
+    Typebar,
 }
 
 section!(
@@ -252,7 +272,10 @@ section!(Workspaces {
     shown: u32 = 3,
     active_indicator: bool = true,
     show_windows: bool = true,
+    switch_animation: bool = true,
     max_window_icons: u32 = 10,
+    app_icon_scale: f32 = 1.0,
+    app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
 });
 
 section!(BarClock {
@@ -379,6 +402,8 @@ section!(
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: bottom (the default), top, left or right.
         side: Side = Side::Bottom,
+        /// Home-page layout: Windows-inspired tiles or a search-first app list.
+        design: LauncherDesign = LauncherDesign::Windows,
         max_shown: u32 = 7,
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
@@ -388,6 +413,11 @@ section!(
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
         /// Enables the gallery's selection animation and motion effects.
         gallery_animation: bool = true,
+        /// Show automatically generated app categories on the home page.
+        show_categories: bool = true,
+        /// Apps explicitly pinned to the launcher's Start page, in display order.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pins: Vec<String> = Vec::new(),
         /// Whether Settings has been opened: until then its button in the
         /// launcher glows, so it is found.
         settings_seen: bool = false,
@@ -896,6 +926,7 @@ impl Config {
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        self.bar.workspaces.app_icon_scale = self.bar.workspaces.app_icon_scale.clamp(0.75, 1.5);
         // Lists saved before an item existed lack it: it joins, switched off,
         // after workspaces (or logo), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "desktops") {
@@ -1208,9 +1239,16 @@ mod tests {
         assert!(config.bar.clock.show_icon);
         assert_eq!(config.desktop.icon_size, "medium");
         assert_eq!(config.desktop.icon_size_px(), 46);
+        assert_eq!(
+            config.bar.workspaces.app_display,
+            WorkspaceAppDisplay::Grouped
+        );
+        assert!(config.bar.workspaces.switch_animation);
+        assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
         assert_eq!(config.bar.entries.len(), 12);
         assert_eq!(config.dashboard.sections.len(), 5);
         assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
+        assert!(config.launcher.show_categories);
         Ok(())
     }
 
@@ -1283,6 +1321,33 @@ mod tests {
     }
 
     #[test]
+    fn launcher_pins_keep_their_order_in_shell_json() -> Result<(), serde_json::Error> {
+        let mut config = Config::default();
+        config.launcher.pins = vec!["app-second".into(), "app-first".into()];
+
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(
+            saved["launcher"]["pins"],
+            serde_json::json!(["app-second", "app-first"])
+        );
+        let loaded: Config = serde_json::from_value(saved)?;
+        assert_eq!(loaded.launcher.pins, config.launcher.pins);
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_design_round_trips_as_typebar() -> Result<(), serde_json::Error> {
+        let mut config = Config::default();
+        config.launcher.design = LauncherDesign::Typebar;
+
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(saved["launcher"]["design"], "typebar");
+        let loaded: Config = serde_json::from_value(saved)?;
+        assert_eq!(loaded.launcher.design, LauncherDesign::Typebar);
+        Ok(())
+    }
+
+    #[test]
     fn custom_desktop_icon_size_round_trips_through_shell_json() -> Result<(), serde_json::Error> {
         let mut config = Config::default();
         config.desktop.icon_size = "custom".into();
@@ -1304,6 +1369,7 @@ mod tests {
         assert_eq!(zero.border.thickness, 0.0);
         config.border.thickness = 500.0;
         config.bar.thickness = 10.0;
+        config.bar.workspaces.app_icon_scale = 9.0;
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
@@ -1315,6 +1381,7 @@ mod tests {
         let config = config.sanitized();
         assert_eq!(config.border.thickness, 60.0);
         assert_eq!(config.bar.thickness, 32.0);
+        assert_eq!(config.bar.workspaces.app_icon_scale, 1.5);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");
@@ -1323,6 +1390,9 @@ mod tests {
         assert_eq!(config.appearance.neon_height, 4.0);
         assert_eq!(config.appearance.neon_expand, 0.0);
         assert_eq!(config.appearance.neon_intensity, 2.0);
+        let mut config = config;
+        config.bar.workspaces.app_icon_scale = 0.0;
+        assert_eq!(config.sanitized().bar.workspaces.app_icon_scale, 0.75);
     }
 
     #[test]

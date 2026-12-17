@@ -31,13 +31,25 @@ pub enum Page {
     Dashboard,
     /// The full forecast, opened from the summary or the bar's weather item.
     Weather,
+    Workspaces,
 }
 
 impl Page {
+    const ALL: [Self; 3] = [Self::Dashboard, Self::Weather, Self::Workspaces];
+
     fn index(self) -> usize {
         match self {
             Self::Dashboard => 0,
             Self::Weather => 1,
+            Self::Workspaces => 2,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "tab_dashboard",
+            Self::Weather => "tab_weather",
+            Self::Workspaces => "tab_workspaces",
         }
     }
 }
@@ -250,7 +262,7 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     let gap = t.spacing.medium;
     let left = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
     let w = left + gap + l.media_w + t.padding.large * 2.0;
-    let h = l.user_h + gap + l.row_h + t.padding.large * 2.0;
+    let h = tabs_height(t) + gap + l.user_h + gap + l.row_h + t.padding.large * 2.0;
     (w, h)
 }
 
@@ -262,38 +274,89 @@ pub fn animated_size(ui: &Ctx, _dash: &DashState, _now: Instant) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
+    let gap = t.spacing.medium;
     let area = rect.inset(t.padding.large);
+    tabs(ui, (area.x, area.y), dash);
+    let body = Rect::new(
+        area.x,
+        area.y + tabs_height(&t) + gap,
+        area.w,
+        area.h - tabs_height(&t) - gap,
+    );
     let (progress, direction) = dash.transition(ui.now);
     let before = ui.p.opacity;
     ui.p.opacity *= progress;
     let body = Rect::new(
-        area.x + direction * (1.0 - progress) * t.spacing.large_increased,
-        area.y,
-        area.w,
-        area.h,
+        body.x + direction * (1.0 - progress) * t.spacing.large_increased,
+        body.y,
+        body.w,
+        body.h,
     );
     match dash.page {
         Page::Weather => weather_page(ui, body),
         Page::Dashboard => dashboard_page(ui, body, dash),
+        Page::Workspaces => workspaces_page(ui, body),
     }
     ui.p.opacity = before;
 }
 
-/// The full weather forecast: a back button and a refresh button over it.
+fn tabs_height(t: &crate::tokens::Tokens) -> f32 {
+    t.font.normal * 2.6
+}
+
+fn tab_width(t: &crate::tokens::Tokens) -> f32 {
+    t.font.normal * 7.5
+}
+
+fn tabs_width(t: &crate::tokens::Tokens) -> f32 {
+    tab_width(t) * Page::ALL.len() as f32 + TAB_INSET * 2.0
+}
+
+const TAB_INSET: f32 = 3.0;
+
+fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let track = Rect::new(at.0, at.1, tabs_width(&t), tabs_height(&t));
+    ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    for (index, page) in Page::ALL.into_iter().enumerate() {
+        let pill = Rect::new(
+            track.x + TAB_INSET + tab_width(&t) * index as f32,
+            track.y + TAB_INSET,
+            tab_width(&t),
+            track.h - TAB_INSET * 2.0,
+        );
+        let open = dash.page == page;
+        if open {
+            ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+        } else {
+            ui.button(
+                pill,
+                pill.h / 2.0,
+                pal.on_surface,
+                Action::DashboardPage(page),
+            );
+        }
+        ui.p.text(
+            word(page.label()),
+            pill,
+            TextStyle::new(t.font.normal).weight(600.0).center(),
+            if open {
+                pal.on_secondary_container
+            } else {
+                pal.on_surface_variant
+            },
+        );
+    }
+}
+
+/// The full weather forecast, a click away from the summary and the bar's
+/// weather item: the forecast and a refresh button.
 fn weather_page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     let gap = t.spacing.medium;
     let head = t.font.normal * 2.6;
-    ui.icon_button(
-        Rect::new(area.x, area.y, head, head),
-        icons::CHEVRON_LEFT,
-        t.icon.medium,
-        0.0,
-        Some(pal.surface_container_high),
-        pal.on_surface_variant,
-        Action::DashboardPage(Page::Dashboard),
-    );
     ui.icon_button(
         Rect::new(area.right() - head, area.y, head, head),
         icons::CACHED,
@@ -305,17 +368,125 @@ fn weather_page(ui: &mut Ui, area: Rect) {
     );
     ui.p.text(
         word("tab_weather"),
-        Rect::new(
-            area.x + head + gap,
-            area.y,
-            area.w - head * 2.0 - gap * 2.0,
-            head,
-        ),
+        Rect::new(area.x, area.y, area.w - head - gap, head),
         TextStyle::new(t.font.large).weight(600.0),
         pal.on_surface,
     );
     let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);
     super::weather::page(ui, body);
+}
+
+fn open_workspace_apps(
+    desktop_apps: &[Vec<crate::state::DesktopApp>],
+) -> Vec<(usize, Vec<crate::state::DesktopApp>)> {
+    desktop_apps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, apps)| {
+            let apps: Vec<_> = apps
+                .iter()
+                .filter(|app| !app.windows.is_empty())
+                .cloned()
+                .collect();
+            (!apps.is_empty()).then_some((index, apps))
+        })
+        .collect()
+}
+
+fn workspaces_page(ui: &mut Ui, area: Rect) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    ui.card(area, t.rounding.extra_large);
+    let desktops = open_workspace_apps(&ui.state.desktop_apps);
+    if desktops.is_empty() {
+        ui.p.text(
+            word("workspaces_empty"),
+            area,
+            TextStyle::new(t.font.normal).center(),
+            pal.on_surface_variant,
+        );
+        return;
+    }
+    let gap = t.spacing.medium;
+    let columns = desktops.len().min(5);
+    let rows = desktops.len().div_ceil(columns);
+    let card_w = (area.w - gap * (columns - 1) as f32) / columns as f32;
+    let card_h = (area.h - gap * (rows - 1) as f32) / rows as f32;
+    let current = ui.state.desktops.current;
+    for (slot, (index, apps)) in desktops.into_iter().enumerate() {
+        let column = slot % columns;
+        let row = slot / columns;
+        let card = Rect::new(
+            area.x + column as f32 * (card_w + gap),
+            area.y + row as f32 * (card_h + gap),
+            card_w,
+            card_h,
+        );
+        let selected = index == current;
+        ui.p.rect(
+            card.inset(t.padding.medium),
+            t.rounding.large,
+            if selected {
+                pal.secondary_container
+            } else {
+                pal.surface_container_high
+            },
+        );
+        ui.click(card, Action::StepDesktop(index as i32 - current as i32));
+        ui.p.text(
+            &format!("{} {}", word("workspace"), index + 1),
+            Rect::new(
+                card.x + t.padding.large,
+                card.y + t.padding.large,
+                card.w - t.padding.large * 2.0,
+                t.font.normal * 2.0,
+            ),
+            TextStyle::new(t.font.normal).weight(600.0).center(),
+            if selected {
+                pal.on_secondary_container
+            } else {
+                pal.on_surface
+            },
+        );
+        let icon = t.icon.large * 1.2;
+        let tile_gap = t.spacing.medium;
+        let cols = ((card.w - t.padding.large * 2.0) / (icon + tile_gap))
+            .floor()
+            .max(1.0) as usize;
+        let start_y = card.y + t.padding.large * 2.0 + t.font.normal * 2.0;
+        let rows = ((card.bottom() - t.padding.large - start_y) / (icon + tile_gap))
+            .floor()
+            .max(0.0) as usize;
+        for (n, app) in apps.into_iter().take(cols.saturating_mul(rows)).enumerate() {
+            let col = n % cols;
+            let row = n / cols;
+            let tile = Rect::new(
+                card.x + t.padding.large + col as f32 * (icon + tile_gap),
+                start_y + row as f32 * (icon + tile_gap),
+                icon,
+                icon,
+            );
+            ui.button(
+                tile,
+                t.rounding.medium,
+                pal.on_surface,
+                Action::ActivateApp {
+                    desktop: index,
+                    windows: app.windows,
+                },
+            );
+            if let Some(image) = ui.state.icons.get(&app.app_id) {
+                ui.p.image_fit(
+                    state::image_key(&app.app_id),
+                    &image,
+                    tile.inset(t.padding.small),
+                );
+            } else {
+                let (cx, cy) = tile.center();
+                ui.p.circle(cx, cy, icon * 0.18, pal.outline);
+            }
+        }
+    }
 }
 
 fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
@@ -1036,5 +1207,64 @@ mod tests {
         let (progress, _) = dash.calendar_transition(later);
         assert_eq!(progress, 1.0);
         assert!(!dash.animating(later));
+    }
+
+    #[test]
+    fn workspace_page_lists_open_programs_but_not_unlaunched_pins() {
+        let desktop_apps = vec![
+            vec![
+                crate::state::DesktopApp {
+                    app_id: "open-pinned".into(),
+                    windows: vec![1],
+                    pinned: true,
+                },
+                crate::state::DesktopApp {
+                    app_id: "not-open".into(),
+                    windows: Vec::new(),
+                    pinned: true,
+                },
+            ],
+            vec![crate::state::DesktopApp {
+                app_id: "open-app".into(),
+                windows: vec![2],
+                pinned: false,
+            }],
+        ];
+        let workspaces = open_workspace_apps(&desktop_apps);
+        assert_eq!(
+            workspaces
+                .iter()
+                .map(|(index, apps)| (
+                    *index,
+                    apps.iter()
+                        .map(|app| app.app_id.as_str())
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>(),
+            vec![(0, vec!["open-pinned"]), (1, vec!["open-app"])]
+        );
+    }
+
+    #[test]
+    fn page_selection_animates_the_page_change() {
+        let now = Instant::now();
+        let mut dash = DashState::default();
+
+        dash.select(Page::Weather, now);
+
+        assert_eq!(dash.page, Page::Weather);
+        assert!(dash.animating(now));
+        assert!(!dash.animating(now + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn workspace_page_can_be_selected() {
+        let now = Instant::now();
+        let mut dash = DashState::default();
+
+        dash.select(Page::Workspaces, now);
+
+        assert_eq!(dash.page, Page::Workspaces);
+        assert!(dash.animating(now));
     }
 }
