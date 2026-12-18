@@ -77,7 +77,12 @@
   "keyboardLanguage": "কীবোর্ডের ভাষা",
   "keyboardLanguageHint": "দুই বা তার বেশি লেআউট থাকলে বারে দেখায়। ভাষা বদলাতে ক্লিক করুন; Win+Space এখন Windows-এর বদলে এটি ব্যবহার করে।",
   "statusIcons": "স্ট্যাটাস আইকন",
+  "notificationCenter": "বিজ্ঞপ্তি কেন্দ্র",
+  "notificationCenterHint": "Norbanner-এর বিজ্ঞপ্তি কেন্দ্র ও ব্যানার দেখান। বার বা Win+N দিয়ে খুলুন (Windows 10-এ Win+A)।",
+  "windowsSwitchAnimation": "Windows ডেস্কটপ বদলের অ্যানিমেশন",
+  "windowsSwitchAnimationHint": "Norbanner দিয়ে ডেস্কটপ বদলানোর সময় Windows-এর অ্যানিমেশন দেখান। সমর্থিত সংস্করণে এটি বন্ধ করলে Ctrl+Win+বাম/ডান তীরেও তা প্রযোজ্য।",
   "statusNames": {
+    "notifications": "বিজ্ঞপ্তি",
     "lockStatus": "ক্যাপস লক / নাম লক",
     "audio": "ভলিউম",
     "microphone": "মাইক্রোফোন",

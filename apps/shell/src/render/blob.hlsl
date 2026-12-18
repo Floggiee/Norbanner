@@ -8,14 +8,14 @@ cbuffer Scene : register(b0)
     float4 params;       // hole radius, smoothing, shadow size, shadow alpha
     float4 surfaceColor; // premultiplied
     float4 shadowColor;  // straight rgb
-    float4 counts;       // x: blob count, y: outline width (px)
+    float4 counts;       // x: total blobs, y: outline width (px), z: connected blobs
     float4 glass;        // x: wallpaper behind (0/1), y: tint over it
     float4 cover;        // wallpaper uv = pixel * xy + zw
     float4 outlineColor; // straight rgb, a = strength (0: none)
     float4 neonColor;    // straight rgb, a = strength (0: none)
     float4 neonParams;   // x: tube width (px), y: glow reach (px)
     float4 blobs[24];    // x, y, w, h
-    float4 blobRadii[24];// radius in x
+    float4 blobRadii[24];// radius in x, floating opacity in y
 };
 
 Texture2D wallpaper : register(t0);
@@ -51,25 +51,9 @@ float smoothMin(float a, float b, float k)
     return min(a, b) - h * h * k * 0.25;
 }
 
-float4 ps(VsOut i) : SV_Target
+float4 shadeSurface(float d, float4 surface)
 {
-    float2 p = i.pos.xy;
-    float d = (inner.z > 0.0 && inner.w > 0.0) ? -roundedBox(p, inner, params.x) : -1.0e4;
-    int count = (int)counts.x;
-    [loop]
-    for (int b = 0; b < count; b++)
-    {
-        d = smoothMin(d, roundedBox(p, blobs[b], blobRadii[b].x), params.y);
-    }
     float inside = saturate(0.5 - d);
-    float4 surface = surfaceColor;
-    if (glass.x > 0.5)
-    {
-        // Frosted glass: the blurred wallpaper under the surface colour.
-        float3 behind = wallpaper.Sample(linearClamp, p * cover.xy + cover.zw).rgb;
-        float3 tint = surfaceColor.a > 0.0 ? surfaceColor.rgb / surfaceColor.a : surfaceColor.rgb;
-        surface = float4(lerp(behind, tint, glass.y), 1.0);
-    }
     // A thin line along the surface's edge, inside it, so the frame and the
     // drawers stand out from dark windows and wallpapers.
     float ring = saturate(d + counts.y + 0.5) * outlineColor.a;
@@ -88,4 +72,47 @@ float4 ps(VsOut i) : SV_Target
         result = float4(lit * n, n) + result * (1.0 - n);
     }
     return result;
+}
+
+float4 ps(VsOut i) : SV_Target
+{
+    float2 p = i.pos.xy;
+    float d = (inner.z > 0.0 && inner.w > 0.0) ? -roundedBox(p, inner, params.x) : -1.0e4;
+    int count = (int)counts.x;
+    int attached = (int)counts.z;
+    [loop]
+    for (int b = 0; b < attached; b++)
+    {
+        d = smoothMin(d, roundedBox(p, blobs[b], blobRadii[b].x), params.y);
+    }
+
+    float4 surface = surfaceColor;
+    if (glass.x > 0.5)
+    {
+        float3 behind = wallpaper.Sample(linearClamp, p * cover.xy + cover.zw).rgb;
+        float3 tint = surfaceColor.a > 0.0 ? surfaceColor.rgb / surfaceColor.a : surfaceColor.rgb;
+        surface = float4(lerp(behind, tint, glass.y), 1.0);
+    }
+    float4 frame = shadeSurface(d, surface);
+    if (count == attached)
+    {
+        return frame;
+    }
+
+    // Floating cards use the same material without melting into the frame
+    // or into each other. Their visible bounds are assigned by the layout.
+    float nearest = 1.0e4;
+    float opacity = 0.0;
+    [loop]
+    for (int f = attached; f < count; f++)
+    {
+        float distance = roundedBox(p, blobs[f], blobRadii[f].x);
+        if (distance < nearest)
+        {
+            nearest = distance;
+            opacity = blobRadii[f].y;
+        }
+    }
+    float4 card = shadeSurface(nearest, surface) * opacity;
+    return card + frame * (1.0 - card.a);
 }

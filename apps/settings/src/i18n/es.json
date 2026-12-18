@@ -77,7 +77,12 @@
   "keyboardLanguage": "Idioma del teclado",
   "keyboardLanguageHint": "Aparece en la barra si tienes dos o más distribuciones instaladas. Haz clic para cambiar de idioma; Win+Espacio lo usa en lugar del selector de Windows.",
   "statusIcons": "Iconos de estado",
+  "notificationCenter": "Centro de notificaciones",
+  "notificationCenterHint": "Muestra las notificaciones y los avisos de Norbanner. Ábrelo desde la barra o con Win+N (Win+A en Windows 10).",
+  "windowsSwitchAnimation": "Animación de escritorios de Windows",
+  "windowsSwitchAnimationHint": "Reproduce la animación de Windows al cambiar de escritorio con Norbanner. Al desactivarla, también se aplica a Ctrl+Win+Izquierda/Derecha en versiones compatibles.",
   "statusNames": {
+    "notifications": "Notificaciones",
     "lockStatus": "Bloq Mayús / Bloq Num",
     "audio": "Volumen",
     "microphone": "Micrófono",

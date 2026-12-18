@@ -478,6 +478,59 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "desktop_name",
+        ["Desktop", "Escritorio", "Bureau", "Área de trabalho"],
+    ),
+    (
+        "notification_center",
+        [
+            "Notifications",
+            "Notificaciones",
+            "Notifications",
+            "Notificações",
+        ],
+    ),
+    (
+        "notification_quiet_on",
+        [
+            "Banners paused",
+            "Avisos en pausa",
+            "Bannières en pause",
+            "Banners pausados",
+        ],
+    ),
+    (
+        "notification_quiet_off",
+        [
+            "Banners on",
+            "Avisos activos",
+            "Bannières actives",
+            "Banners ativos",
+        ],
+    ),
+    (
+        "notification_empty",
+        [
+            "No notifications",
+            "Sin notificaciones",
+            "Aucune notification",
+            "Sem notificações",
+        ],
+    ),
+    (
+        "notification_waiting",
+        [
+            "Waiting for Windows notifications",
+            "Esperando notificaciones de Windows",
+            "En attente des notifications Windows",
+            "Aguardando notificações do Windows",
+        ],
+    ),
+    (
+        "notification_clear",
+        ["Clear all", "Borrar todo", "Tout effacer", "Limpar tudo"],
+    ),
+    (
         "app_menu",
         [
             "App's menu",

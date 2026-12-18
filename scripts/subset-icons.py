@@ -26,6 +26,9 @@ ICONS = ROOT / "apps" / "shell" / "src" / "icons.rs"
 OUT = ROOT / "assets" / "fonts" / "MaterialSymbolsRounded.ttf"
 BASE = "https://github.com/google/material-design-icons/raw/master/variablefont/"
 NAME = "MaterialSymbolsRounded%5BFILL,GRAD,opsz,wght%5D"
+# Upstream moved these names in the catalogue but still ships the original
+# shapes at their old codepoints. Keep the shapes used by the shell.
+LEGACY_CODEPOINTS = {("edit", "e3c9"), ("delete", "e872")}
 
 
 def fetch(url: str, into: pathlib.Path) -> pathlib.Path:
@@ -40,12 +43,15 @@ def main() -> None:
 
     catalogue = dict(line.split() for line in points_path.read_text().splitlines() if line.strip())
     wanted = re.findall(r"u\{([0-9a-f]+)\}'; // (\w+)", ICONS.read_text(encoding="utf-8"))
+    font = TTFont(font_path)
+    cmap = font.getBestCmap()
     for code, name in wanted:
-        if catalogue.get(name) != code:
+        if catalogue.get(name) != code and (name, code) not in LEGACY_CODEPOINTS:
             sys.exit(f"{name}: icons.rs says {code}, the catalogue says {catalogue.get(name)}")
+        if int(code, 16) not in cmap:
+            sys.exit(f"{name}: the font has no glyph at {code}")
     unicodes = sorted({int(code, 16) for code, _ in wanted})
 
-    font = TTFont(font_path)
     options = subset.Options()
     options.layout_features = []
     options.name_IDs = ["*"]

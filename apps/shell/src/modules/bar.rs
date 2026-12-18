@@ -49,6 +49,8 @@ pub struct BarState {
     pub keyboard: Option<Rect>,
     /// The battery icon last frame, for the battery panel.
     pub battery: Option<Rect>,
+    /// The bell last frame, for the notification drawer.
+    pub notifications: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
@@ -75,6 +77,7 @@ impl Default for BarState {
             bluetooth: None,
             keyboard: None,
             battery: None,
+            notifications: None,
             power: None,
             folder_tiles: Vec::new(),
             add_folder: None,
@@ -86,6 +89,18 @@ impl Default for BarState {
 impl BarState {
     pub fn animating(&self, now: Instant) -> bool {
         self.selector.animating(now) || self.desktop_pill.animating(now)
+    }
+
+    fn desktop_position(&mut self, current: usize, scale: f32, now: Instant) -> f32 {
+        let target = current as f32;
+        if !self.desktop_pill_init || scale == 0.0 {
+            self.desktop_pill.snap(target);
+            self.desktop_pill_init = true;
+        } else {
+            self.desktop_pill
+                .set(target, Curve::Emphasized, scale * 0.7, now);
+        }
+        self.desktop_pill.value(now)
     }
 }
 
@@ -328,6 +343,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.bluetooth = None;
     state.keyboard = None;
     state.battery = None;
+    state.notifications = None;
     state.power = None;
     if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
         // The items in the middle, on a soft glass island.
@@ -759,23 +775,13 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
 
     let count = ui.state.desktops.list.len().max(1);
     let current = ui.state.desktops.current.min(count - 1);
-    let target = current as f32;
-    if !state.desktop_pill_init {
-        state.desktop_pill.snap(target);
-        state.desktop_pill_init = true;
-    } else if !ui.config.bar.workspaces.switch_animation {
-        state.desktop_pill.snap(target);
+    let scale = if ui.config.bar.workspaces.switch_animation {
+        ui.config.appearance.anim()
     } else {
-        state.desktop_pill.set(
-            target,
-            Curve::ExpressiveFastSpatial,
-            ui.config.appearance.anim(),
-            ui.now,
-        );
-    }
+        0.0
+    };
     let active_pos = state
-        .desktop_pill
-        .value(ui.now)
+        .desktop_position(current, scale, ui.now)
         .clamp(0.0, (count - 1) as f32);
 
     let (dot, active_len, gap, add_len, show_add) = desktop_metrics(&t, count);
@@ -783,10 +789,13 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let (cross_start, cross_len) = along.cross(rect);
     let cross_mid = cross_start + cross_len / 2.0;
     let mut pos = along.span(rect).0 + t.padding.small;
+    let active_center = pos + (active_pos + 0.5) * hit_len;
+    let pill = along.rect(
+        (active_center - active_len / 2.0, active_len),
+        (cross_mid - dot / 2.0, dot),
+    );
 
     for i in 0..count {
-        let weight = (1.0 - (active_pos - i as f32).abs()).clamp(0.0, 1.0);
-        let len = dot + (active_len - dot) * weight;
         let hit = along.rect((pos, hit_len), (cross_start, cross_len));
         ui.click(hit, Action::GoToDesktop(i));
         let hovered = ui.hovered(hit);
@@ -796,14 +805,10 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             .desktop_apps
             .get(i)
             .is_some_and(|apps| apps.iter().any(|app| !app.windows.is_empty()));
-        let thick = if hovered && i != current {
-            dot * 1.2
-        } else {
-            dot
-        };
-        let pill_pos = pos + (hit_len - len) / 2.0;
-        let pill = along.rect((pill_pos, len), (cross_mid - thick / 2.0, thick));
-        let radius = thick / 2.0;
+        let center = pos + hit_len / 2.0;
+        let dot_rect = along.rect((center - dot / 2.0, dot), (cross_mid - dot / 2.0, dot));
+        let covered =
+            ((active_len + dot) / 2.0 - (center - active_center).abs()).clamp(0.0, dot) / dot;
         let base_alpha = if hovered {
             0.85
         } else if has_windows {
@@ -811,17 +816,18 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         } else {
             0.35
         };
-        ui.p.rect(pill, radius, pal.on_surface_variant.with_alpha(base_alpha));
-        if weight > 0.01 {
-            if hovered && i == current {
-                ui.p.glow(pill, radius, a.with_alpha(0.45 * weight), 6.0);
-            }
-            ui.p.faded(weight, |p| {
-                p.rect_gradient(pill, radius, a, b);
-            });
-        }
+        ui.p.rect(
+            dot_rect,
+            dot / 2.0,
+            pal.on_surface_variant
+                .with_alpha(base_alpha * (1.0 - covered)),
+        );
         pos += hit_len;
     }
+    if ui.hovered(pill) {
+        ui.p.glow(pill, dot / 2.0, a.with_alpha(0.45), 6.0);
+    }
+    ui.p.rect_gradient(pill, dot / 2.0, a, b);
 
     if show_add {
         let hit = along.rect((pos, hit_len), (cross_start, cross_len));
@@ -1370,6 +1376,7 @@ enum Status {
     Network,
     Bluetooth,
     Battery,
+    Notifications,
 }
 
 fn statuses(ui: &Ui) -> Vec<Status> {
@@ -1387,6 +1394,7 @@ fn statuses(ui: &Ui) -> Vec<Status> {
                 "network" => Status::Network,
                 "bluetooth" if ui.state.bluetooth.is_some() => Status::Bluetooth,
                 "battery" if ui.state.battery.is_some() => Status::Battery,
+                "notifications" if ui.config.notifications.enabled => Status::Notifications,
                 _ => return None,
             })
         })
@@ -1630,6 +1638,10 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                     ui.click(cell, Action::ToggleBattery);
                 }
             }
+            Status::Notifications => {
+                state.notifications = Some(cell);
+                crate::notifications::bell(ui, cell);
+            }
         }
         pos += len;
     }
@@ -1784,6 +1796,20 @@ mod tests {
             assert!(hit_length >= MIN_DESKTOP_HIT_LENGTH);
             assert!(hit_length >= pill + gap);
         }
+    }
+
+    #[test]
+    fn desktop_pill_crosses_the_intervening_slots_and_reverses_without_a_jump() {
+        let mut state = BarState::default();
+        let start = Instant::now();
+        state.desktop_position(0, 1.0, start);
+        state.desktop_position(3, 1.0, start);
+
+        let halfway = start + std::time::Duration::from_millis(100);
+        let position = state.desktop_position(3, 1.0, halfway);
+        assert!(position > 1.0 && position < 3.0);
+        assert_eq!(state.desktop_position(0, 1.0, halfway), position);
+        assert_eq!(state.desktop_position(0, 0.0, halfway), 0.0);
     }
 
     #[test]

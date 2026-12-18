@@ -41,6 +41,20 @@ pub struct Hit {
     pub kind: HitKind,
 }
 
+pub fn clip_hits(hits: &mut [Hit], clip: Rect) {
+    for hit in hits {
+        let r = hit.rect;
+        let x = r.x.max(clip.x);
+        let y = r.y.max(clip.y);
+        hit.rect = Rect::new(
+            x,
+            y,
+            (r.right().min(clip.right()) - x).max(0.0),
+            (r.bottom().min(clip.bottom()) - y).max(0.0),
+        );
+    }
+}
+
 /// What layout needs without drawing: sizes are computed before the frame.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {

@@ -23,6 +23,7 @@ windows-core.workspace = true
 windows-future = "0.3"
 windows-numerics.workspace = true
 windows = { workspace = true, features = [
+    "Data_Xml_Dom",
     "Devices_Bluetooth",
     "Devices_Enumeration",
     "Devices_Radios",

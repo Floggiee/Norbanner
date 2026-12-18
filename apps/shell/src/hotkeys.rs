@@ -38,9 +38,9 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_DOWN, VK_LEFT,
-            VK_LWIN, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP,
-            VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_A, VK_CAPITAL, VK_CONTROL,
+            VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN,
+            VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -67,6 +67,9 @@ pub fn set_star_play(waiting: bool) {
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 /// Win+Space changes the keyboard language through the shell.
 static LANGUAGE_KEY: AtomicBool = AtomicBool::new(false);
+static NOTIFICATIONS_KEY: AtomicBool = AtomicBool::new(false);
+static INSTANT_WORKSPACES: AtomicBool = AtomicBool::new(false);
+static HANDLED_CHORDS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static TRACE_ARROW_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
@@ -88,6 +91,14 @@ pub fn set_volume_keys(enabled: bool) {
 /// Whether the shell answers Win+Space instead of Windows.
 pub fn set_language_key(enabled: bool) {
     LANGUAGE_KEY.store(enabled, Ordering::Relaxed);
+}
+
+pub fn set_notifications_key(enabled: bool) {
+    NOTIFICATIONS_KEY.store(enabled, Ordering::Relaxed);
+}
+
+pub fn set_instant_workspaces(enabled: bool) {
+    INSTANT_WORKSPACES.store(enabled, Ordering::Relaxed);
 }
 
 /// See [`set_language_key`].
@@ -296,14 +307,49 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
         let message = wparam.0 as u32;
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
-        // Windows owns Win+Arrow (Snap) and Ctrl+Win+Arrow (virtual
-        // desktops). Let those chords pass before any of our shortcut
-        // bookkeeping so they cannot be swallowed by stale hook state.
         let win_down = WIN_DOWN.load(Ordering::Relaxed)
             // Recover if another low-level hook consumed the Win key-up before
             // our hook saw it; otherwise Win+Arrow handling becomes stateful.
             || unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0 }
             || unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0 };
+        if !injected {
+            let chord = match vk {
+                VK_LEFT => Some((1, Event::WorkspaceStep(-1))),
+                VK_RIGHT => Some((2, Event::WorkspaceStep(1))),
+                VK_N if norbanner_shell::system::is_windows_11() => Some((4, Event::Notifications)),
+                VK_A if !norbanner_shell::system::is_windows_11() => {
+                    Some((4, Event::Notifications))
+                }
+                _ => None,
+            };
+            if let Some((flag, event)) = chord {
+                if up && HANDLED_CHORDS.fetch_and(!flag, Ordering::Relaxed) & flag != 0 {
+                    return (LRESULT(1), true);
+                }
+                let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+                let enabled = match event {
+                    Event::Notifications => {
+                        NOTIFICATIONS_KEY.load(Ordering::Relaxed) && !held(VK_CONTROL)
+                    }
+                    _ => INSTANT_WORKSPACES.load(Ordering::Relaxed) && held(VK_CONTROL),
+                };
+                if down && win_down && enabled && !held(VK_SHIFT) && !held(VK_MENU) {
+                    WIN_ALONE.store(false, Ordering::Relaxed);
+                    let first = HANDLED_CHORDS.fetch_or(flag, Ordering::Relaxed) & flag == 0;
+                    if first {
+                        send_mask();
+                    }
+                    if first || flag != 4 {
+                        events::push(event);
+                    }
+                    return (LRESULT(1), true);
+                }
+                if down && HANDLED_CHORDS.load(Ordering::Relaxed) & flag != 0 {
+                    return (LRESULT(1), true);
+                }
+            }
+        }
+        // Windows still receives its regular Snap and virtual desktop chords.
         if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && win_down {
             WIN_ALONE.store(false, Ordering::Relaxed);
             // SAFETY: The system chord is forwarded unchanged.

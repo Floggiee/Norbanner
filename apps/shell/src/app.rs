@@ -84,6 +84,7 @@ use crate::{
 
 mod desk;
 mod desk_icons;
+mod notification_center;
 
 pub const HEALTH_CHECK: u32 = WM_APP + 1;
 pub const WM_AUDIO: u32 = WM_APP + 10;
@@ -169,6 +170,7 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 
 /// Results from background workers.
 enum Work {
+    Notifications(u64, Option<Vec<crate::notifications::Notification>>),
     Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
@@ -325,6 +327,8 @@ unsafe extern "system" fn win_event(
         return;
     }
     match event {
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_NAMECHANGE
+            if crate::notifications::hide_if_toast(hwnd) => {}
         // Windows' volume or brightness indicator: hidden at once, and
         // Norbanner's sliders show the level instead.
         EVENT_OBJECT_SHOW if crate::flyouts::hide_if_indicator(hwnd) => {
@@ -369,6 +373,7 @@ pub fn is_known_command(command: &str) -> bool {
             | ["desktop", "edit", "on" | "off"]
             | ["workspace", _]
             | ["osd", "show" | "mixer"]
+            | ["notifications", "toggle"]
             | [
                 "wifi" | "bluetooth" | "battery",
                 "toggle" | "open" | "close"
@@ -1150,6 +1155,8 @@ pub struct App {
     live_checked: Option<Instant>,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
+    notifications_watch: Option<Sender<()>>,
+    notifications_generation: u64,
 }
 
 impl App {
@@ -1309,6 +1316,8 @@ impl App {
             live_blocked: false,
             live_checked: None,
             music_tick: Instant::now(),
+            notifications_watch: None,
+            notifications_generation: 0,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -1316,6 +1325,11 @@ impl App {
             config,
         };
         app.state.started = Some(Instant::now());
+        app.state.notifications = crate::notifications::Center::load(&app.config_path);
+        app.configure_notifications();
+        hotkeys::set_instant_workspaces(
+            !app.config.bar.workspaces.windows_switch_animation && desktops::can_switch_directly(),
+        );
         app.state.user_name = norbanner_shell::user::display_name();
         app.state.icons.start(control);
         app.install_win_events();
@@ -1725,8 +1739,19 @@ impl App {
     fn sync_screens(&mut self) -> Result<()> {
         let monitors = monitors();
         let rects: Vec<RECT> = monitors.iter().map(|(_, rect, _)| *rect).collect();
+        let keyboard_removed = self.keyboard.is_some_and(|id| {
+            self.screens.iter().any(|screen| {
+                screen.id() == id
+                    && !monitors
+                        .iter()
+                        .any(|(monitor, _, _)| *monitor == screen.monitor)
+            })
+        });
         self.screens
             .retain(|s| monitors.iter().any(|(m, _, _)| *m == s.monitor));
+        if keyboard_removed {
+            self.close_keyboard_drawers();
+        }
         for (monitor, rect, scale) in monitors {
             if let Some(screen) = self.screens.iter_mut().find(|s| s.monitor == monitor) {
                 if screen.rect != rect || (screen.scale - scale).abs() > f32::EPSILON {
@@ -1858,7 +1883,22 @@ impl App {
     }
 
     fn refresh_desktops(&mut self) {
-        self.state.desktops = desktops::read();
+        if self.desktop_refresh_deadline.is_none() {
+            let current = desktops::read();
+            if let Some(label) =
+                crate::notifications::banners::workspace_change(&self.state.desktops, &current)
+            {
+                self.state.workspace_notice = self
+                    .pointer_screen()
+                    .filter(|&i| !tracker::foreground_is_fullscreen(self.screens[i].rect))
+                    .map(|i| crate::notifications::banners::WorkspaceNotice {
+                        label,
+                        monitor: self.screens[i].monitor,
+                        shown: Instant::now(),
+                    });
+            }
+            self.state.desktops = current;
+        }
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
         for window in self.tracker.list_with_workspaces(true) {
@@ -2181,6 +2221,10 @@ impl App {
         }
         let desktop_changed = config.desktop != self.config.desktop;
         self.config = config;
+        self.configure_notifications();
+        hotkeys::set_instant_workspaces(
+            !self.config.bar.workspaces.windows_switch_animation && desktops::can_switch_directly(),
+        );
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
@@ -3050,7 +3094,7 @@ impl App {
                 screen.battery.set(false, scale, now);
                 screen
                     .dash_state
-                    .select(crate::modules::dashboard::Page::Dashboard, now);
+                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
                 screen.set_activatable(false);
             }
         }
@@ -3064,7 +3108,7 @@ impl App {
             }
             screen
                 .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, now);
+                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
@@ -3125,13 +3169,14 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            screen.notifications.set(false, scale, now);
             if screen.mixer_pinned {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
             screen
                 .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, now);
+                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -3672,22 +3717,29 @@ impl App {
         let scale = self.config.appearance.anim();
         let screen = &mut self.screens[i];
         let open = !screen.dashboard.wanted;
+        let notification_open = screen.notifications.wanted;
         let launcher_open = screen.launcher.wanted;
         screen.dashboard.set(open, scale, now);
         screen.dashboard_pinned = open;
         screen.dirty = true;
         if open {
-            if screen.dash_state.page == crate::modules::dashboard::Page::Dashboard {
-                self.state.usage = self.sampler.sample();
+            match screen.dash_state.page {
+                crate::modules::dashboard::Page::Dashboard => {
+                    self.state.usage = self.sampler.sample()
+                }
+                crate::modules::dashboard::Page::Notifications => self.state.notifications.viewed(),
+                _ => {}
             }
-            // Never both: asking for the dashboard puts the launcher away.
-            if launcher_open {
+            if notification_open {
+                self.return_focus();
+            }
+            if launcher_open || notification_open {
                 self.close_keyboard_drawers();
             }
         } else {
             screen
                 .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, now);
+                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
         }
         self.keep_spectrum();
         self.sync_lyrics();
@@ -3716,20 +3768,24 @@ impl App {
                 screen.dashboard_pinned = false;
                 screen
                     .dash_state
-                    .select(crate::modules::dashboard::Page::Dashboard, now);
+                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
                 screen.dirty = true;
                 return;
             }
         }
         // Never both: the dashboard asks the launcher to make way (which
         // also puts the weather page away, so this comes first).
-        if self.screens[i].launcher.wanted {
+        let notification_open = self.screens[i].notifications.wanted;
+        if notification_open {
+            self.return_focus();
+        }
+        if self.screens[i].launcher.wanted || notification_open {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
         screen
             .dash_state
-            .select(crate::modules::dashboard::Page::Weather, now);
+            .select(crate::modules::dashboard::Page::Weather, scale, now);
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
         screen.dirty = true;
@@ -3905,6 +3961,14 @@ impl App {
     pub fn perform(&mut self, action: Action) {
         let now = Instant::now();
         match action {
+            Action::ToggleNotifications
+            | Action::NotificationPanel
+            | Action::ToggleNotificationQuiet
+            | Action::ScrollNotifications(_, _)
+            | Action::DismissNotification(_)
+            | Action::DismissBanner(_)
+            | Action::ClearNotifications
+            | Action::OpenWindowsNotifications => self.notification_action(action),
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
@@ -3912,9 +3976,17 @@ impl App {
                 let Some(i) = self.pointer_screen() else {
                     return;
                 };
+                if page == crate::modules::dashboard::Page::Notifications {
+                    if !self.config.notifications.enabled {
+                        return;
+                    }
+                    self.state.notifications.viewed();
+                }
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
-                self.screens[i].dash_state.select(page, now);
+                self.screens[i]
+                    .dash_state
+                    .select(page, self.config.appearance.anim(), now);
                 if visible && matches!(page, crate::modules::dashboard::Page::Dashboard) {
                     self.state.usage = self.sampler.sample();
                 }
@@ -4063,8 +4135,12 @@ impl App {
                 }
             }
             Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
-            Action::StepDesktop(delta) => desktops::step(delta),
-            Action::GoToDesktop(index) => desktops::go_to(index),
+            Action::StepDesktop(delta) => {
+                desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
+            }
+            Action::GoToDesktop(index) => {
+                desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
+            }
             Action::Media(control) => {
                 if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
                     watch.send(track, control);
@@ -4710,7 +4786,7 @@ impl App {
                     shell_launcher::activate(&windows);
                 } else {
                     self.pending_activation = Some((desktop, windows));
-                    desktops::go_to(desktop);
+                    self.perform(Action::GoToDesktop(desktop));
                 }
             }
             _ => {
@@ -4733,7 +4809,7 @@ impl App {
             // Activating a window on another desktop does not always switch
             // there: switch first, then activate when the switch lands.
             self.pending_activation = Some((desktop, windows.to_vec()));
-            desktops::go_to(desktop);
+            self.perform(Action::GoToDesktop(desktop));
             return;
         }
         let front = tracker::foreground_window();
@@ -4836,6 +4912,7 @@ impl App {
             ["quit"] => self.quit = true,
             ["reload"] => self.reload_config(),
             ["osd", "show"] => self.show_osd(),
+            ["notifications", "toggle"] => self.perform(Action::ToggleNotifications),
             ["osd", "mixer"] => {
                 self.show_osd();
                 if !self
@@ -4878,7 +4955,7 @@ impl App {
             }
             ["workspace", n] => {
                 if let Ok(n) = n.parse::<usize>() {
-                    desktops::go_to(n.saturating_sub(1));
+                    self.perform(Action::GoToDesktop(n.saturating_sub(1)));
                 }
             }
             _ => {}
@@ -5061,10 +5138,21 @@ impl App {
                         released.as_ref(),
                         &Action::ToggleBarMixer,
                     );
+                let notifications_outside = !was_dragging
+                    && screen.notifications.wanted
+                    && click_outside(
+                        screen.placements.notifications.clip,
+                        (lx, ly),
+                        released.as_ref(),
+                        &Action::ToggleNotifications,
+                    );
                 if battery_outside {
                     self.close_battery();
                 }
-                if mixer_outside {
+                if notifications_outside {
+                    self.return_focus();
+                }
+                if mixer_outside || notifications_outside {
                     self.close_keyboard_drawers();
                 }
                 if let (Some(pressed), Some(released)) = (pressed, released)
@@ -5097,6 +5185,9 @@ impl App {
                         self.perform(Action::BrightnessStep(m, step))
                     }
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
+                    Some(Action::ScrollNotifications(view, _)) => {
+                        self.perform(Action::ScrollNotifications(view, -step))
+                    }
                     Some(Action::CalendarMonth(_)) => self.perform(Action::CalendarMonth(-step)),
                     Some(Action::LyricsOffset(_)) => self.perform(Action::LyricsOffset(step)),
                     Some(Action::LauncherListScroll(_)) => {
@@ -5226,6 +5317,16 @@ impl App {
             }
             Event::Timer(TIMER_POLL) => {
                 let now = Instant::now();
+                let notice_expired = self.state.workspace_notice.as_ref().is_some_and(|notice| {
+                    now.saturating_duration_since(notice.shown)
+                        >= crate::notifications::banners::WORKSPACE_TIME
+                });
+                if notice_expired {
+                    self.state.workspace_notice = None;
+                }
+                if self.state.notifications.tick(now) || notice_expired {
+                    self.mark_all_dirty();
+                }
                 let dashboard_visible = self.screens.iter().any(|screen| {
                     screen.dashboard.wanted
                         && !screen.is_fullscreen
@@ -5424,7 +5525,9 @@ impl App {
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
-            Event::Workspace(index) => desktops::go_to(index),
+            Event::Workspace(index) => self.perform(Action::GoToDesktop(index)),
+            Event::WorkspaceStep(step) => self.perform(Action::StepDesktop(step)),
+            Event::Notifications => self.perform(Action::ToggleNotifications),
             Event::VolumeKey(0) => {
                 self.perform(Action::ToggleMute);
                 self.show_osd();
@@ -5470,6 +5573,10 @@ impl App {
                 self.reserve_space_with(true);
             }
             Event::TaskbarCreated => {
+                hotkeys::set_instant_workspaces(
+                    !self.config.bar.workspaces.windows_switch_animation
+                        && desktops::can_switch_directly(),
+                );
                 if self.config.general.replace_taskbar {
                     taskbar::take_over();
                 }
@@ -5533,6 +5640,23 @@ impl App {
         let session_open = self.screens.iter().any(|s| s.session.wanted);
         let shown = self.config.launcher.max_shown as usize;
         let vk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk);
+        if self
+            .screens
+            .iter()
+            .any(|screen| screen.notifications.wanted)
+        {
+            use crate::notifications::View::Drawer;
+            match vk {
+                VK_ESCAPE => {
+                    self.return_focus();
+                    self.close_keyboard_drawers();
+                }
+                VK_UP => self.perform(Action::ScrollNotifications(Drawer, -1)),
+                VK_DOWN => self.perform(Action::ScrollNotifications(Drawer, 1)),
+                _ => {}
+            }
+            return;
+        }
         if self.screens.iter().any(|s| s.wifi.wanted) && self.wifi_key(vk, ctrl) {
             return;
         }
@@ -5767,6 +5891,9 @@ impl App {
                     self.mark_all_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
+                Work::Notifications(generation, history) => {
+                    self.notifications_arrived(generation, history)
+                }
                 Work::WallThumb(path, image) => {
                     self.launcher.thumbs.insert(path, image.map(Arc::new));
                     self.mark_all_dirty();
@@ -6279,7 +6406,9 @@ impl App {
                 // Not over an open launcher: the two would collide. Only the
                 // top edge knows whether another monitor shares it.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
-                let reachable = (screen.dashboard.wanted || !shared) && !screen.launcher.wanted;
+                let reachable = (screen.dashboard.wanted || !shared)
+                    && !screen.launcher.wanted
+                    && !screen.notifications.wanted;
                 let over_notch = p
                     .dashboard_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
@@ -6315,10 +6444,17 @@ impl App {
                     }
                 } else if inside != screen.dashboard.wanted {
                     screen.dashboard.set(inside, scale, now);
-                    if !inside {
-                        screen
-                            .dash_state
-                            .select(crate::modules::dashboard::Page::Dashboard, now);
+                    if inside {
+                        if screen.dash_state.page == crate::modules::dashboard::Page::Notifications
+                        {
+                            self.state.notifications.viewed();
+                        }
+                    } else {
+                        screen.dash_state.select(
+                            crate::modules::dashboard::Page::Dashboard,
+                            scale,
+                            now,
+                        );
                     }
                     screen.dirty = true;
                 }
@@ -6437,6 +6573,7 @@ impl App {
                 let panel_open = screen.wifi.wanted
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
+                    || screen.notifications.wanted
                     || (screen.mixer.wanted && screen.mixer_pinned)
                     || screen.keyboard.wanted
                     || screen.launcher.wanted;
@@ -6464,6 +6601,7 @@ impl App {
                 // the launcher): the two would draw over each other.
                 let busy = screen.wifi.wanted
                     || screen.bluetooth.wanted
+                    || screen.notifications.wanted
                     || screen.mixer.wanted
                     || screen.keyboard.wanted
                     || screen.launcher.wanted;
@@ -6477,6 +6615,7 @@ impl App {
             let panel_open = screen.wifi.wanted
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
+                || screen.notifications.wanted
                 || screen.keyboard.wanted;
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
@@ -6666,7 +6805,13 @@ impl App {
         self.keep_desk_animating(now);
         let mut animating = false;
         for screen in &mut self.screens {
-            let moving = screen.animating(now);
+            let moving = screen.animating(now)
+                || crate::notifications::banners::stack_animating(
+                    &self.state,
+                    screen,
+                    now,
+                    anim_scale,
+                );
             if !(screen.dirty || moving) {
                 continue;
             }
@@ -6687,7 +6832,7 @@ impl App {
                     self.quit = true;
                 }
             }
-            animating |= screen.animating(now);
+            animating |= moving || screen.animating(now);
         }
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
@@ -6789,6 +6934,8 @@ impl App {
         let launcher = self.screens.iter().any(|s| s.launcher.wanted);
         let poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
             || now.duration_since(self.pointer_seen) < POINTER_LINGER
+            || self.state.notifications.has_banners()
+            || self.state.workspace_notice.is_some()
             || self.spectrum.is_some()
             || self.screens.iter().any(|screen| {
                 screen.dashboard.wanted
@@ -6831,7 +6978,16 @@ impl App {
 
     pub fn wants_frame(&self) -> bool {
         let now = Instant::now();
-        self.screens.iter().any(|s| s.dirty || s.animating(now)) || self.desk_wants_frame()
+        self.screens.iter().any(|s| {
+            s.dirty
+                || s.animating(now)
+                || crate::notifications::banners::stack_animating(
+                    &self.state,
+                    s,
+                    now,
+                    self.config.appearance.anim(),
+                )
+        }) || self.desk_wants_frame()
     }
 }
 
@@ -6841,6 +6997,7 @@ fn is_windows_arrow(vk: u16, win: bool) -> bool {
 
 impl Drop for App {
     fn drop(&mut self) {
+        crate::notifications::set_replacing_banners(false);
         for hook in self.win_hooks.drain(..) {
             // SAFETY: Removes hooks installed in `install_win_events`.
             unsafe {

@@ -395,6 +395,8 @@ export function App() {
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
+    { section: "bar", label: t.windowsSwitchAnimation, target: "bar-workspaces", keywords: "workspace desktop animation slide" },
+    { section: "panels", label: t.notificationCenter, hint: t.notificationCenterHint, target: "notifications", keywords: "toast alerts banners win+n do not disturb" },
     { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
     { section: "bar", label: t.taskbarIconSize, target: "bar-workspaces", keywords: "taskbar app icon size larger" },
@@ -706,6 +708,11 @@ export function App() {
             checked={config.bar.workspaces.switchAnimation}
             onChange={(switchAnimation) => change({ bar: { workspaces: { switchAnimation } } })} />
         </Row>
+        <Row label={t.windowsSwitchAnimation} hint={t.windowsSwitchAnimationHint}>
+          <Toggle label={t.windowsSwitchAnimation}
+            checked={config.bar.workspaces.windowsSwitchAnimation ?? true}
+            onChange={(windowsSwitchAnimation) => change({ bar: { workspaces: { windowsSwitchAnimation } } })} />
+        </Row>
         <Row label={t.workspacesShowWindows}>
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
             onChange={(showWindows) => change({ bar: { workspaces: { showWindows } } })} />
@@ -843,6 +850,12 @@ export function App() {
           </Row>
         </Card>
       )}
+      <Card id="notifications" title={t.notificationCenter}>
+        <Row label={t.notificationCenter} hint={t.notificationCenterHint}>
+          <Toggle label={t.notificationCenter} checked={config.notifications?.enabled ?? false}
+            onChange={(enabled) => change({ notifications: { enabled } })} />
+        </Row>
+      </Card>
       <Card id="dashboard" title={t.dashboard}>
         <Row label={t.enabled} hint={t.dashboardHint}>
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}

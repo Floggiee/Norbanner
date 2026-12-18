@@ -283,12 +283,18 @@ section!(Workspaces {
     active_indicator: bool = true,
     show_windows: bool = true,
     switch_animation: bool = true,
+    windows_switch_animation: bool = true,
     dim_inactive_apps: bool = true,
     show_open_indicators: bool = false,
     open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
     max_window_icons: u32 = 10,
     app_icon_scale: f32 = 1.0,
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
+});
+
+section!(Notifications {
+    /// Replace the Windows notification center shortcut and show Norbanner banners.
+    enabled: bool = false,
 });
 
 section!(BarClock {
@@ -352,6 +358,7 @@ section!(
             ("network", true),
             ("bluetooth", true),
             ("battery", true),
+            ("notifications", true),
         ]),
         workspaces: Workspaces = Workspaces::default(),
         clock: BarClock = BarClock::default(),
@@ -895,6 +902,7 @@ section!(
         dashboard: Dashboard = Dashboard::default(),
         launcher: Launcher = Launcher::default(),
         osd: Osd = Osd::default(),
+        notifications: Notifications = Notifications::default(),
         session: Session = Session::default(),
         services: Services = Services::default(),
         paths: Paths = Paths::default(),
@@ -939,6 +947,12 @@ impl Config {
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        if !self.bar.status_icons.iter().any(|e| e.id == "notifications") {
+            self.bar.status_icons.push(Entry {
+                id: "notifications".into(),
+                enabled: true,
+            });
+        }
         self.bar.workspaces.app_icon_scale = self.bar.workspaces.app_icon_scale.clamp(0.75, 1.5);
         // Lists saved before an item existed lack it: it joins, switched off,
         // after workspaces (or logo), so Settings offers it.

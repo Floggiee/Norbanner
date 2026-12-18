@@ -270,6 +270,9 @@ pub struct Screen {
     pub bluetooth: Drawer,
     /// The battery panel beside the bar's battery icon.
     pub battery: Drawer,
+    /// The history drawer beside the bell.
+    pub notifications: Drawer,
+    pub notification_offset: usize,
     /// The keyboard languages beside the bar's indicator.
     pub keyboard: Drawer,
     /// Until when that bubble stays with the pointer elsewhere.
@@ -352,6 +355,7 @@ pub struct Placements {
     pub wifi: Placement,
     pub bluetooth: Placement,
     pub battery: Placement,
+    pub notifications: Placement,
     pub keyboard: Placement,
     pub windows: Placement,
     pub folder: Placement,
@@ -457,6 +461,8 @@ impl Screen {
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
             battery: Drawer::default(),
+            notifications: Drawer::default(),
+            notification_offset: 0,
             keyboard: Drawer::default(),
             keyboard_until: None,
             lyrics: Drawer::default(),
@@ -561,6 +567,7 @@ impl Screen {
             self.wifi.set(false, anim_scale, now);
             self.bluetooth.set(false, anim_scale, now);
             self.battery.set(false, anim_scale, now);
+            self.notifications.set(false, anim_scale, now);
             self.keyboard.set(false, anim_scale, now);
             self.keyboard_until = None;
             self.windows.set(false, anim_scale, now);
@@ -587,6 +594,7 @@ impl Screen {
             || self.wifi.animating(now)
             || self.bluetooth.animating(now)
             || self.battery.animating(now)
+            || self.notifications.animating(now)
             || self.keyboard.animating(now)
             || self.windows.animating(now)
             || self.folder.animating(now)
@@ -650,7 +658,11 @@ impl Screen {
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let border = config.border.thickness * (1.0 - fs);
         let full_bar = bar::width(t.bar_inner, config.border.thickness, t.padding.small);
-        let bar_target = if config.bar.persistent || self.bar_hovered {
+        let bar_target = if config.bar.persistent
+            || self.bar_hovered
+            || self.notifications.wanted
+            || self.notifications.animating(now)
+        {
             full_bar
         } else {
             config.border.thickness
@@ -727,6 +739,15 @@ impl Screen {
             ..*ctx
         };
         let (dw, dh) = dashboard::animated_size(&dash_ctx, &self.dash_state, now);
+        let notice_room = crate::notifications::banners::workspace_clearance(t);
+        let notice_room = match config.dashboard.side {
+            Side::Left | Side::Right => notice_room * 2.0,
+            Side::Top | Side::Bottom => notice_room,
+        };
+        let (dw, dh) = (
+            dw.min(inner.w),
+            dh.min((inner.h - notice_room).max(inner.h * 0.7)),
+        );
         let (lw, lh) = launcher::size(ctx, launcher_state);
         let launcher_bounds = launcher_bounds(w, h, border);
         let (sw, sh) = session::size(ctx);
@@ -996,6 +1017,27 @@ impl Screen {
                     inner,
                 )
             },
+            notifications: {
+                let (width, height) =
+                    crate::notifications::drawer_size(t, inner, &ctx.state.notifications);
+                let along = hug_along(
+                    self.bar_state.notifications.map_or(center_along, along_of),
+                    across(height, width),
+                );
+                melt_into_frame(
+                    place(
+                        inner,
+                        bar_edge,
+                        along,
+                        width,
+                        height,
+                        self.notifications.progress(now),
+                        radius,
+                        k,
+                    ),
+                    inner,
+                )
+            },
             keyboard: {
                 let (kw, kh) = crate::modules::keyboard::size(ctx);
                 let along = hug_along(
@@ -1151,6 +1193,7 @@ impl Screen {
             self.placements.wifi,
             self.placements.bluetooth,
             self.placements.battery,
+            self.placements.notifications,
             self.placements.keyboard,
             self.placements.windows,
             self.placements.folder,
@@ -1241,8 +1284,35 @@ impl Screen {
                 })
                 .collect(),
         };
+        let placements = self.placements;
+        // The charger's notice lives at the foot of the primary screen.
+        let primary = self.rect.left == 0 && self.rect.top == 0;
+        let plug_space =
+            if primary && state.battery.is_some() && battery::plug_phase(state, now).is_some() {
+                let inner = placements.inner;
+                let height = tokens.font.normal * 2.9 + 18.0;
+                Rect::new(inner.x, inner.bottom() - height, inner.w, height)
+            } else {
+                Rect::default()
+            };
+        let banners = if self.is_fullscreen || state.overlay.is_some() {
+            Vec::new()
+        } else {
+            crate::notifications::banners::layout(
+                &ctx,
+                self.monitor,
+                placements.inner,
+                [
+                    plug_space,
+                    placements.notifications.clip,
+                    placements.dashboard.clip,
+                ],
+                now,
+            )
+        };
         let blob_scene = BlobScene {
             scene: physical,
+            floating: banners.iter().map(|card| card.shape(s)).collect(),
             color: surface,
             shadow: palette.shadow,
             shadow_size: 14.0 * s,
@@ -1268,7 +1338,6 @@ impl Screen {
         };
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
-        let placements = self.placements;
         let mut blob_scene = blob_scene;
         if let Some(light) = crate::modules::neon::light(config, state, now)
             && placements.inner.w > 0.0
@@ -1277,8 +1346,6 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
-        // The main monitor sits at the virtual screen's origin.
-        let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
         let scene_inner = placements.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
@@ -1287,6 +1354,7 @@ impl Screen {
         let mut hits = Vec::new();
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
+        let notification_offset = self.notification_offset;
         let monitor = self.monitor;
         let mixer_open = self.mixer.wanted;
         let window_app = self.window_app.clone();
@@ -1384,6 +1452,14 @@ impl Screen {
             drawer(&mut ui, &placements.wifi, wifi::draw);
             drawer(&mut ui, &placements.bluetooth, bluetooth::draw);
             drawer(&mut ui, &placements.battery, battery::draw);
+            drawer(&mut ui, &placements.notifications, |ui, r| {
+                crate::notifications::draw_panel(
+                    ui,
+                    r,
+                    crate::notifications::View::Drawer,
+                    notification_offset,
+                );
+            });
             drawer(
                 &mut ui,
                 &placements.keyboard,
@@ -1439,6 +1515,7 @@ impl Screen {
                     p.image_fit(crate::state::image_key(app_id), &image, rect);
                 });
             }
+            crate::notifications::banners::draw(&mut ui, &banners);
             // The intro or the Game Over, over everything.
             if let Some(overlay) = state.overlay {
                 let (w, h) = placements.size;
@@ -1662,15 +1739,7 @@ fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
     let hits_before = ui.hits.len();
     f(ui, placement.content);
     // Only what shows can be clicked.
-    let clip = placement.clip;
-    for hit in &mut ui.hits[hits_before..] {
-        let r = hit.rect;
-        let x = r.x.max(clip.x);
-        let y = r.y.max(clip.y);
-        let right = r.right().min(clip.right());
-        let bottom = r.bottom().min(clip.bottom());
-        hit.rect = Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0));
-    }
+    crate::ui::clip_hits(&mut ui.hits[hits_before..], placement.clip);
     ui.p.unclip();
 }
 

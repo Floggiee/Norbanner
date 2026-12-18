@@ -2,9 +2,11 @@
 //!
 //! Windows offers no documented API to list or switch desktops, but Explorer
 //! keeps their ids and the current one in the registry, and the documented
-//! `IVirtualDesktopManager` says which desktop a window is on. Switching
-//! sends the system shortcut (Ctrl+Win+Left/Right), which every Windows 10
-//! and 11 build understands; creating sends Ctrl+Win+D.
+//! `IVirtualDesktopManager` says which desktop a window is on. The internal
+//! shell service switches directly to the chosen desktop on known builds.
+//! System shortcuts cover builds where Explorer exposes a different service.
+
+mod switcher;
 
 use windows::{
     Win32::{
@@ -197,7 +199,7 @@ impl WindowDesktops {
 }
 
 /// Moves `steps` desktops right (positive) or left (negative).
-pub fn step(steps: i32) {
+fn shortcut_step(steps: i32) {
     let arrow = if steps > 0 { VK_RIGHT } else { VK_LEFT };
     for _ in 0..steps.unsigned_abs().min(20) {
         crate::launcher::tap(&[VK_CONTROL, VK_LWIN, arrow]);
@@ -205,10 +207,39 @@ pub fn step(steps: i32) {
 }
 
 /// Switches to desktop `index`, creating desktops if needed up to it.
-pub fn go_to(index: usize) {
+pub fn go_to(index: usize, animate: bool) {
     let desktops = read();
+    switch(&desktops, index, animate);
+}
+
+/// Moves relative to the current desktop, stopping at either end.
+pub fn step(steps: i32, animate: bool) {
+    let desktops = read();
+    let index = desktops
+        .current
+        .saturating_add_signed(steps as isize)
+        .min(desktops.list.len() - 1);
+    switch(&desktops, index, animate);
+}
+
+/// Whether Explorer exposes a direct switch on this machine.
+pub fn can_switch_directly() -> bool {
+    switcher::available()
+}
+
+fn switch(desktops: &Desktops, index: usize, animate: bool) {
+    const CREATE_LIMIT: usize = 20;
+    if index == desktops.current || (index >= desktops.list.len() && index >= CREATE_LIMIT) {
+        return;
+    }
+    if let Some(result) = switcher::go_to(index, animate) {
+        if let Err(error) = result {
+            crate::log::line(&format!("could not switch virtual desktop: {error}"));
+        }
+        return;
+    }
     let mut count = desktops.list.len();
-    while count <= index && count < 20 {
+    while count <= index {
         // Creating a desktop also switches to it.
         crate::launcher::tap(&[VK_CONTROL, VK_LWIN, VK_D]);
         count += 1;
@@ -218,7 +249,7 @@ pub fn go_to(index: usize) {
     } else {
         count - 1
     };
-    step(index as i32 - current as i32);
+    shortcut_step(index as i32 - current as i32);
 }
 
 #[cfg(test)]

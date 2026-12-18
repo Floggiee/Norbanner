@@ -203,6 +203,8 @@ impl KeyboardView {
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
+    pub notifications: crate::notifications::Center,
+    pub workspace_notice: Option<crate::notifications::banners::WorkspaceNotice>,
     pub clock: Clock,
     pub volume: Option<Volume>,
     pub network: Option<Network>,

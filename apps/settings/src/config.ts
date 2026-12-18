@@ -87,6 +87,7 @@ export interface Config {
     workspaces: {
       shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number;
       appIconScale: number; appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
+      windowsSwitchAnimation: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;
     };
     clock: { showIcon: boolean; showDate: boolean; showSeconds: boolean };
@@ -118,6 +119,7 @@ export interface Config {
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
+  notifications: { enabled: boolean };
   osd: {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
     /** Each app's volume beside the main one. */

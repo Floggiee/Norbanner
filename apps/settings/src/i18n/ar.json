@@ -77,7 +77,12 @@
   "keyboardLanguage": "لغة لوحة المفاتيح",
   "keyboardLanguageHint": "يظهر في الشريط عند وجود تخطيطين أو أكثر. انقر عليه لتغيير اللغة؛ ويستخدمه Win+Space بدلاً من مبدّل Windows.",
   "statusIcons": "رموز الحالة",
+  "notificationCenter": "مركز الإشعارات",
+  "notificationCenterHint": "يعرض مركز الإشعارات واللافتات في Norbanner. افتحه من الشريط أو باستخدام Win+N (أو Win+A في Windows 10).",
+  "windowsSwitchAnimation": "حركة تبديل سطح مكتب Windows",
+  "windowsSwitchAnimationHint": "يشغّل حركة Windows عند تبديل سطح المكتب عبر Norbanner. يسري إيقافها أيضًا على Ctrl+Win+السهم الأيسر أو الأيمن في الإصدارات المدعومة.",
   "statusNames": {
+    "notifications": "الإشعارات",
     "lockStatus": "الأحرف الكبيرة / الأرقام",
     "audio": "مستوى الصوت",
     "microphone": "الميكروفون",

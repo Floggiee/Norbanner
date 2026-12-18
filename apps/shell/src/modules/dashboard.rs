@@ -14,13 +14,20 @@ use crate::{
     actions::Action,
     icons,
     media::Control,
+    notifications::{self, View},
     render::paint::TextStyle,
     state::{self, format_date},
     strings::{text, word},
     ui::{Ctx, Ui},
 };
-use norbanner_core::{calendar, geom::Rect};
+use norbanner_core::{
+    anim::{Anim, Curve},
+    calendar,
+    geom::Rect,
+};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -32,16 +39,23 @@ pub enum Page {
     /// The full forecast, opened from the summary or the bar's weather item.
     Weather,
     Workspaces,
+    Notifications,
 }
 
 impl Page {
-    const ALL: [Self; 3] = [Self::Dashboard, Self::Weather, Self::Workspaces];
+    const ALL: [Self; 4] = [
+        Self::Dashboard,
+        Self::Weather,
+        Self::Workspaces,
+        Self::Notifications,
+    ];
 
     fn index(self) -> usize {
         match self {
             Self::Dashboard => 0,
             Self::Weather => 1,
             Self::Workspaces => 2,
+            Self::Notifications => 3,
         }
     }
 
@@ -50,6 +64,7 @@ impl Page {
             Self::Dashboard => "tab_dashboard",
             Self::Weather => "tab_weather",
             Self::Workspaces => "tab_workspaces",
+            Self::Notifications => "notification_center",
         }
     }
 }
@@ -58,7 +73,6 @@ impl Page {
 /// the dashboard density scale is applied.
 mod theme {
     pub const TILE_ALPHA: f32 = 0.42;
-    pub const PAGE_SLIDE_SECONDS: f32 = 0.28;
     pub const CALENDAR_SLIDE_SECONDS: f32 = 0.26;
     pub const UPTIME_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
     pub const PROFILE_AVATAR_HEIGHT: f32 = 52.0;
@@ -83,7 +97,10 @@ pub struct DashState {
     /// The view shown in the dashboard.
     pub page: Page,
     previous_page: Option<Page>,
-    page_changed: Option<Instant>,
+    page_slide: Option<Anim>,
+    tab_indicator: Option<Anim>,
+    workspace_emphasis: RefCell<HashMap<windows::core::GUID, Anim>>,
+    pub notification_offset: usize,
     calendar_offset_seen: std::cell::Cell<i32>,
     calendar_changed: std::cell::Cell<Option<Instant>>,
     calendar_direction: std::cell::Cell<f32>,
@@ -144,23 +161,38 @@ fn expressive_default_spatial(progress: f32) -> f32 {
 }
 
 impl DashState {
-    pub fn select(&mut self, page: Page, now: Instant) {
+    pub fn select(&mut self, page: Page, scale: f32, now: Instant) {
         if page == self.page {
             return;
         }
+        let indicator = self
+            .tab_indicator
+            .get_or_insert_with(|| Anim::new(self.page.index() as f32));
+        if scale == 0.0 {
+            indicator.snap(page.index() as f32);
+            self.page_slide = None;
+        } else {
+            indicator.set(page.index() as f32, Curve::Emphasized, scale * 0.63, now);
+            let mut slide = Anim::new(0.0);
+            slide.set(1.0, Curve::StandardDecel, scale * 0.82, now);
+            self.page_slide = Some(slide);
+        }
         self.previous_page = Some(self.page);
         self.page = page;
-        self.page_changed = Some(now);
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        let page = self.page_changed.is_some_and(|changed| {
-            now.saturating_duration_since(changed)
-                < std::time::Duration::from_secs_f32(theme::PAGE_SLIDE_SECONDS)
-        });
+        let page = self.page_slide.is_some_and(|slide| slide.animating(now))
+            || self.tab_indicator.is_some_and(|tab| tab.animating(now));
+        let workspaces = self.page == Page::Workspaces
+            && self
+                .workspace_emphasis
+                .borrow()
+                .values()
+                .any(|anim| anim.animating(now));
         let (progress, _) = self.calendar_transition(now);
         let performance = self.performance_tween.get().animating(now);
-        page || progress < 1.0 || performance
+        page || workspaces || progress < 1.0 || performance
     }
 
     fn performance_values(&self, target: [Option<f32>; 3], now: Instant) -> [Option<f32>; 3] {
@@ -178,17 +210,12 @@ impl DashState {
     }
 
     fn transition(&self, now: Instant) -> (f32, f32) {
-        let Some(changed) = self.page_changed else {
+        let Some(slide) = self.page_slide else {
             return (1.0, 0.0);
         };
-        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
-        let progress = (elapsed / theme::PAGE_SLIDE_SECONDS).clamp(0.0, 1.0);
-        // Material's emphasized deceleration, approximated with a smooth
-        // cubic curve for this renderer's frame-by-frame animation model.
-        let eased = 1.0 - (1.0 - progress).powi(3);
         let from = self.previous_page.unwrap_or(self.page).index() as i32;
         let direction = (self.page.index() as i32 - from).signum() as f32;
-        (eased, direction)
+        (slide.value(now), direction)
     }
 
     fn calendar_transition(&self, now: Instant) -> (f32, f32) {
@@ -274,30 +301,46 @@ pub fn animated_size(ui: &Ctx, _dash: &DashState, _now: Instant) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
-    let gap = t.spacing.medium;
     let area = rect.inset(t.padding.large);
-    tabs(ui, (area.x, area.y), dash);
-    let body = Rect::new(
-        area.x,
-        area.y + tabs_height(&t) + gap,
-        area.w,
-        area.h - tabs_height(&t) - gap,
-    );
-    let (progress, direction) = dash.transition(ui.now);
+    tabs(ui, area, dash);
+    let bounds = page_body(&t, rect);
+    let (progress, direction) = if ui.config.appearance.anim() == 0.0 {
+        (1.0, 0.0)
+    } else {
+        dash.transition(ui.now)
+    };
+    if progress <= 0.001 {
+        return;
+    }
     let before = ui.p.opacity;
-    ui.p.opacity *= progress;
+    if dash.page != Page::Workspaces {
+        ui.p.opacity *= progress;
+    }
     let body = Rect::new(
-        body.x + direction * (1.0 - progress) * t.spacing.large_increased,
-        body.y,
-        body.w,
-        body.h,
+        bounds.x + direction * (1.0 - progress) * t.spacing.large_increased,
+        bounds.y,
+        bounds.w,
+        bounds.h,
     );
+    ui.p.clip(bounds);
+    let first_hit = ui.hits.len();
     match dash.page {
         Page::Weather => weather_page(ui, body),
         Page::Dashboard => dashboard_page(ui, body, dash),
-        Page::Workspaces => workspaces_page(ui, body),
+        Page::Workspaces => workspaces_page(ui, body, dash, progress),
+        Page::Notifications => {
+            notifications::draw_panel(ui, body, View::Dashboard, dash.notification_offset)
+        }
     }
+    crate::ui::clip_hits(&mut ui.hits[first_hit..], bounds);
+    ui.p.unclip();
     ui.p.opacity = before;
+}
+
+pub(crate) fn page_body(t: &crate::tokens::Tokens, rect: Rect) -> Rect {
+    let area = rect.inset(t.padding.large);
+    let top = tabs_height(t) + t.spacing.medium;
+    Rect::new(area.x, area.y + top, area.w, (area.h - top).max(0.0))
 }
 
 fn tabs_height(t: &crate::tokens::Tokens) -> f32 {
@@ -308,28 +351,47 @@ fn tab_width(t: &crate::tokens::Tokens) -> f32 {
     t.font.normal * 7.5
 }
 
-fn tabs_width(t: &crate::tokens::Tokens) -> f32 {
-    tab_width(t) * Page::ALL.len() as f32 + TAB_INSET * 2.0
-}
-
 const TAB_INSET: f32 = 3.0;
 
-fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
+fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
-    let track = Rect::new(at.0, at.1, tabs_width(&t), tabs_height(&t));
+    let count = if ui.config.notifications.enabled {
+        Page::ALL.len()
+    } else {
+        Page::ALL.len() - 1
+    };
+    let width = tab_width(&t).min((area.w - TAB_INSET * 2.0) / count as f32);
+    if width <= 0.0 {
+        return;
+    }
+    let track = Rect::new(
+        area.x,
+        area.y,
+        width * count as f32 + TAB_INSET * 2.0,
+        tabs_height(&t),
+    );
     ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
-    for (index, page) in Page::ALL.into_iter().enumerate() {
-        let pill = Rect::new(
-            track.x + TAB_INSET + tab_width(&t) * index as f32,
+    let target = dash.page.index() as f32;
+    let active = if ui.config.appearance.anim() == 0.0 {
+        target
+    } else {
+        dash.tab_indicator.map_or(target, |tab| tab.value(ui.now))
+    }
+    .clamp(0.0, (count - 1) as f32);
+    let cell = |index: f32| {
+        Rect::new(
+            track.x + TAB_INSET + width * index,
             track.y + TAB_INSET,
-            tab_width(&t),
+            width,
             track.h - TAB_INSET * 2.0,
-        );
-        let open = dash.page == page;
-        if open {
-            ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
-        } else {
+        )
+    };
+    let pill = cell(active);
+    ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+    for (index, page) in Page::ALL.into_iter().take(count).enumerate() {
+        let pill = cell(index as f32);
+        if dash.page != page {
             ui.button(
                 pill,
                 pill.h / 2.0,
@@ -341,11 +403,10 @@ fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
             word(page.label()),
             pill,
             TextStyle::new(t.font.normal).weight(600.0).center(),
-            if open {
-                pal.on_secondary_container
-            } else {
-                pal.on_surface_variant
-            },
+            pal.on_surface_variant.mix(
+                pal.on_secondary_container,
+                (1.0 - (active - index as f32).abs()).max(0.0),
+            ),
         );
     }
 }
@@ -393,7 +454,7 @@ fn open_workspace_apps(
         .collect()
 }
 
-fn workspaces_page(ui: &mut Ui, area: Rect) {
+fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
     let t = *ui.t;
     let pal = *ui.pal;
     ui.card(area, t.rounding.extra_large);
@@ -413,28 +474,63 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
     let card_w = (area.w - gap * (columns - 1) as f32) / columns as f32;
     let card_h = (area.h - gap * (rows - 1) as f32) / rows as f32;
     let current = ui.state.desktops.current;
+    let desktops_list = &ui.state.desktops.list;
+    let scale = if ui.config.bar.workspaces.switch_animation {
+        ui.config.appearance.anim()
+    } else {
+        0.0
+    };
+    let mut emphasis = dash.workspace_emphasis.borrow_mut();
+    emphasis.retain(|id, _| desktops_list.iter().any(|desktop| desktop.id == *id));
     for (slot, (index, apps)) in desktops.into_iter().enumerate() {
         let column = slot % columns;
         let row = slot / columns;
+        let delay = (row + column).min(5) as f32 * 0.055;
+        let visibility = Curve::ExpressiveFastEffects.ease((progress - delay) / (1.0 - delay));
+        if visibility <= 0.001 {
+            continue;
+        }
+        let before = ui.p.opacity;
+        ui.p.opacity *= visibility;
         let card = Rect::new(
             area.x + column as f32 * (card_w + gap),
-            area.y + row as f32 * (card_h + gap),
+            area.y + row as f32 * (card_h + gap) + (1.0 - visibility) * t.spacing.medium,
             card_w,
             card_h,
         );
-        let selected = index == current;
+        let target = if index == current { 1.0 } else { 0.0 };
+        let selected = desktops_list.get(index).map_or(target, |desktop| {
+            let anim = emphasis
+                .entry(desktop.id)
+                .or_insert_with(|| Anim::new(target));
+            if scale == 0.0 {
+                anim.snap(target);
+            } else {
+                anim.set(target, Curve::ExpressiveDefaultEffects, scale, ui.now);
+            }
+            anim.value(ui.now)
+        });
         ui.p.rect(
             card.inset(t.padding.medium),
             t.rounding.large,
-            if selected {
-                pal.secondary_container
-            } else {
-                pal.surface_container_high
-            },
+            pal.surface_container_high
+                .mix(pal.secondary_container, selected),
         );
-        ui.click(card, Action::StepDesktop(index as i32 - current as i32));
+        ui.button(
+            card.inset(t.padding.medium),
+            t.rounding.large,
+            pal.on_surface,
+            Action::GoToDesktop(index),
+        );
+        let name = desktops_list
+            .get(index)
+            .and_then(|desktop| desktop.name.as_deref())
+            .map_or_else(
+                || format!("{} {}", word("workspace"), index + 1),
+                str::to_owned,
+            );
         ui.p.text(
-            &format!("{} {}", word("workspace"), index + 1),
+            &name,
             Rect::new(
                 card.x + t.padding.large,
                 card.y + t.padding.large,
@@ -442,11 +538,7 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
                 t.font.normal * 2.0,
             ),
             TextStyle::new(t.font.normal).weight(600.0).center(),
-            if selected {
-                pal.on_secondary_container
-            } else {
-                pal.on_surface
-            },
+            pal.on_surface.mix(pal.on_secondary_container, selected),
         );
         let icon = t.icon.large * 1.2;
         let tile_gap = t.spacing.medium;
@@ -486,6 +578,7 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
                 ui.p.circle(cx, cy, icon * 0.18, pal.outline);
             }
         }
+        ui.p.opacity = before;
     }
 }
 
@@ -1250,11 +1343,11 @@ mod tests {
         let now = Instant::now();
         let mut dash = DashState::default();
 
-        dash.select(Page::Weather, now);
+        dash.select(Page::Weather, 1.0, now);
 
         assert_eq!(dash.page, Page::Weather);
         assert!(dash.animating(now));
-        assert!(!dash.animating(now + Duration::from_millis(300)));
+        assert!(!dash.animating(now + Duration::from_millis(350)));
     }
 
     #[test]
@@ -1262,9 +1355,22 @@ mod tests {
         let now = Instant::now();
         let mut dash = DashState::default();
 
-        dash.select(Page::Workspaces, now);
+        dash.select(Page::Workspaces, 1.0, now);
 
         assert_eq!(dash.page, Page::Workspaces);
         assert!(dash.animating(now));
+    }
+
+    #[test]
+    fn tab_indicator_retargets_from_its_current_position() {
+        let now = Instant::now();
+        let mut dash = DashState::default();
+        dash.select(Page::Notifications, 1.0, now);
+        let mid = now + Duration::from_millis(100);
+        let position = dash.tab_indicator.map(|tab| tab.value(mid));
+        dash.select(Page::Workspaces, 1.0, mid);
+        assert_eq!(dash.tab_indicator.map(|tab| tab.value(mid)), position);
+        dash.select(Page::Weather, 0.0, mid);
+        assert_eq!(dash.tab_indicator.map(|tab| tab.value(mid)), Some(1.0));
     }
 }

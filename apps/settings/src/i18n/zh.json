@@ -77,7 +77,12 @@
   "keyboardLanguage": "键盘语言",
   "keyboardLanguageHint": "安装两种或更多布局时显示在栏中。点击即可切换语言；Win+空格会使用它，而不是 Windows 的切换器。",
   "statusIcons": "状态图标",
+  "notificationCenter": "通知中心",
+  "notificationCenterHint": "显示 Norbanner 的通知中心和横幅。可通过栏或 Win+N 打开（Windows 10 使用 Win+A）。",
+  "windowsSwitchAnimation": "Windows 桌面切换动画",
+  "windowsSwitchAnimationHint": "使用 Norbanner 切换桌面时播放 Windows 动画。在支持的版本上，关闭此选项也适用于 Ctrl+Win+左键/右键。",
   "statusNames": {
+    "notifications": "通知",
     "lockStatus": "大写锁定 / 数字锁定",
     "audio": "音量",
     "microphone": "麦克风",

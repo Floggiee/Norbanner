@@ -17,6 +17,14 @@ pub enum Action {
     /// Looks the weather up again.
     RefreshWeather,
     CloseDrawers,
+    ToggleNotifications,
+    NotificationPanel,
+    ToggleNotificationQuiet,
+    ScrollNotifications(crate::notifications::View, i32),
+    DismissNotification(crate::notifications::Key),
+    DismissBanner(crate::notifications::Key),
+    ClearNotifications,
+    OpenWindowsNotifications,
     /// Opens the app with this shell id and closes the launcher.
     Launch(String),
     /// Opens the app with this shell id as administrator (UAC), as the

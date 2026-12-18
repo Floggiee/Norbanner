@@ -46,7 +46,7 @@ use windows::{
     core::Interface,
 };
 
-pub use blob::BlobScene;
+pub use blob::{BlobScene, FloatingBlob};
 pub use fonts::Fonts;
 pub use paint::Painter;
 

@@ -4,7 +4,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use anyhow::{Context, Result, bail};
-use norbanner_core::sdf::Scene;
+use norbanner_core::{geom::Rect, sdf::Scene};
 use norbanner_shell::icons::IconImage;
 use norbanner_theme::Color;
 use windows::{
@@ -27,10 +27,19 @@ use windows::{
 const SOURCE: &str = include_str!("blob.hlsl");
 pub const MAX_BLOBS: usize = 24;
 
+/// An independent surface drawn with the frame's materials.
+#[derive(Clone, Copy, Debug)]
+pub struct FloatingBlob {
+    pub rect: Rect,
+    pub radius: f32,
+    pub opacity: f32,
+}
+
 /// What the shader draws, in physical pixels.
 #[derive(Clone, Debug, Default)]
 pub struct BlobScene {
     pub scene: Scene,
+    pub floating: Vec<FloatingBlob>,
     pub color: Color,
     pub shadow: Color,
     pub shadow_size: f32,
@@ -237,6 +246,12 @@ impl Pipeline {
         {
             constants.blobs[count] = [blob.rect.x, blob.rect.y, blob.rect.w, blob.rect.h];
             constants.radii[count] = [blob.radius, 0.0, 0.0, 0.0];
+            count += 1;
+        }
+        constants.counts[2] = count as f32;
+        for blob in scene.floating.iter().take(MAX_BLOBS - count) {
+            constants.blobs[count] = [blob.rect.x, blob.rect.y, blob.rect.w, blob.rect.h];
+            constants.radii[count] = [blob.radius, blob.opacity, 0.0, 0.0];
             count += 1;
         }
         constants.counts[0] = count as f32;
