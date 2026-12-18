@@ -417,8 +417,6 @@ section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
         enabled: bool = true,
-        /// Ordered dashboard tabs. `terminal` is available but hidden by default.
-        sections: Vec<String> = vec!["dashboard".into(), "media".into(), "performance".into(), "weather".into(), "workspaces".into()],
         show_on_hover: bool = true,
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: top (the default), bottom, left or right.
@@ -1343,9 +1341,23 @@ mod tests {
         assert_eq!(config.bar.logo_size, 0.82);
         assert_eq!(config.bar.logo_rounding, 0.0);
         assert_eq!(config.bar.entries.len(), 12);
-        assert_eq!(config.dashboard.sections.len(), 5);
-        assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
         assert!(config.launcher.show_categories);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_dashboard_sections_do_not_affect_folder_button_or_dashboard()
+    -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"showAddFolder":false},"dashboard":{"sections":["media"],"showOnHover":false}}"#,
+        )?;
+        assert!(!config.bar.show_add_folder);
+        assert!(!config.dashboard.show_on_hover);
+        assert!(
+            serde_json::to_value(config.dashboard)?
+                .get("sections")
+                .is_none()
+        );
         Ok(())
     }
 
