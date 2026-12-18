@@ -433,7 +433,7 @@ export function App() {
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.logoSize, target: "bar-logo", keywords: "custom launcher image size" },
     { section: "bar", label: t.logoRounding, target: "bar-logo", keywords: "custom launcher image round circle radius" },
-    { section: "bar", label: t.showAddFolder, target: "bar-workspaces", keywords: "plus folder add taskbar" },
+    { section: "bar", label: t.showAddFolder, hint: t.showAddFolderHint, target: "bar-workspaces", keywords: "plus + folder folders add taskbar launcher command" },
     { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
@@ -796,7 +796,7 @@ export function App() {
         )}
       </Card>
       <Card id="bar-workspaces" title={t.workspaces}>
-        <Row label={t.showAddFolder}>
+        <Row label={t.showAddFolder} hint={t.showAddFolderHint}>
           <Toggle label={t.showAddFolder} checked={config.bar.showAddFolder ?? true}
             onChange={(showAddFolder) => change({ bar: { showAddFolder } })} />
         </Row>
@@ -1001,24 +1001,6 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
-        <SubRow open={config.dashboard.enabled} label={t.dashboardSections}>
-          <div className="dashboard-sections">
-            {([
-              ["dashboard", t.dashboard], ["media", t.dashboardMedia], ["performance", t.dashboardPerformance],
-              ["weather", t.dashboardWeather], ["workspaces", t.dashboardWorkspaces], ["terminal", t.dashboardTerminal],
-            ] as const).map(([id, label]) => {
-              const enabledSections = config.dashboard.sections ?? ["dashboard", "media", "performance", "weather", "workspaces"];
-              const enabled = enabledSections.includes(id);
-              return <Row key={id} label={label}>
-                <Toggle label={label} checked={enabled}
-                  disabled={enabled && enabledSections.length <= 1}
-                  onChange={(next) => change({ dashboard: { sections: next
-                    ? [...enabledSections, id]
-                    : enabledSections.filter((section) => section !== id) } })} />
-              </Row>;
-            })}
-          </div>
-        </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />

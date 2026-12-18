@@ -3758,14 +3758,21 @@ impl App {
                 crate::modules::dashboard::Page::Notifications => self.state.notifications.viewed(),
                 _ => {}
             }
-            if launcher_open || notification_open {
+            // Keep the launcher's focus until the dashboard closes. Giving
+            // it back now would immediately hide the shell over a game.
+            if notification_open {
                 self.return_focus();
+            }
+            if launcher_open || notification_open {
                 self.close_keyboard_drawers();
             }
         } else {
             screen
                 .dash_state
                 .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+            if self.keyboard.is_none() {
+                self.return_focus();
+            }
         }
         self.keep_spectrum();
         self.sync_lyrics();
@@ -3785,19 +3792,11 @@ impl App {
         };
         let now = Instant::now();
         let scale = self.config.appearance.anim();
+        if self.screens[i].dashboard.wanted
+            && self.screens[i].dash_state.page == crate::modules::dashboard::Page::Weather
         {
-            let screen = &mut self.screens[i];
-            if screen.dashboard.wanted
-                && screen.dash_state.page == crate::modules::dashboard::Page::Weather
-            {
-                screen.dashboard.set(false, scale, now);
-                screen.dashboard_pinned = false;
-                screen
-                    .dash_state
-                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
-                screen.dirty = true;
-                return;
-            }
+            self.toggle_dashboard();
+            return;
         }
         // Never both: the dashboard asks the launcher to make way (which
         // also puts the weather page away, so this comes first).
@@ -4031,6 +4030,9 @@ impl App {
             Action::OpenWeather => self.open_weather(),
             Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
+                if self.keyboard.is_none() && self.screens.iter().any(|s| s.dashboard.wanted) {
+                    self.return_focus();
+                }
                 self.close_keyboard_drawers();
                 let scale = self.config.appearance.anim();
                 for screen in &mut self.screens {
@@ -5711,6 +5713,13 @@ impl App {
             self.mark_all_dirty();
             return;
         }
+        if self.keyboard.is_none()
+            && vk == VK_ESCAPE
+            && self.screens.iter().any(|s| s.dashboard.wanted)
+        {
+            self.perform(Action::CloseDrawers);
+            return;
+        }
         if launcher_open {
             match vk {
                 VK_ESCAPE | VK_BACK
@@ -6405,6 +6414,7 @@ impl App {
         let mut wanted_tray = false;
         let mut wanted_dwell = false;
         let mut wanted_keyboard = false;
+        let mut dashboard_closed = false;
         // While something is carried over the bar only the folders open, to
         // take it.
         let carrying = self.desk_icon_drag.as_ref().is_some_and(|d| d.moved);
@@ -6482,6 +6492,7 @@ impl App {
                             self.state.notifications.viewed();
                         }
                     } else {
+                        dashboard_closed = true;
                         screen.dash_state.select(
                             crate::modules::dashboard::Page::Dashboard,
                             scale,
@@ -6764,6 +6775,12 @@ impl App {
                     screen.dirty = true;
                 }
             }
+        }
+        if dashboard_closed
+            && self.keyboard.is_none()
+            && !self.screens.iter().any(|s| s.dashboard.wanted)
+        {
+            self.return_focus();
         }
         if wanted_keyboard {
             self.keyboard_timer(KEYBOARD_LEFT);
