@@ -238,12 +238,7 @@ pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
         .iter()
         .any(|entry| entry.key > center.preferences.read_through);
     let size = ui.t.icon.small;
-    ui.button(
-        cell,
-        ui.t.full,
-        ui.pal.on_surface,
-        Action::ToggleNotifications,
-    );
+    ui.button(cell, ui.t.full, ui.pal.primary, Action::ToggleNotifications);
     ui.p.icon(
         if quiet {
             icons::NOTIFICATIONS_OFF
@@ -254,14 +249,12 @@ pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
         y,
         size,
         1.0,
-        ui.pal.on_surface_variant,
+        ui.pal.primary,
     );
     if unread {
-        ui.p.rect(
-            Rect::new(x + size * 0.22, y - size * 0.50, size * 0.36, size * 0.36),
-            size * 0.18,
-            ui.pal.primary,
-        );
+        let (bx, by) = (x + size * 0.38, y - size * 0.32);
+        ui.p.circle(bx, by, size * 0.24, ui.layer);
+        ui.p.circle(bx, by, size * 0.18, ui.pal.error);
     }
 }
 

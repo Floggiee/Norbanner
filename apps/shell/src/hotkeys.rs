@@ -55,6 +55,17 @@ use crate::events::{self, Event};
 /// An unassigned virtual key that masks the Windows key's release.
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
+static LAUNCHER_SPACE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SPACE_HANDLED: AtomicBool = AtomicBool::new(false);
+
+fn space_modifier(alt: bool, ctrl: bool, shift: bool, win: bool) -> u8 {
+    match (alt, ctrl, shift, win) {
+        (true, false, false, false) => 1,
+        (false, true, false, false) => 2,
+        _ => 0,
+    }
+}
+
 static SUPER_TAP: AtomicBool = AtomicBool::new(false);
 /// Star Play waits for PLAY: Enter and Space press it.
 static STAR_PLAY: AtomicBool = AtomicBool::new(false);
@@ -367,7 +378,39 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
             }
             return (LRESULT(1), true);
         }
-        if !injected && STAR_PLAY.load(Ordering::Relaxed) && (vk == VK_RETURN || vk == VK_SPACE) {
+        // The hidden taskbar and overlay must never consume a modified
+        // Space. Route our own focused windows before their local key handlers.
+        let mut plain_action = false;
+        if !injected && matches!(vk, VK_SPACE | VK_RETURN) {
+            let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+            let (alt, ctrl, shift) = (held(VK_MENU), held(VK_CONTROL), held(VK_SHIFT));
+            plain_action = !alt && !ctrl && !shift && !win_down;
+            if vk == VK_SPACE {
+                if up && SPACE_HANDLED.swap(false, Ordering::Relaxed) {
+                    return (LRESULT(1), true);
+                }
+                if down && SPACE_HANDLED.load(Ordering::Relaxed) {
+                    return (LRESULT(1), true);
+                }
+                let mode = space_modifier(alt, ctrl, shift, win_down);
+                if down && mode != 0 && mode == LAUNCHER_SPACE.load(Ordering::Relaxed) {
+                    let mut pid = 0;
+                    // SAFETY: the foreground HWND is queried only, pid is writable.
+                    unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                            GetForegroundWindow(),
+                            Some(&mut pid),
+                        );
+                    }
+                    if pid == std::process::id() || taskbar_in_front() {
+                        SPACE_HANDLED.store(true, Ordering::Relaxed);
+                        events::push(Event::Hotkey(HOTKEY_LAUNCHER));
+                        return (LRESULT(1), true);
+                    }
+                }
+            }
+        }
+        if plain_action && STAR_PLAY.load(Ordering::Relaxed) {
             if down {
                 events::push(Event::Service(crate::app::WM_STAR_PLAY));
             }
@@ -386,10 +429,7 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
         if !injected {
             // Enter and Space never reach the hidden taskbar (see the top).
             // Injected ones still do: opening the hidden icons sends Enter.
-            if (vk == VK_RETURN || vk == VK_SPACE)
-                && !WIN_DOWN.load(Ordering::Relaxed)
-                && taskbar_in_front()
-            {
+            if plain_action && taskbar_in_front() {
                 return (LRESULT(1), true);
             }
             let is_win = vk == VK_LWIN || vk == VK_RWIN;
@@ -523,6 +563,7 @@ impl Hooks {
             }
         }
         let launcher = launcher.trim().to_ascii_lowercase();
+        LAUNCHER_SPACE.store(0, Ordering::Relaxed);
         SUPER_TAP.store(launcher == "super", Ordering::Relaxed);
         for (id, spec) in [
             (HOTKEY_LAUNCHER, launcher.as_str()),
@@ -541,6 +582,14 @@ impl Hooks {
                 Some((modifiers, key)) => unsafe {
                     if RegisterHotKey(Some(self.hwnd), id, modifiers, key).is_ok() {
                         self.registered.push(id);
+                        if id == HOTKEY_LAUNCHER && key == u32::from(VK_SPACE.0) {
+                            let mode = match spec {
+                                "alt+space" => 1,
+                                "ctrl+space" => 2,
+                                _ => 0,
+                            };
+                            LAUNCHER_SPACE.store(mode, Ordering::Relaxed);
+                        }
                     } else {
                         norbanner_shell::log::line(&format!(
                             "shortcut `{spec}` is taken by another app"
@@ -609,5 +658,19 @@ mod tests {
             panic!("known shortcut should parse: ctrl+alt+end");
         };
         assert!(!is_windows_navigation(plain.0, plain.1));
+    }
+    #[test]
+    fn launcher_space_requires_exact_modifiers() {
+        assert_eq!(space_modifier(true, false, false, false), 1);
+        assert_eq!(space_modifier(false, true, false, false), 2);
+        for modifiers in [
+            (false, false, false, false),
+            (true, true, false, false),
+            (true, false, true, false),
+            (false, true, false, true),
+        ] {
+            let (a, c, s, w) = modifiers;
+            assert_eq!(space_modifier(a, c, s, w), 0);
+        }
     }
 }

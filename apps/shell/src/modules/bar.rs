@@ -868,39 +868,16 @@ fn taskbar_app_opacity(dim_inactive: bool, has_windows: bool, is_front: bool, he
     }
 }
 
-fn app_open_on_desktop(
-    app_id: &str,
-    desktop_apps: &[Vec<crate::state::DesktopApp>],
-    desktop: usize,
-) -> bool {
-    desktop_apps.get(desktop).is_some_and(|apps| {
-        apps.iter()
-            .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
-    })
-}
-
-fn app_open_anywhere(app_id: &str, desktop_apps: &[Vec<crate::state::DesktopApp>]) -> bool {
-    desktop_apps
-        .iter()
-        .flatten()
-        .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
-}
-
+// Pin resolution already prefers the current desktop and matches shortcut
+// aliases. The tile ID can differ from every tracked window ID.
 fn show_open_app_indicator(
-    app_id: &str,
-    desktop_apps: &[Vec<crate::state::DesktopApp>],
+    app: &crate::state::DesktopApp,
     current: usize,
     tile_desktop: usize,
-    pinned: bool,
     scope: norbanner_config::WorkspaceIndicatorScope,
 ) -> bool {
-    match scope {
-        norbanner_config::WorkspaceIndicatorScope::Current => {
-            (pinned || tile_desktop == current)
-                && app_open_on_desktop(app_id, desktop_apps, current)
-        }
-        norbanner_config::WorkspaceIndicatorScope::All => app_open_anywhere(app_id, desktop_apps),
-    }
+    !app.windows.is_empty()
+        && (tile_desktop == current || scope == norbanner_config::WorkspaceIndicatorScope::All)
 }
 
 fn workspaces(
@@ -1053,11 +1030,9 @@ fn workspaces(
         }
         if ui.config.bar.workspaces.show_open_indicators
             && show_open_app_indicator(
-                &app.app_id,
-                &ui.state.desktop_apps,
+                &app,
                 current,
                 i,
-                app.pinned,
                 ui.config.bar.workspaces.open_indicator_scope,
             )
         {
@@ -1850,44 +1825,16 @@ mod tests {
 
     #[test]
     fn open_indicator_scope_selects_current_or_all_workspaces() {
-        let desktops = vec![vec![app("editor", false)], vec![app("browser", false)]];
-        assert!(show_open_app_indicator(
-            "editor",
-            &desktops,
-            0,
-            0,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
-        assert!(!show_open_app_indicator(
-            "browser",
-            &desktops,
-            0,
-            1,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
-        assert!(show_open_app_indicator(
-            "browser",
-            &desktops,
-            0,
-            1,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::All,
-        ));
-    }
-
-    #[test]
-    fn pinned_open_indicator_checks_current_desktop_independently_of_pin_position() {
-        let desktops = vec![vec![app("editor", false)], vec![]];
-        assert!(show_open_app_indicator(
-            "editor",
-            &desktops,
-            0,
-            1,
-            true,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
+        use norbanner_config::WorkspaceIndicatorScope::{All, Current};
+        for pinned in [false, true] {
+            let mut tile = app("shortcut-alias", pinned);
+            tile.windows = vec![42, 43];
+            assert!(show_open_app_indicator(&tile, 1, 1, Current));
+            assert!(!show_open_app_indicator(&tile, 0, 1, Current));
+            assert!(show_open_app_indicator(&tile, 0, 1, All));
+            tile.windows.clear();
+            assert!(!show_open_app_indicator(&tile, 1, 1, All));
+        }
     }
 
     #[test]
