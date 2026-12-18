@@ -179,6 +179,14 @@ pub enum WorkspaceIndicatorScope {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum OpenIndicatorStyle {
+    #[default]
+    Corner,
+    Edge,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GalleryStyle {
     #[default]
     Cinematic,
@@ -319,6 +327,9 @@ section!(Workspaces {
     dim_inactive_apps: bool = true,
     show_open_indicators: bool = false,
     open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
+    open_indicator_style: OpenIndicatorStyle = OpenIndicatorStyle::default(),
+    theme_active_indicator: bool = true,
+    theme_open_indicators: bool = true,
     max_window_icons: u32 = 10,
     app_icon_scale: f32 = 1.0,
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
@@ -1360,6 +1371,21 @@ mod tests {
     }
 
     #[test]
+    fn app_marker_style_and_colors_round_trip_independently() -> Result<(), serde_json::Error> {
+        let settings: Workspaces = serde_json::from_str(
+            r#"{"openIndicatorStyle":"edge","themeActiveIndicator":false,"themeOpenIndicators":true}"#,
+        )?;
+        assert_eq!(settings.open_indicator_style, OpenIndicatorStyle::Edge);
+        assert!(!settings.theme_active_indicator);
+        assert!(settings.theme_open_indicators);
+        let saved = serde_json::to_value(settings)?;
+        assert_eq!(saved["openIndicatorStyle"], "edge");
+        assert_eq!(saved["themeActiveIndicator"], false);
+        assert_eq!(saved["themeOpenIndicators"], true);
+        Ok(())
+    }
+
+    #[test]
     fn partial_files_take_defaults() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(
             r#"{"border":{"thickness":14},"bar":{"clock":{"showDate":true}}}"#,
@@ -1377,6 +1403,12 @@ mod tests {
         assert!(config.bar.workspaces.switch_animation);
         assert!(config.bar.workspaces.dim_inactive_apps);
         assert!(!config.bar.workspaces.show_open_indicators);
+        assert_eq!(
+            config.bar.workspaces.open_indicator_style,
+            OpenIndicatorStyle::Corner
+        );
+        assert!(config.bar.workspaces.theme_active_indicator);
+        assert!(config.bar.workspaces.theme_open_indicators);
         assert_eq!(
             config.bar.workspaces.open_indicator_scope,
             WorkspaceIndicatorScope::Current

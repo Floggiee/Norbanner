@@ -447,6 +447,9 @@ export function App() {
     { section: "bar", label: t.taskbarIconSize, target: "bar-workspaces", keywords: "taskbar app icon size larger" },
     { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
     { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
+    { section: "bar", label: t.themeActiveIndicator, target: "bar-workspaces", keywords: "taskbar active app bar marker theme accent color monochrome" },
+    { section: "bar", label: t.openIndicatorStyle, hint: t.openIndicatorStyleHint, target: "bar-workspaces", keywords: "taskbar open app dots corner edge indicator style position" },
+    { section: "bar", label: t.themeOpenIndicators, target: "bar-workspaces", keywords: "taskbar open app dots theme accent color monochrome" },
     { section: "bar", label: t.openIndicatorScope, target: "bar-workspaces", keywords: "taskbar open app dot marker current all desktop workspace" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
@@ -837,9 +840,30 @@ export function App() {
           <Toggle label={t.dimInactiveApps} checked={config.bar.workspaces.dimInactiveApps}
             onChange={(dimInactiveApps) => change({ bar: { workspaces: { dimInactiveApps } } })} />
         </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.themeActiveIndicator}>
+          <Toggle label={t.themeActiveIndicator} checked={config.bar.workspaces.themeActiveIndicator ?? true}
+            onChange={(themeActiveIndicator) => change({ bar: { workspaces: { themeActiveIndicator } } })} />
+        </SubRow>
         <SubRow open={config.bar.workspaces.showWindows} label={t.openAppIndicator} hint={t.openAppIndicatorHint}>
           <Toggle label={t.openAppIndicator} checked={config.bar.workspaces.showOpenIndicators}
             onChange={(showOpenIndicators) => change({ bar: { workspaces: { showOpenIndicators } } })} />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows && config.bar.workspaces.showOpenIndicators}
+          label={t.openIndicatorStyle} hint={t.openIndicatorStyleHint}>
+          <Segmented
+            label={t.openIndicatorStyle}
+            value={config.bar.workspaces.openIndicatorStyle ?? "corner"}
+            options={[
+              { value: "corner", label: t.openIndicatorCorner },
+              { value: "edge", label: t.openIndicatorEdge },
+            ]}
+            onChange={(openIndicatorStyle) => change({ bar: { workspaces: { openIndicatorStyle } } })}
+          />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows && config.bar.workspaces.showOpenIndicators}
+          label={t.themeOpenIndicators}>
+          <Toggle label={t.themeOpenIndicators} checked={config.bar.workspaces.themeOpenIndicators ?? true}
+            onChange={(themeOpenIndicators) => change({ bar: { workspaces: { themeOpenIndicators } } })} />
         </SubRow>
         <SubRow open={config.bar.workspaces.showWindows && config.bar.workspaces.showOpenIndicators}
           label={t.openIndicatorScope} hint={t.openIndicatorScopeHint}>

@@ -5,6 +5,7 @@ export type Mode = "dark" | "light" | "system";
 export type SchemeSource = "wallpaper" | "accent" | "custom";
 export type WorkspaceAppDisplay = "grouped" | "current" | "all";
 export type WorkspaceIndicatorScope = "current" | "all";
+export type OpenIndicatorStyle = "corner" | "edge";
 export type LauncherDesign = "windows" | "typebar";
 export const VARIANTS = [
   "tonalSpot", "vibrant", "expressive", "neutral", "monochrome",
@@ -97,6 +98,7 @@ export interface Config {
       appIconScale: number; appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
       windowsSwitchAnimation: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;
+      openIndicatorStyle: OpenIndicatorStyle; themeActiveIndicator: boolean; themeOpenIndicators: boolean;
     };
     clock: { showIcon: boolean; showDate: boolean; showSeconds: boolean };
     scrollActions: { workspaces: boolean; volume: boolean; brightness: boolean };

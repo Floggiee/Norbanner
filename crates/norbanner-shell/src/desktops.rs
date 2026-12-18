@@ -125,6 +125,17 @@ fn braced(id: &GUID) -> String {
 /// may not have written the list yet; that reads as one desktop.
 #[must_use]
 pub fn read() -> Desktops {
+    snapshot().0
+}
+
+/// Explorer can update the list and the current ID in separate writes.
+/// The startup fallback to index zero must never confirm a switch.
+pub fn read_confirmed() -> Option<Desktops> {
+    let (desktops, confirmed) = snapshot();
+    confirmed.then_some(desktops)
+}
+
+fn snapshot() -> (Desktops, bool) {
     let ids = read_binary(KEY, w!("VirtualDesktopIDs"))
         .map(|bytes| guids(&bytes))
         .unwrap_or_default();
@@ -141,27 +152,38 @@ pub fn read() -> Desktops {
             w!("CurrentVirtualDesktop"),
         )
     });
-    let current = current.and_then(|bytes| guids(&bytes).first().copied());
+    let current = current
+        .and_then(|bytes| guids(&bytes).first().copied())
+        .filter(|id| *id != GUID::zeroed());
+    from_ids(ids, current)
+}
+
+fn from_ids(ids: Vec<GUID>, current: Option<GUID>) -> (Desktops, bool) {
     if ids.is_empty() {
-        return Desktops {
+        let desktops = Desktops {
             list: vec![Desktop {
                 id: current.unwrap_or_default(),
                 name: None,
             }],
             current: 0,
         };
+        return (desktops, current.is_some());
     }
+    let index = current.and_then(|current| ids.iter().position(|id| *id == current));
     let list: Vec<Desktop> = ids
-        .iter()
+        .into_iter()
         .map(|id| Desktop {
-            id: *id,
-            name: read_string(&format!("{KEY}\\Desktops\\{}", braced(id)), w!("Name")),
+            id,
+            name: read_string(&format!("{KEY}\\Desktops\\{}", braced(&id)), w!("Name")),
         })
         .collect();
-    let current = current
-        .and_then(|current| ids.iter().position(|id| *id == current))
-        .unwrap_or(0);
-    Desktops { list, current }
+    (
+        Desktops {
+            list,
+            current: index.unwrap_or(0),
+        },
+        index.is_some(),
+    )
 }
 
 /// Asks which desktop windows are on. Create once per UI thread (COM must
@@ -206,20 +228,40 @@ fn shortcut_step(steps: i32) {
     }
 }
 
+/// Existing desktops keep their identity across reorders. A new desktop
+/// has no ID until Explorer adds it to the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Existing(GUID),
+    Create(usize),
+}
+
+impl Destination {
+    pub fn matches(self, desktops: &Desktops) -> bool {
+        let Some(active) = desktops.list.get(desktops.current) else {
+            return false;
+        };
+        match self {
+            Self::Existing(id) => active.id == id,
+            Self::Create(index) => desktops.current == index,
+        }
+    }
+}
+
 /// Switches to desktop `index`, creating desktops if needed up to it.
-pub fn go_to(index: usize, animate: bool) {
+pub fn go_to(index: usize, animate: bool) -> Option<Destination> {
     let desktops = read();
-    switch(&desktops, index, animate);
+    switch(&desktops, index, animate)
 }
 
 /// Moves relative to the current desktop, stopping at either end.
-pub fn step(steps: i32, animate: bool) {
+pub fn step(steps: i32, animate: bool) -> Option<Destination> {
     let desktops = read();
     let index = desktops
         .current
         .saturating_add_signed(steps as isize)
         .min(desktops.list.len() - 1);
-    switch(&desktops, index, animate);
+    switch(&desktops, index, animate)
 }
 
 /// Whether Explorer exposes a direct switch on this machine.
@@ -227,16 +269,22 @@ pub fn can_switch_directly() -> bool {
     switcher::available()
 }
 
-fn switch(desktops: &Desktops, index: usize, animate: bool) {
+fn switch(desktops: &Desktops, index: usize, animate: bool) -> Option<Destination> {
     const CREATE_LIMIT: usize = 20;
-    if index == desktops.current || (index >= desktops.list.len() && index >= CREATE_LIMIT) {
-        return;
+    let target = match desktops.list.get(index) {
+        Some(desktop) => Destination::Existing(desktop.id),
+        None if index < CREATE_LIMIT => Destination::Create(index),
+        None => return None,
+    };
+    if index == desktops.current {
+        return Some(target);
     }
     if let Some(result) = switcher::go_to(index, animate) {
         if let Err(error) = result {
             crate::log::line(&format!("could not switch virtual desktop: {error}"));
+            return None;
         }
-        return;
+        return Some(target);
     }
     let mut count = desktops.list.len();
     while count <= index {
@@ -250,6 +298,7 @@ fn switch(desktops: &Desktops, index: usize, animate: bool) {
         count - 1
     };
     shortcut_step(index as i32 - current as i32);
+    Some(target)
 }
 
 #[cfg(test)]
@@ -265,6 +314,14 @@ mod tests {
         bytes.extend_from_slice(&id.data3.to_le_bytes());
         bytes.extend_from_slice(&id.data4);
         assert_eq!(guids(&bytes), vec![id]);
+    }
+
+    #[test]
+    fn incomplete_registry_writes_cannot_confirm_the_first_desktop() {
+        let ids = vec![GUID::from_u128(1), GUID::from_u128(2)];
+        assert!(!from_ids(ids.clone(), None).1);
+        assert!(!from_ids(ids.clone(), Some(GUID::from_u128(3))).1);
+        assert!(from_ids(ids, Some(GUID::from_u128(1))).1);
     }
 
     #[test]

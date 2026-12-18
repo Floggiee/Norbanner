@@ -1271,6 +1271,47 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Keep a rounded cutout in a drawer so the shared glass surface
+    /// remains visible under the overlapping drawer.
+    pub fn begin_cutout(
+        &mut self,
+        bounds: Rect,
+        cutout: Rect,
+        radius: f32,
+    ) -> windows::core::Result<()> {
+        use std::mem::ManuallyDrop;
+        use windows::Win32::Graphics::Direct2D::{
+            Common::D2D1_FILL_MODE_ALTERNATE, D2D1_LAYER_PARAMETERS1,
+        };
+        let factory = &self.gpu.d2d_factory;
+        // SAFETY: Both geometries belong to this factory. The layer is
+        // bounded by the drawer, so alternate fill excludes their overlap.
+        unsafe {
+            let outer = factory.CreateRectangleGeometry(&d2d_rect(bounds))?;
+            let hole = factory.CreateRoundedRectangleGeometry(&rounded(cutout, radius))?;
+            let mask = factory.CreateGeometryGroup(
+                D2D1_FILL_MODE_ALTERNATE,
+                &[Some(outer.into()), Some(hole.into())],
+            )?;
+            let layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: d2d_rect(bounds),
+                geometricMask: ManuallyDrop::new(Some(mask.into())),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.gpu.dc.PushLayer(&layer, None);
+            drop(ManuallyDrop::into_inner(layer.geometricMask));
+        }
+        Ok(())
+    }
+
+    pub fn end_cutout(&mut self) {
+        // SAFETY: Balances a successful begin_cutout.
+        unsafe { self.gpu.dc.PopLayer() };
+    }
+
     pub fn clip(&mut self, r: Rect) {
         // SAFETY: Balanced by `unclip`.
         unsafe {

@@ -85,6 +85,7 @@ use crate::{
 mod desk;
 mod desk_icons;
 mod notification_center;
+mod workspaces;
 
 pub const HEALTH_CHECK: u32 = WM_APP + 1;
 pub const WM_AUDIO: u32 = WM_APP + 10;
@@ -105,7 +106,7 @@ pub const WM_WALLPAPER: u32 = WM_APP + 19;
 const WM_ENGINE_WALLPAPER: u32 = WM_APP + 22;
 /// A lyrics lookup ended.
 pub const WM_LYRICS: u32 = WM_APP + 20;
-/// Windows was about to show its volume or brightness indicator (hidden).
+/// Explorer showed a possible volume or brightness indicator.
 const WM_SYSTEM_OSD: u32 = WM_APP + 21;
 /// Windows' language switcher came up and was hidden.
 const WM_LANGUAGE: u32 = WM_APP + 43;
@@ -113,9 +114,8 @@ const WM_LANGUAGE: u32 = WM_APP + 43;
 const TIMER_POLL: usize = 1;
 const TIMER_SECOND: usize = 2;
 const TIMER_WINDOWS: usize = 3;
-/// Coalesces rapid registry updates while Windows changes virtual desktops.
+/// Checks a pending destination or settles a switch initiated outside Norbanner.
 const TIMER_DESKTOPS: usize = 11;
-const DESKTOP_CHANGE_SETTLE: Duration = Duration::from_millis(500);
 const TIMER_OSD: usize = 4;
 /// A moment after the wallpaper's key changes, so the new file is in place.
 const TIMER_WALLPAPER: usize = 5;
@@ -329,8 +329,8 @@ unsafe extern "system" fn win_event(
     match event {
         EVENT_OBJECT_SHOW | EVENT_OBJECT_NAMECHANGE
             if crate::notifications::hide_if_toast(hwnd) => {}
-        // Windows' volume or brightness indicator: hidden at once, and
-        // Norbanner's sliders show the level instead.
+        // The desktop name can match the same island geometry. Verify
+        // the levels before showing our sliders.
         EVENT_OBJECT_SHOW if crate::flyouts::hide_if_indicator(hwnd) => {
             events::push(Event::Service(WM_SYSTEM_OSD));
         }
@@ -1048,7 +1048,8 @@ pub struct App {
     /// Timing corrections the user made per song this session, in ms.
     lyrics_offsets: std::collections::HashMap<crate::lyrics::Song, i32>,
     desktops_watch: Option<RegistryWatch>,
-    desktop_refresh_deadline: Option<Instant>,
+    desktop_switch: Option<workspaces::Pending>,
+    desktop_frame: Option<workspaces::SwitchTiming>,
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
     wallpaper_watch: Option<RegistryWatch>,
@@ -1106,8 +1107,6 @@ pub struct App {
     /// Whether media timeline updates are subscribed (only while a
     /// dashboard shows the progress arc).
     media_progress: bool,
-    /// Windows to bring forward once the switch to their desktop lands.
-    pending_activation: Option<(usize, Vec<isize>)>,
     /// Apps pinned to Windows' taskbar: always in the bar, first.
     pins: Vec<norbanner_shell::pins::Pin>,
     /// The window in front before the launcher took the keyboard, for
@@ -1250,7 +1249,8 @@ impl App {
             media: media::Watch::start(control, WM_MEDIA),
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
             lyrics_offsets: std::collections::HashMap::new(),
-            desktop_refresh_deadline: None,
+            desktop_switch: None,
+            desktop_frame: None,
             preview_counter: 0,
             wave_running: false,
             desktops_watch: RegistryWatch::new(
@@ -1294,7 +1294,6 @@ impl App {
             tray_host: None,
             keyboard: None,
             media_progress: false,
-            pending_activation: None,
             pins: Vec::new(),
             previous_front: 0,
             start_checks: 0,
@@ -1894,10 +1893,9 @@ impl App {
         self.update_ambient();
         self.refresh_keyboard();
         self.refresh_lock_keys();
-        if self.desktop_refresh_deadline.is_none() {
-            self.refresh_desktops();
-            self.refresh_active();
-        }
+        self.state.desktops = desktops::read();
+        self.refresh_desktop_apps();
+        self.refresh_active();
     }
 
     fn refresh_lock_keys(&mut self) {
@@ -1908,23 +1906,7 @@ impl App {
         }
     }
 
-    fn refresh_desktops(&mut self) {
-        if self.desktop_refresh_deadline.is_none() {
-            let current = desktops::read();
-            if let Some(label) =
-                crate::notifications::banners::workspace_change(&self.state.desktops, &current)
-            {
-                self.state.workspace_notice = self
-                    .pointer_screen()
-                    .filter(|&i| !tracker::foreground_is_fullscreen(self.screens[i].rect))
-                    .map(|i| crate::notifications::banners::WorkspaceNotice {
-                        label,
-                        monitor: self.screens[i].monitor,
-                        shown: Instant::now(),
-                    });
-            }
-            self.state.desktops = current;
-        }
+    fn refresh_desktop_apps(&mut self) {
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
         for window in self.tracker.list_with_workspaces(true) {
@@ -1980,6 +1962,22 @@ impl App {
         self.first_seen.retain(|id, _| alive_apps.contains(id));
         self.window_seen
             .retain(|hwnd, _| alive_windows.contains(hwnd));
+        self.state.desktop_apps = apps;
+        self.refresh_pinned_apps();
+        for list in &self.state.desktop_apps {
+            for app in list {
+                let _ = self.state.icons.get(&app.app_id);
+            }
+        }
+        for pin in &self.state.pinned_apps {
+            let _ = self.state.icons.get(&pin.id);
+        }
+        self.sync_window_panels();
+        self.mark_all_dirty();
+    }
+
+    fn refresh_pinned_apps(&mut self) {
+        let apps = &self.state.desktop_apps;
         let current = self.state.desktops.current;
         self.state.pinned_apps = self
             .pins
@@ -2004,24 +2002,6 @@ impl App {
                 }
             })
             .collect();
-        for list in &apps {
-            for app in list {
-                let _ = self.state.icons.get(&app.app_id);
-            }
-        }
-        for pin in &self.state.pinned_apps {
-            let _ = self.state.icons.get(&pin.id);
-        }
-        if let Some((desktop, windows)) = self.pending_activation.take() {
-            if self.state.desktops.current == desktop {
-                shell_launcher::activate(&windows);
-            } else {
-                self.pending_activation = Some((desktop, windows));
-            }
-        }
-        self.state.desktop_apps = apps;
-        self.sync_window_panels();
-        self.mark_all_dirty();
     }
 
     /// Keeps each open windows panel in step with the app's windows: a
@@ -2191,19 +2171,18 @@ impl App {
             };
             GetWindowLongW(HWND(foreground as *mut _), GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0
         };
-        if !tool && !windows_panel_in_front() && !tracker::title(foreground).is_empty() {
+        let title = tracker::title(foreground);
+        if !tool && !windows_panel_in_front() && !title.is_empty() {
             self.last_app = foreground;
         }
-        let tracked = self
+        self.state.active = self
             .tracker
-            .list()
-            .into_iter()
-            .find(|w| w.hwnd == foreground);
-        self.state.active = tracked.map(|w| ActiveWindow {
-            hwnd: w.hwnd,
-            title: tracker::title(w.hwnd),
-            app_id: w.app_id,
-        });
+            .visible_app_id(foreground)
+            .map(|app_id| ActiveWindow {
+                hwnd: foreground,
+                title,
+                app_id,
+            });
         if let Some(active) = &self.state.active {
             let _ = self.state.icons.get(&active.app_id);
         }
@@ -2402,7 +2381,7 @@ impl App {
     fn set_pins(&mut self, pins: Vec<norbanner_shell::pins::Pin>) {
         self.launcher.taskbar = pins.iter().map(|p| p.id.clone()).collect();
         self.pins = pins;
-        self.refresh_desktops();
+        self.refresh_desktop_apps();
         self.launcher.refresh(&self.state.apps, &self.config);
         self.mark_all_dirty();
     }
@@ -2450,7 +2429,7 @@ impl App {
         self.screens[i].pin_drag = Some(drag);
         if moved {
             self.launcher.taskbar = self.pins.iter().map(|p| p.id.clone()).collect();
-            self.refresh_desktops();
+            self.refresh_desktop_apps();
             self.mark_all_dirty();
         }
     }
@@ -3141,9 +3120,13 @@ impl App {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
-                screen
-                    .dash_state
-                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+                if !screen.dashboard.wanted {
+                    screen.dash_state.select(
+                        crate::modules::dashboard::Page::Dashboard,
+                        scale,
+                        now,
+                    );
+                }
                 screen.set_activatable(false);
             }
         }
@@ -3155,13 +3138,6 @@ impl App {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
-            screen
-                .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
-            // The dashboard hangs from the top; on short screens the two
-            // would meet in the middle, so only one shows.
-            screen.dashboard.set(false, scale, now);
-            screen.dashboard_pinned = false;
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
@@ -3219,9 +3195,11 @@ impl App {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
-            screen
-                .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+            if !screen.dashboard.wanted {
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+            }
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -3763,7 +3741,6 @@ impl App {
         let screen = &mut self.screens[i];
         let open = !screen.dashboard.wanted;
         let notification_open = screen.notifications.wanted;
-        let launcher_open = screen.launcher.wanted;
         screen.dashboard.set(open, scale, now);
         screen.dashboard_pinned = open;
         screen.dirty = true;
@@ -3777,8 +3754,6 @@ impl App {
             }
             if notification_open {
                 self.return_focus();
-            }
-            if launcher_open || notification_open {
                 self.close_keyboard_drawers();
             }
         } else {
@@ -3818,13 +3793,8 @@ impl App {
                 return;
             }
         }
-        // Never both: the dashboard asks the launcher to make way (which
-        // also puts the weather page away, so this comes first).
-        let notification_open = self.screens[i].notifications.wanted;
-        if notification_open {
+        if self.screens[i].notifications.wanted {
             self.return_focus();
-        }
-        if self.screens[i].launcher.wanted || notification_open {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
@@ -4181,10 +4151,12 @@ impl App {
             }
             Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
             Action::StepDesktop(delta) => {
-                desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
+                let target =
+                    desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
+                self.track_switch(target, Vec::new(), now);
             }
             Action::GoToDesktop(index) => {
-                desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
+                self.go_to_desktop(index, Vec::new());
             }
             Action::Media(control) => {
                 if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
@@ -4838,8 +4810,7 @@ impl App {
                 if desktop == self.state.desktops.current {
                     shell_launcher::activate(&windows);
                 } else {
-                    self.pending_activation = Some((desktop, windows));
-                    self.perform(Action::GoToDesktop(desktop));
+                    self.go_to_desktop(desktop, windows);
                 }
             }
             _ => {
@@ -4861,8 +4832,7 @@ impl App {
         if desktop != self.state.desktops.current {
             // Activating a window on another desktop does not always switch
             // there: switch first, then activate when the switch lands.
-            self.pending_activation = Some((desktop, windows.to_vec()));
-            self.perform(Action::GoToDesktop(desktop));
+            self.go_to_desktop(desktop, windows.to_vec());
             return;
         }
         let front = tracker::foreground_window();
@@ -5507,35 +5477,13 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_WINDOWS);
                 }
-                if self.desktop_refresh_deadline.is_none() {
-                    self.refresh_desktops();
-                }
+                self.reconcile_desktops();
                 self.keep_desks_low();
                 for desk in &mut self.desks {
                     desk.check_covered();
                 }
             }
-            Event::Timer(TIMER_DESKTOPS) => {
-                // SAFETY: One-shot: stop it.
-                unsafe {
-                    let _ = KillTimer(Some(self.control), TIMER_DESKTOPS);
-                }
-                if let Some(deadline) = self.desktop_refresh_deadline {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        self.desktop_refresh_deadline = None;
-                        self.refresh_desktops();
-                        self.refresh_active();
-                    } else {
-                        let milliseconds = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
-                        // SAFETY: Restart the one-shot timer if an older tick
-                        // arrived while a newer registry change was pending.
-                        unsafe {
-                            SetTimer(Some(self.control), TIMER_DESKTOPS, milliseconds, None);
-                        }
-                    }
-                }
-            }
+            Event::Timer(TIMER_DESKTOPS) => self.check_desktop_switch(),
             Event::Timer(TIMER_WALLPAPER) => {
                 // SAFETY: One-shot: stop it.
                 unsafe {
@@ -5612,7 +5560,7 @@ impl App {
                     self.replace_start_menu();
                 }
                 self.refresh_keyboard();
-                if self.desktop_refresh_deadline.is_none() {
+                if self.desktop_switch.is_none() {
                     self.refresh_active();
                 }
                 self.keep_desks_low();
@@ -5826,12 +5774,21 @@ impl App {
 
     fn service(&mut self, message: u32) {
         match message {
-            WM_AUDIO => {
+            WM_AUDIO | WM_SYSTEM_OSD => {
                 let before = self.state.volume;
                 self.state.volume = self.audio.as_mut().and_then(AudioWatch::volume);
                 let dragging = self.screens.iter().any(|s| s.drag.is_some());
-                if before.is_some() && before != self.state.volume && !dragging {
+                if level_changed(before, self.state.volume) && !dragging {
                     self.show_osd();
+                }
+                // Brightness keys bypass the audio callback. Confirm changes
+                // on the worker since reading a monitor can be slow.
+                if message == WM_SYSTEM_OSD
+                    && let Some(tx) = &self.brightness_tx
+                {
+                    for screen in &self.screens {
+                        let _ = tx.send((screen.monitor, None));
+                    }
                 }
             }
             WM_NETWORK => self.state.network = Some(norbanner_shell::status::network()),
@@ -5853,19 +5810,7 @@ impl App {
                 if let Some(watch) = &mut self.desktops_watch {
                     watch.arm();
                 }
-                // Desktop jumps write the current id once per intermediate
-                // desktop. Read only after the burst so the pill and app
-                // highlight animate to the final desktop once.
-                // SAFETY: One-shot timer on our window, restarted by each change.
-                self.desktop_refresh_deadline = Some(Instant::now() + DESKTOP_CHANGE_SETTLE);
-                unsafe {
-                    SetTimer(
-                        Some(self.control),
-                        TIMER_DESKTOPS,
-                        DESKTOP_CHANGE_SETTLE.as_millis() as u32,
-                        None,
-                    );
-                }
+                self.desktop_registry_changed();
             }
             WM_WALLPAPER => {
                 if let Some(watch) = &mut self.wallpaper_watch {
@@ -5902,16 +5847,6 @@ impl App {
                     self.state.overlay = Some(overlay.toggled(Instant::now()));
                     self.mark_all_dirty();
                 }
-            }
-            WM_SYSTEM_OSD => {
-                // The brightness keys change it behind the shell's back:
-                // read it again (the volume has its own notification).
-                if let Some(tx) = &self.brightness_tx {
-                    for screen in &self.screens {
-                        let _ = tx.send((screen.monitor, None));
-                    }
-                }
-                self.show_osd();
             }
             WM_CONFIG => {
                 self.reload_config();
@@ -6172,7 +6107,13 @@ impl App {
                     self.mark_all_dirty();
                 }
                 Work::Brightness(monitor, value) => {
-                    self.state.brightness.insert(monitor, value);
+                    let before = self.state.brightness.insert(monitor, value);
+                    let percent = |level: f32| (level * 100.0).round() as u8;
+                    if level_changed(before.map(percent), Some(percent(value)))
+                        && !self.screens.iter().any(|s| s.drag.is_some())
+                    {
+                        self.show_osd();
+                    }
                 }
                 Work::Weather(result) => {
                     self.state.weather.loading = false;
@@ -6483,12 +6424,10 @@ impl App {
                 } else {
                     0.0
                 };
-                // Not over an open launcher: the two would collide. Only the
-                // top edge knows whether another monitor shares it.
+                // The dashboard may overlap the launcher, even on short screens.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
-                let reachable = (screen.dashboard.wanted || !shared)
-                    && !screen.launcher.wanted
-                    && !screen.notifications.wanted;
+                let reachable =
+                    (screen.dashboard.wanted || !shared) && !screen.notifications.wanted;
                 let over_notch = p
                     .dashboard_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
@@ -6914,6 +6853,7 @@ impl App {
             }
             animating |= moving || screen.animating(now);
         }
+        self.desktop_frame_drawn();
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
         animating |= line_moving && island;
@@ -7071,6 +7011,11 @@ impl App {
     }
 }
 
+/// First readings and temporarily unavailable devices are not adjustments.
+fn level_changed<T: PartialEq>(before: Option<T>, after: Option<T>) -> bool {
+    before.zip(after).is_some_and(|(old, new)| old != new)
+}
+
 fn is_windows_arrow(vk: u16, win: bool) -> bool {
     win && matches!(vk, 0x25..=0x28)
 }
@@ -7173,6 +7118,24 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_popup_without_a_level_change_does_not_trigger_the_osd() {
+        let level = Some(norbanner_shell::status::Volume {
+            muted: false,
+            level: 2,
+            percent: 45,
+        });
+        assert!(!level_changed(level, level));
+        assert!(!level_changed(level, None));
+        assert!(!level_changed(None, Some(60_u8)));
+        assert!(!level_changed(Some(60_u8), Some(60)));
+        assert!(level_changed(Some(60_u8), Some(61)));
+        assert!(level_changed(
+            level,
+            level.map(|v| norbanner_shell::status::Volume { muted: true, ..v })
+        ));
+    }
 
     #[test]
     fn logo_trim_preserves_the_aspect_ratio_of_the_visible_pixels() {

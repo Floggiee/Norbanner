@@ -26,6 +26,8 @@ pub enum Slider {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HitKind {
+    /// Stop input reaching controls behind a rounded foreground drawer.
+    Occlude(norbanner_core::sdf::Blob),
     Click(Action),
     /// A vertical slider: the value follows the pointer's height.
     VSlider(Slider),
