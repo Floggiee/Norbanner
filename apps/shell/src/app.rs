@@ -180,7 +180,7 @@ enum Work {
         std::collections::HashMap<String, u32>,
     ),
     Avatar(IconImage),
-    Logo(IconImage),
+    Logo(String, crate::state::LauncherLogo),
     Backdrop(u64, IconImage),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
@@ -639,19 +639,26 @@ fn first_decodable<T>(
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
 /// with transparency included), or Norbanner's own when empty or unreadable.
 /// Requires COM on the calling thread.
-fn load_logo(path: &str) -> Option<IconImage> {
+fn load_logo(path: &str) -> Option<crate::state::LauncherLogo> {
     static BUNDLED: &[u8] = include_bytes!("../../../assets/brand/norbanner-1024.png");
     let path = path.trim();
     if !path.is_empty()
         && let Some(image) = norbanner_shell::wallpaper::thumbnail(std::path::Path::new(path), 256)
     {
-        return Some(trim_transparent(image));
+        return Some(crate::state::LauncherLogo {
+            image: trim_transparent(image),
+            key: crate::state::image_key(&format!("logo:{path}")),
+            custom: true,
+        });
     }
-    norbanner_shell::imagery::decode(BUNDLED, 128, 4_000_000)
+    Some(crate::state::LauncherLogo {
+        image: norbanner_shell::imagery::decode(BUNDLED, 128, 4_000_000)?,
+        key: crate::state::image_key("logo:bundled"),
+        custom: false,
+    })
 }
 
-/// Crops transparent margins (logos often come with a wide empty border),
-/// keeping the result square so it centres in its slot.
+/// Trim transparent margins before fitting or center-cropping the logo.
 fn trim_transparent(image: IconImage) -> IconImage {
     let (w, h) = (image.width as usize, image.height as usize);
     let alpha = |x: usize, y: usize| image.bgra[(y * w + x) * 4 + 3];
@@ -669,26 +676,19 @@ fn trim_transparent(image: IconImage) -> IconImage {
     if x0 > x1 || y0 > y1 {
         return image;
     }
-    // Square around the content's centre.
-    let side = (x1 - x0 + 1).max(y1 - y0 + 1);
-    let cx = (x0 + x1) / 2;
-    let cy = (y0 + y1) / 2;
-    let left = cx.saturating_sub(side / 2);
-    let top = cy.saturating_sub(side / 2);
-    let mut bgra = vec![0u8; side * side * 4];
-    for y in 0..side {
-        for x in 0..side {
-            let (sx, sy) = (left + x, top + y);
-            if sx < w && sy < h {
-                let from = (sy * w + sx) * 4;
-                let to = (y * side + x) * 4;
-                bgra[to..to + 4].copy_from_slice(&image.bgra[from..from + 4]);
-            }
-        }
+    let width = x1 - x0 + 1;
+    let height = y1 - y0 + 1;
+    if (width, height) == (w, h) {
+        return image;
+    }
+    let mut bgra = Vec::with_capacity(width * height * 4);
+    for y in y0..=y1 {
+        let start = (y * w + x0) * 4;
+        bgra.extend_from_slice(&image.bgra[start..start + width * 4]);
     }
     IconImage {
-        width: side as u32,
-        height: side as u32,
+        width: width as u32,
+        height: height as u32,
         bgra,
     }
 }
@@ -1428,7 +1428,7 @@ impl App {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 if let Some(logo) = load_logo(&logo_path) {
-                    let _ = tx.send(Work::Logo(logo));
+                    let _ = tx.send(Work::Logo(logo_path, logo));
                 }
                 if let Some(avatar) = norbanner_shell::user::picture()
                     .and_then(|p| norbanner_shell::wallpaper::thumbnail(&p, 160))
@@ -2232,7 +2232,7 @@ impl App {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 if let Some(logo) = load_logo(&path) {
-                    let _ = tx.send(Work::Logo(logo));
+                    let _ = tx.send(Work::Logo(path, logo));
                     // SAFETY: Posting to a possibly destroyed window is harmless.
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -6002,7 +6002,11 @@ impl App {
                     }
                 }
                 Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
-                Work::Logo(image) => self.state.logo = Some(Arc::new(image)),
+                Work::Logo(path, logo) => {
+                    if path == self.config.bar.logo {
+                        self.state.logo = Some(logo);
+                    }
+                }
                 Work::Backdrop(generation, image) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -7169,6 +7173,19 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_trim_preserves_the_aspect_ratio_of_the_visible_pixels() {
+        let mut image = IconImage {
+            width: 5,
+            height: 3,
+            bgra: vec![0; 5 * 3 * 4],
+        };
+        image.bgra[24..36].fill(255);
+        let cropped = trim_transparent(image);
+        assert_eq!((cropped.width, cropped.height), (3, 1));
+        assert_eq!(cropped.bgra, vec![255; 12]);
+    }
 
     #[test]
     fn win_arrows_are_left_to_windows() {

@@ -30,6 +30,11 @@ Caelestia's design, not its code.
   Lock status and a power button. Battery opens a popout with charge, charging and Energy Saver
   state. Scroll on the bar to switch desktops, change the volume (top half)
   or brightness (bottom half).
+  Under **Settings → Bar**, hide the folder and desktop plus buttons independently.
+  The active window name shortens with an ellipsis by default. Choose **Hide**
+  to remove it when space runs out or **Reserve space** to prioritize the name.
+  Choose a custom logo to adjust its size and corner rounding. At full rounding,
+  the launcher crops the image to a circle.
 - **Dashboard** (hover the top edge): everything in one view — you and your
   uptime, the weather now (its summary opens the full forecast with a click),
   a large clock, the month, CPU/memory/disk meters, what is playing with
