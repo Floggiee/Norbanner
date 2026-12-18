@@ -2379,20 +2379,6 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     let side = 34.0 * m.d;
     let cy = rect.y + rect.h / 2.0;
     let avatar = Rect::new(rect.x, cy - side / 2.0, side, side);
-    if let Some(image) = ui.state.avatar.clone() {
-        ui.p.image(state::image_key("avatar"), &image, avatar, side / 2.0);
-    } else {
-        ui.p.rect(avatar, side / 2.0, pal.primary_container);
-        ui.p.icon(
-            icons::ACCOUNT_CIRCLE,
-            avatar.center().0,
-            cy,
-            side * 0.8,
-            1.0,
-            pal.on_primary_container,
-        );
-    }
-    let name = ui.state.user_name.clone();
     let buttons = [
         (icons::SCREENSHOT_REGION, Action::Screenshot),
         (icons::CONTENT_PASTE, Action::ClipboardHistory),
@@ -2408,8 +2394,25 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     ];
     let gap = 4.0 * m.d;
     let total = buttons.len() as f32 * (side + gap) - gap + 10.0 * m.d;
+    let account = Rect::new(rect.x, avatar.y, (rect.w - total - gap).max(0.0), side);
+    if ui.config.dashboard.enabled {
+        ui.button(account, side / 2.0, pal.on_surface, Action::ToggleDashboard);
+    }
+    if let Some(image) = &ui.state.avatar {
+        ui.p.image(state::image_key("avatar"), image, avatar, side / 2.0);
+    } else {
+        ui.p.rect(avatar, side / 2.0, pal.primary_container);
+        ui.p.icon(
+            icons::ACCOUNT_CIRCLE,
+            avatar.center().0,
+            cy,
+            side * 0.8,
+            1.0,
+            pal.on_primary_container,
+        );
+    }
     ui.p.text(
-        &name,
+        &ui.state.user_name,
         Rect::new(
             avatar.right() + 10.0 * m.d,
             rect.y,

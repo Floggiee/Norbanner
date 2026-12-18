@@ -3698,6 +3698,10 @@ impl App {
         let open = !screen.dashboard.wanted;
         let notification_open = screen.notifications.wanted;
         let launcher_open = screen.launcher.wanted;
+        if open && launcher_open {
+            // Hand off in one frame so the two drawers never overlap.
+            screen.launcher.close_now();
+        }
         screen.dashboard.set(open, scale, now);
         screen.dashboard_pinned = open;
         screen.dirty = true;
@@ -3709,10 +3713,8 @@ impl App {
                 crate::modules::dashboard::Page::Notifications => self.state.notifications.viewed(),
                 _ => {}
             }
-            if notification_open {
-                self.return_focus();
-            }
             if launcher_open || notification_open {
+                self.return_focus();
                 self.close_keyboard_drawers();
             }
         } else {
