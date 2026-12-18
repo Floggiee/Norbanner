@@ -1057,7 +1057,7 @@ struct Metrics {
     header: f32,
 }
 
-pub const PIN_ROWS: usize = 15;
+pub const PIN_ROWS: usize = 10;
 
 fn typebar_layout(
     t: &crate::tokens::Tokens,
@@ -2774,7 +2774,7 @@ mod tests {
     fn typebar_scroll_stops_at_last_complete_page() {
         let mut c = Config::default();
         c.launcher.design = LauncherDesign::Typebar;
-        for count in [0usize, 15, 16, 18] {
+        for count in [0, PIN_ROWS, PIN_ROWS + 1, 18] {
             let apps: Vec<_> = (0..count)
                 .map(|i| App {
                     id: i.to_string(),
@@ -2789,8 +2789,10 @@ mod tests {
             };
             l.refresh(&apps, &c);
             assert_eq!(l.items.len(), count);
-            l.move_selection(14, PIN_ROWS);
+            l.move_selection(PIN_ROWS as i32 - 1, PIN_ROWS);
             assert_eq!(l.first, 0);
+            l.move_selection(1, PIN_ROWS);
+            assert_eq!(l.first, usize::from(count > PIN_ROWS));
             l.move_selection(10, PIN_ROWS);
             assert_eq!(l.first, count.saturating_sub(PIN_ROWS));
             l.scroll(-20, PIN_ROWS);
@@ -2805,15 +2807,15 @@ mod tests {
         let mut c = Config::default();
         c.bar.thickness = 70.;
         c.launcher.design = LauncherDesign::Typebar;
-        c.launcher.max_shown = 10;
+        c.launcher.max_shown = 7;
         for design in [
             norbanner_config::Design::default(),
             norbanner_config::Design::MaterialYou,
         ] {
             c.appearance.design = design;
-            assert_eq!(visible_rows(&c, true, 1., 1080.), 15);
-            assert_eq!(visible_rows(&c, false, 1., 1080.), 10);
-            assert!(visible_rows(&c, true, 1., 720.) < 15);
+            assert_eq!(visible_rows(&c, true, 1., 1080.), 10);
+            assert_eq!(visible_rows(&c, false, 1., 1080.), 7);
+            assert!(visible_rows(&c, true, 1., 480.) < PIN_ROWS);
         }
     }
 }
