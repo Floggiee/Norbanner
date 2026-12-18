@@ -59,6 +59,13 @@ fn button_height(ui: &Ctx) -> f32 {
 pub fn size(ui: &Ctx, monitor: isize) -> (f32, f32) {
     let t = ui.t;
     let n = sliders(ui, monitor) as f32;
+    if t.material {
+        let w = n * t.osd_slider_width + (n - 1.0) * t.padding.medium + t.padding.large * 2.0;
+        return (
+            w,
+            t.osd_slider_height + button_height(ui) + t.padding.large * 2.0,
+        );
+    }
     let w = column_width(t) + t.padding.medium * 2.0;
     let h = n * column_height(t)
         + (n - 1.0) * t.spacing.large
@@ -74,6 +81,33 @@ fn slider(ui: &mut Ui, column: Rect, value: f32, glyph: char, target: Slider, sc
     let value = value.clamp(0.0, 1.0);
     let (cx, _) = column.center();
 
+    if t.material {
+        let muted = matches!(target, Slider::Volume) && ui.state.volume.is_some_and(|v| v.muted);
+        let (fill, ink) = if muted {
+            (pal.error, pal.on_error)
+        } else {
+            (pal.primary, pal.on_primary)
+        };
+        let height = (column.h * value).max(column.w);
+        ui.p.rect(column, t.full, pal.secondary_container);
+        ui.p.rect(
+            Rect::new(column.x, column.bottom() - height, column.w, height),
+            t.full,
+            fill,
+        );
+        ui.p.icon_weighted(
+            glyph,
+            cx,
+            column.bottom() - column.w / 2.0,
+            t.icon.medium,
+            1.0,
+            500.0,
+            ink,
+        );
+        ui.slider(column, target);
+        ui.scroll(column, scroll);
+        return;
+    }
     // Percentage on top.
     let label = Rect::new(column.x, column.y, column.w, label_height(&t));
     ui.p.text(
@@ -139,8 +173,23 @@ pub fn draw(ui: &mut Ui, rect: Rect, monitor: isize, mixer_open: bool) {
     }
     let t = *ui.t;
     let x = rect.x + t.padding.medium;
-    let mut y = rect.y + t.padding.medium;
-    let column = |y: f32| Rect::new(x, y, column_width(&t), column_height(&t));
+    let column = |index: f32| {
+        if t.material {
+            Rect::new(
+                rect.x + t.padding.large + index * (t.osd_slider_width + t.padding.medium),
+                rect.y + t.padding.large,
+                t.osd_slider_width,
+                t.osd_slider_height,
+            )
+        } else {
+            Rect::new(
+                x,
+                rect.y + t.padding.medium + index * (column_height(&t) + t.spacing.large),
+                column_width(&t),
+                column_height(&t),
+            )
+        }
+    };
     let (volume, muted) = ui
         .state
         .volume
@@ -148,13 +197,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, monitor: isize, mixer_open: bool) {
     let max = ui.config.services.max_volume;
     slider(
         ui,
-        column(y),
+        column(0.0),
         volume / max,
         volume_icon(volume, muted),
         Slider::Volume,
         Action::VolumeStep(0),
     );
-    y += column_height(&t) + t.spacing.large;
     if ui.config.osd.enable_brightness
         && let Some(&brightness) = ui.state.brightness.get(&monitor)
     {
@@ -167,7 +215,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, monitor: isize, mixer_open: bool) {
         };
         slider(
             ui,
-            column(y),
+            column(1.0),
             brightness,
             glyph,
             Slider::Brightness(monitor),

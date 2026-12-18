@@ -41,6 +41,7 @@ pub struct BlobScene {
     pub scene: Scene,
     pub floating: Vec<FloatingBlob>,
     pub color: Color,
+    pub card_color: Option<Color>,
     pub shadow: Color,
     pub shadow_size: f32,
     pub shadow_alpha: f32,
@@ -64,6 +65,7 @@ struct Constants {
     inner: [f32; 4],
     params: [f32; 4],
     surface: [f32; 4],
+    card: [f32; 4],
     shadow: [f32; 4],
     counts: [f32; 4],
     glass: [f32; 4],
@@ -222,6 +224,7 @@ impl Pipeline {
             ],
             // Premultiplied for the swap chain.
             surface: [c.r * c.a, c.g * c.a, c.b * c.a, c.a],
+            card: scene.card_color.map_or([0.0; 4], |v| [v.r, v.g, v.b, 1.0]),
             shadow: [scene.shadow.r, scene.shadow.g, scene.shadow.b, 1.0],
             counts: [0.0, scene.outline_width, 0.0, 0.0],
             glass: [0.0; 4],
@@ -348,8 +351,9 @@ mod tests {
     /// The constants the shader reads, in its order and size.
     #[test]
     fn the_constants_match_the_shader() {
-        // 10 float4 before the blobs, then the blobs and their radii.
-        assert_eq!(size_of::<Constants>(), (10 + MAX_BLOBS * 2) * 16);
+        // 11 float4 before the blobs, then the blobs and their radii.
+        assert_eq!(size_of::<Constants>(), (11 + MAX_BLOBS * 2) * 16);
+        assert!(SOURCE.contains("float4 cardColor;"));
         assert!(SOURCE.contains("float4 blobs[24]"));
     }
 }

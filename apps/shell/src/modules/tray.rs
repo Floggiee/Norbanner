@@ -15,7 +15,7 @@ use crate::{
 const COLUMNS: usize = 4;
 
 fn cell(ctx: &Ctx) -> f32 {
-    ctx.t.bar_inner * 0.95
+    ctx.t.drawer_icon_base * 0.95
 }
 
 pub fn size(ctx: &Ctx) -> (f32, f32) {

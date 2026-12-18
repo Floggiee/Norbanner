@@ -11,6 +11,7 @@ use windows::{
     core::{HSTRING, Interface, w},
 };
 
+static GOOGLE_SANS: &[u8] = include_bytes!("../../../../assets/fonts/GoogleSansFlex.ttf");
 static RUBIK: &[u8] = include_bytes!("../../../../assets/fonts/Rubik.ttf");
 static SYMBOLS: &[u8] = include_bytes!("../../../../assets/fonts/MaterialSymbolsRounded.ttf");
 /// Faith Collapsing by nihilschiz: free, shared with its read-me
@@ -59,7 +60,7 @@ impl Fonts {
             let loader = factory.CreateInMemoryFontFileLoader()?;
             factory.RegisterFontFileLoader(&loader)?;
             let builder: IDWriteFontSetBuilder1 = factory.CreateFontSetBuilder()?.cast()?;
-            for data in [RUBIK, SYMBOLS, FAITH_COLLAPSING] {
+            for data in [RUBIK, SYMBOLS, FAITH_COLLAPSING, GOOGLE_SANS] {
                 let file = loader.CreateInMemoryFontFileReference(
                     factory,
                     data.as_ptr().cast(),
@@ -100,6 +101,17 @@ impl Fonts {
         size: f32,
         axes: &[DWRITE_FONT_AXIS_VALUE],
     ) -> windows::core::Result<IDWriteTextFormat3> {
+        let mut rounded;
+        let axes = if family == "Google Sans Flex" {
+            rounded = axes.to_vec();
+            rounded.push(DWRITE_FONT_AXIS_VALUE {
+                axisTag: tag(b"ROND"),
+                value: 25.0,
+            });
+            rounded.as_slice()
+        } else {
+            axes
+        };
         let ours = self.has(family);
         let collection: Option<IDWriteFontCollection> = if ours {
             self.collection.as_ref().and_then(|c| c.cast().ok())

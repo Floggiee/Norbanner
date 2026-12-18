@@ -715,3 +715,137 @@ dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1
 .google-fonts-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent); }
 .google-fonts-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .google-fonts-name small, .google-fonts-done { opacity: .6; font-size: 12px; }
+
+/* Material You. Keep the existing design entirely outside this cascade. */
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("../../../assets/fonts/GoogleSansFlex.ttf") format("truetype");
+  font-weight: 100 1000;
+}
+.app[data-design="materialYou"] {
+  --radius-xl: 25px;
+  --radius-m: 12px;
+  --spatial: calc(350ms * var(--motion-scale)) cubic-bezier(.42, 1.67, .21, .9);
+  --effects: calc(200ms * var(--motion-scale)) cubic-bezier(.34, .8, .34, 1);
+  background: var(--m3-surface);
+  font: 13px "Google Sans Flex", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  font-variation-settings: "ROND" 25;
+
+  & .nav { background: var(--m3-surface); border: none; }
+  & .nav-logo { filter: none; }
+  & .nav-item { border-radius: 999px; transition: background var(--effects), color var(--effects); }
+  & .nav-item[aria-current="page"], & .chip[aria-checked="true"], & .segment input:checked + span {
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    border-color: transparent;
+    box-shadow: none;
+  }
+  & .nav-item[aria-current="page"] .nav-icon { color: inherit; }
+  & .nav-item[aria-current="page"]::after, & .card-title::before { display: none; }
+  & :is(.nav-foot-dot, .quick-action-icon, .quick-action-dot, .swatch) { box-shadow: none; }
+  & :is(.card, .hero, .search-popover, [role="dialog"]) {
+    border: 0;
+    border-radius: 25px;
+    background: var(--m3-surface-container);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  & .card-title { color: var(--m3-primary); text-transform: none; font-size: 14px; letter-spacing: normal; }
+  & .row { border: none; padding-block: 14px; }
+  & :is(.search-box, .segmented, .select-control, .chip, .segment span, .tonal-button) {
+    background: var(--m3-surface-container-high);
+    border-radius: 999px;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  & .tonal-button { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+  & .quick-action {
+    background: var(--m3-surface-container-high);
+    border-radius: 25px;
+    border: 0;
+    box-shadow: none;
+    transition: border-radius var(--spatial), background var(--effects);
+  }
+  & .quick-action[data-active="true"] { background: var(--m3-primary-container); color: var(--m3-on-primary-container); border-radius: 12px; }
+  & .quick-action[data-active="true"] small { color: inherit; }
+  & .toggle {
+    width: 52px; height: 32px;
+    background: var(--m3-surface-container-highest);
+    border: 2px solid var(--m3-outline);
+    transition: background var(--effects), border-color var(--effects);
+  }
+  & .toggle[aria-checked="true"] { background: var(--m3-primary); border-color: var(--m3-primary); box-shadow: none; }
+  & .toggle-knob {
+    left: 6px; width: 16px; height: 16px;
+    box-shadow: none;
+    transition: left var(--spatial), width var(--spatial), height var(--spatial), background var(--effects);
+  }
+  & .toggle[aria-checked="true"] .toggle-knob { left: 22px; width: 24px; height: 24px; }
+  & .slider input[type="range"]::-webkit-slider-runnable-track { height: 12px; }
+  & .slider input[type="range"]::-webkit-slider-thumb { width: 5px; height: 24px; margin-top: -6px; border-radius: 4px; box-shadow: none; }
+  & :is(.chip, .quick-action, .tonal-button, .nav-item, .scheme):hover {
+    background-image: linear-gradient(color-mix(in srgb, currentColor 8%, transparent) 0 0);
+  }
+  & :is(.chip, .quick-action, .tonal-button, .nav-item, .scheme):active {
+    background-image: linear-gradient(color-mix(in srgb, currentColor 14%, transparent) 0 0);
+  }
+  &[data-motion="false"] *, &[data-motion="false"] *::before, &[data-motion="false"] *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
+.scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  padding: 16px;
+  gap: 10px;
+}
+.scheme {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--m3-surface-container-high);
+  border-radius: 16px;
+  text-align: start;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: border-radius var(--spatial), box-shadow var(--effects);
+}
+.scheme[aria-checked="true"] { border-radius: 22px; box-shadow: 0 0 0 2px var(--m3-primary); }
+.scheme-colors, .scheme:first-child::before {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  height: 34px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.scheme:first-child::before {
+  content: "";
+  background: linear-gradient(120deg, var(--m3-primary), var(--m3-tertiary), var(--m3-secondary));
+}
+
+.section-mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  pointer-events: none;
+  color: var(--m3-on-primary);
+}
+.section-mark > svg { grid-area: 1 / 1; }
+.section-mark > svg:first-child {
+  width: 100%; height: 100%;
+  fill: var(--m3-primary);
+  animation: mark-enter calc(700ms * var(--motion-scale)) cubic-bezier(.38,1.21,.22,1),
+    mark-turn calc(40s * var(--motion-scale)) linear calc(700ms * var(--motion-scale)) infinite;
+}
+.section-mark path { transition: d calc(500ms * var(--motion-scale)) cubic-bezier(.38,1.21,.22,1); }
+.section-mark .nav-icon { width: 25px; height: 25px; position: relative; }
+@keyframes mark-enter { from { transform: rotate(-120deg) scale(.3); opacity: 0; } }
+@keyframes mark-turn { to { transform: rotate(1turn); } }
+.app[data-performance="max"] .section-mark > svg:first-child { animation-name: mark-enter; }
+.app[data-motion="false"] .section-mark > svg:first-child { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .section-mark > svg:first-child { animation: none; }
+  .section-mark path { transition: none; }
+}

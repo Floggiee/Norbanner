@@ -46,6 +46,7 @@ pub struct IconSizes {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tokens {
+    pub material: bool,
     pub rounding: Steps,
     pub spacing: Steps,
     pub padding: Steps,
@@ -54,10 +55,15 @@ pub struct Tokens {
     pub full: f32,
     // Components.
     pub bar_inner: f32,
+    pub drawer_icon_base: f32,
     pub dash_date_width: f32,
     pub dash_media_width: f32,
     pub dash_cover: f32,
     pub dash_progress: f32,
+    /// Baseline for panel geometry, independent of the volume overlay.
+    pub panel_unit: f32,
+    /// Legacy popups use bar thickness as their base. Material uses a fixed logical size.
+    pub panel_base: f32,
     pub osd_slider_width: f32,
     pub osd_slider_height: f32,
     pub session_button: f32,
@@ -75,6 +81,10 @@ pub fn density(scale: f32) -> f32 {
 }
 
 impl Tokens {
+    pub fn bar_width(&self, border: f32) -> f32 {
+        self.bar_inner + self.padding.small.max(border) * 2.0
+    }
+
     #[must_use]
     pub fn new(config: &Config) -> Self {
         Self::with_density(config, 1.0)
@@ -95,10 +105,18 @@ impl Tokens {
     #[must_use]
     pub fn with_density(config: &Config, d: f32) -> Self {
         let a = &config.appearance;
+        let material = a.material();
         let font = a.font.size.scale * 4.0 / 3.0 * d;
+        let mut rounding = Steps::scaled(a.rounding.scale * d);
+        let mut spacing = Steps::scaled(a.spacing.scale * d);
+        if material {
+            rounding.extra_large = 25.0 * a.rounding.scale * d;
+            spacing.medium = 10.0 * a.spacing.scale * d;
+        }
         Self {
-            rounding: Steps::scaled(a.rounding.scale * d),
-            spacing: Steps::scaled(a.spacing.scale * d),
+            material,
+            rounding,
+            spacing,
             padding: Steps::scaled(a.padding.scale * d),
             font: FontSizes {
                 small: 11.0 * font,
@@ -114,12 +132,15 @@ impl Tokens {
             },
             full: 10_000.0,
             bar_inner: config.bar.thickness * d,
+            drawer_icon_base: 44.0 * config.bar.drawer_icon_scale * d,
             dash_date_width: 110.0 * d,
             dash_media_width: 200.0 * d,
             dash_cover: 150.0 * d,
             dash_progress: 6.0 * d,
-            osd_slider_width: 14.0 * d,
-            osd_slider_height: 120.0 * d,
+            panel_unit: 14.0 * d,
+            panel_base: if material { 44.0 } else { config.bar.thickness } * d,
+            osd_slider_width: if material { 34.0 } else { 14.0 } * d,
+            osd_slider_height: if material { 180.0 } else { 120.0 } * d,
             session_button: 80.0 * d,
         }
     }
@@ -127,7 +148,57 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn material_bar_dimensions_follow_the_same_density_as_content() {
+        let mut config = Config::default();
+        config.bar.thickness = 70.0;
+        config.border.thickness = 0.0;
+        config.appearance.font.size.scale = 1.09;
+        config.appearance.rounding.scale = 1.2;
+        config.appearance.spacing.scale = 1.25;
+        config.appearance.padding.scale = 1.5;
+        let original = config.clone();
+        config.appearance.design = norbanner_config::Design::MaterialYou;
+        let config = config.for_shell();
+        assert_eq!(config.border.thickness, 0.0);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let t = Tokens::for_scale(&config, scale);
+            let base = Tokens::for_scale(&original, scale);
+            assert_eq!(t.bar_width(0.0), base.bar_width(0.0));
+            assert_eq!(t.font.normal, base.font.normal);
+            assert_eq!(t.icon.small, base.icon.small);
+            assert!((t.rounding.extra_large - 30.0 * density(scale)).abs() < 0.001);
+            assert!((t.spacing.medium - 12.5 * density(scale)).abs() < 0.001);
+            assert_eq!(t.panel_base, 44.0 * density(scale));
+            assert_eq!(base.panel_base, base.bar_inner);
+            assert_eq!(t.panel_unit, base.panel_unit);
+            assert!(t.osd_slider_width > base.osd_slider_width);
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn drawer_icons_share_the_material_default_and_ignore_bar_thickness() {
+        let mut config = Config::default();
+        for design in [
+            norbanner_config::Design::default(),
+            norbanner_config::Design::MaterialYou,
+        ] {
+            config.appearance.design = design;
+            for thickness in [32., 70., 96.] {
+                config.bar.thickness = thickness;
+                for scale in [0.75, 1., 1.5] {
+                    config.bar.drawer_icon_scale = scale;
+                    for dpi in [1., 1.25, 1.5, 2.] {
+                        let t = Tokens::for_scale(&config, dpi);
+                        assert_eq!(t.drawer_icon_base, 44. * scale * density(dpi));
+                        assert_eq!(t.bar_inner, thickness * density(dpi));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn high_dpi_screens_grow_only_part_of_the_way() {

@@ -21,23 +21,43 @@ use crate::{
 const MAX_ROWS: usize = 7;
 
 fn width(t: &Tokens) -> f32 {
-    t.osd_slider_width * 23.0
+    t.panel_unit * 23.0
 }
 
 fn header_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 3.0
+    let h = t.panel_unit * 3.0;
+    if t.material {
+        h.max(t.icon.small * 1.65)
+    } else {
+        h
+    }
 }
 
 fn row_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 3.3
+    let h = t.panel_unit * 3.3;
+    if t.material {
+        h.max(t.icon.small * 1.86)
+    } else {
+        h
+    }
 }
 
 fn field_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 2.8
+    let h = t.panel_unit * 2.8;
+    if t.material {
+        h.max(t.font.smaller * 2.3)
+    } else {
+        h
+    }
 }
 
 fn button_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 2.5
+    let h = t.panel_unit * 2.5;
+    if t.material {
+        h.max(t.font.smaller * 2.1)
+    } else {
+        h
+    }
 }
 
 fn note_height(t: &Tokens) -> f32 {
@@ -45,7 +65,12 @@ fn note_height(t: &Tokens) -> f32 {
 }
 
 fn footer_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 2.8
+    let h = t.panel_unit * 2.8;
+    if t.material {
+        h.max(t.font.smaller * 2.3)
+    } else {
+        h
+    }
 }
 
 /// What shows instead of the list, if anything.
@@ -148,8 +173,8 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         TextStyle::new(t.font.normal * 1.15).weight(700.0),
         pal.on_surface,
     );
-    let switch_w = t.osd_slider_width * 3.2;
-    let switch_h = t.osd_slider_width * 1.8;
+    let switch_w = t.panel_unit * if t.material { 52.0 / 14.0 } else { 3.2 };
+    let switch_h = t.panel_unit * if t.material { 32.0 / 14.0 } else { 1.8 };
     let switch = Rect::new(
         head.right() - switch_w - t.spacing.small,
         hcy - switch_h / 2.0,
@@ -157,7 +182,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         switch_h,
     );
     if adapter {
-        toggle(ui, switch, report_on);
+        toggle(ui, switch, report_on, super::material::Slot::Wifi);
         ui.click(switch.inset(-4.0), Action::WifiRadio(!report_on));
     }
     let refresh = t.icon.small * 1.5;
@@ -249,8 +274,12 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         lw + t.icon.small * 1.6,
         foot.h - t.spacing.small * 1.5,
     );
-    ui.p.rect(link, link.h / 2.0, ui.layer);
-    ui.p.outline(link, link.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    if ui.t.material {
+        ui.p.rect(link, link.h / 2.0, pal.surface_container_highest);
+    } else {
+        ui.p.rect(link, link.h / 2.0, ui.layer);
+        ui.p.outline(link, link.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    }
     ui.button(link, link.h / 2.0, pal.primary, Action::OpenNetworkSettings);
     let (_, lcy) = link.center();
     ui.p.icon(
@@ -290,7 +319,18 @@ fn network_row(ui: &mut Ui, row: Rect, network: &Network, open: bool) {
     let t = *ui.t;
     let pal = *ui.pal;
     let over = ui.hovered(row);
-    if open || over {
+    if t.material {
+        ui.p.rect(
+            row.inset(t.spacing.extra_small * 0.35),
+            t.rounding.medium,
+            if open {
+                pal.secondary_container
+            } else {
+                ui.layer
+            },
+        );
+        ui.state_layer(row, t.rounding.medium, pal.on_surface);
+    } else if open || over {
         ui.p.rect(row, t.rounding.medium, ui.layer);
     }
     ui.click(row, Action::WifiSelect(network.ssid.clone()));
@@ -534,8 +574,27 @@ fn eye_glyph(ui: &mut Ui, cx: f32, cy: f32, size: f32, c: Color, open: bool) {
 }
 
 /// A switch: a track and a knob, on to the right in the accent.
-pub(crate) fn toggle(ui: &mut Ui, r: Rect, on: bool) {
+pub(crate) fn toggle(ui: &mut Ui, r: Rect, on: bool, slot: super::material::Slot) {
     let pal = *ui.pal;
+    if ui.t.material {
+        let v = ui.material_value(slot, on, norbanner_core::anim::Curve::ExpressiveFastSpatial);
+        let fade = v.clamp(0.0, 1.0);
+        let radius = r.h * 0.5;
+        let x = r.x + radius + (r.w - r.h) * v;
+        ui.p.rect(
+            r,
+            radius,
+            pal.surface_container_highest.mix(pal.primary, fade),
+        );
+        ui.p.outline(r, radius, r.h / 16.0, pal.outline.mix(pal.primary, fade));
+        ui.p.circle(
+            x,
+            r.center().1,
+            r.h * (0.25 + fade * 0.125),
+            pal.outline.mix(pal.on_primary, fade),
+        );
+        return;
+    }
     let knob = r.h * 0.36;
     if on {
         ui.p.rect(r, r.h / 2.0, pal.primary);
@@ -552,16 +611,24 @@ pub(crate) fn pill(ui: &mut Ui, r: Rect, label: &str, primary: bool, action: Act
     let t = *ui.t;
     let pal = *ui.pal;
     let over = ui.hovered(r);
-    let (fill, ink) = if primary {
+    let (fill, ink) = if ui.t.material {
+        if primary {
+            (pal.primary, pal.on_primary)
+        } else {
+            (pal.secondary_container, pal.on_secondary_container)
+        }
+    } else if primary {
         (ui.layer, pal.primary)
     } else {
         (ui.layer, pal.on_surface)
     };
-    if over {
+    if over && !ui.t.material {
         ui.p.glow(r, r.h / 2.0, fill.with_alpha(0.35), 6.0);
     }
     ui.p.rect(r, r.h / 2.0, fill);
-    ui.p.outline(r, r.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    if !ui.t.material {
+        ui.p.outline(r, r.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    }
     if over {
         ui.p.rect(r, r.h / 2.0, ink.with_alpha(0.08));
     }

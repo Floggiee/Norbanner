@@ -320,6 +320,11 @@ pub struct Screen {
     pub placements: Placements,
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
+    motion: crate::modules::material::Motion,
+    mixer_scroll: PanelScroll,
+    wifi_scroll: PanelScroll,
+    bluetooth_scroll: PanelScroll,
+    pub ripple: Option<(Rect, (f32, f32), Instant, f32)>,
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
     pub launch_drag: Option<LaunchDrag>,
@@ -493,6 +498,11 @@ impl Screen {
             placements: Placements::default(),
             pointer: None,
             pressed: None,
+            motion: Default::default(),
+            mixer_scroll: Default::default(),
+            wifi_scroll: Default::default(),
+            bluetooth_scroll: Default::default(),
+            ripple: None,
             drag: None,
             pin_drag: None,
             launch_drag: None,
@@ -583,7 +593,9 @@ impl Screen {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        self.dashboard.animating(now)
+        self.motion.moving()
+            || self.ripple.is_some()
+            || self.dashboard.animating(now)
             || self.launcher.animating(now)
             || self.session.animating(now)
             || self.osd.animating(now)
@@ -657,7 +669,7 @@ impl Screen {
         let (w, h) = self.logical_size();
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let border = config.border.thickness * (1.0 - fs);
-        let full_bar = bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+        let full_bar = t.bar_width(config.border.thickness);
         let bar_target = if config.bar.persistent
             || self.bar_hovered
             || self.notifications.wanted
@@ -803,7 +815,7 @@ impl Screen {
             radius,
             k,
         );
-        let (mw, mh) = mixer::size(ctx);
+        let (mw, mh) = self.mixer_scroll.fit(mixer::size(ctx), inner, t.material);
         let osd_shown = if osd_place.blob.is_some() {
             osd_place.clip.w
         } else {
@@ -929,8 +941,8 @@ impl Screen {
                     launcher_bounds,
                     edge,
                     along,
-                    lw,
-                    lh,
+                    lw.min(launcher_bounds.w),
+                    lh.min(launcher_bounds.h),
                     self.launcher.progress(now),
                     radius,
                     k,
@@ -958,7 +970,7 @@ impl Screen {
                 )
             },
             wifi: {
-                let (fw, fh) = wifi::size(ctx);
+                let (fw, fh) = self.wifi_scroll.fit(wifi::size(ctx), inner, t.material);
                 let along = hug_along(
                     self.bar_state.network.map_or(center_along, along_of),
                     across(fh, fw),
@@ -978,7 +990,9 @@ impl Screen {
                 )
             },
             bluetooth: {
-                let (bw, bh) = bluetooth::size(ctx);
+                let (bw, bh) = self
+                    .bluetooth_scroll
+                    .fit(bluetooth::size(ctx), inner, t.material);
                 let along = hug_along(
                     self.bar_state.bluetooth.map_or(center_along, along_of),
                     across(bh, bw),
@@ -1235,6 +1249,7 @@ impl Screen {
             config,
             state,
         };
+        self.motion.begin();
         self.layout(&ctx, launcher_state, now);
         self.dirty = false;
 
@@ -1258,7 +1273,9 @@ impl Screen {
             1.0
         };
         let surface = palette.surface.with_alpha(surface_alpha);
-        let layer = if state.backdrop.is_some() {
+        let layer = if tokens.material {
+            palette.surface_container
+        } else if state.backdrop.is_some() {
             // Cards over the glass let it through.
             palette.surface_container_highest.with_alpha(0.45)
         } else if transparency.enabled {
@@ -1314,9 +1331,10 @@ impl Screen {
             scene: physical,
             floating: banners.iter().map(|card| card.shape(s)).collect(),
             color: surface,
+            card_color: tokens.material.then_some(palette.surface_container),
             shadow: palette.shadow,
-            shadow_size: 14.0 * s,
-            shadow_alpha: 0.55 * (1.0 - fs),
+            shadow_size: if tokens.material { 20.0 } else { 14.0 } * s,
+            shadow_alpha: if tokens.material { 0.35 } else { 0.55 } * (1.0 - fs),
             // Frosted glass: the blurred wallpaper under the theme's surface.
             glass: if config.appearance.glass() {
                 state.backdrop.clone()
@@ -1370,6 +1388,7 @@ impl Screen {
             .or_else(|| self.desk_ghost.clone());
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
             let mut ui = Ui {
+                motion: &self.motion,
                 p,
                 pal: palette,
                 t: tokens,
@@ -1389,11 +1408,7 @@ impl Screen {
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
             if placements.bar_width > config.border.thickness + 1.0 {
-                let full = bar::width(
-                    tokens.bar_inner,
-                    config.border.thickness,
-                    tokens.padding.small,
-                );
+                let full = tokens.bar_width(config.border.thickness);
                 let reveal = ((placements.bar_width - config.border.thickness)
                     / (full - config.border.thickness).max(1.0))
                 .clamp(0.0, 1.0);
@@ -1421,6 +1436,7 @@ impl Screen {
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.
                 let mut dash = Ui {
+                    motion: ui.motion,
                     p: &mut *ui.p,
                     pal: ui.pal,
                     t: &dash_tokens,
@@ -1446,11 +1462,13 @@ impl Screen {
             drawer(&mut ui, &placements.osd, |ui, r| {
                 osd::draw(ui, r, monitor, mixer_open);
             });
-            drawer(&mut ui, &placements.mixer, mixer::draw);
+            self.mixer_scroll
+                .draw(&mut ui, &placements.mixer, mixer::draw);
             drawer(&mut ui, &placements.update, update::draw);
             drawer(&mut ui, &placements.tray, tray::draw);
-            drawer(&mut ui, &placements.wifi, wifi::draw);
-            drawer(&mut ui, &placements.bluetooth, bluetooth::draw);
+            self.wifi_scroll.draw(&mut ui, &placements.wifi, wifi::draw);
+            self.bluetooth_scroll
+                .draw(&mut ui, &placements.bluetooth, bluetooth::draw);
             drawer(&mut ui, &placements.battery, battery::draw);
             drawer(&mut ui, &placements.notifications, |ui, r| {
                 crate::notifications::draw_panel(
@@ -1516,14 +1534,46 @@ impl Screen {
                 });
             }
             crate::notifications::banners::draw(&mut ui, &banners);
+            if let Some((rect, (x, y), start, duration)) = self.ripple {
+                let progress = now.saturating_duration_since(start).as_secs_f32() / duration;
+                if progress >= 1.0 || !tokens.material || config.appearance.anim() == 0.0 {
+                    self.ripple = None;
+                } else if ui.hits.iter().any(|hit| hit.rect == rect) {
+                    let grow = norbanner_core::anim::Curve::Standard.ease(progress);
+                    ui.p.clip(rect);
+                    ui.p.circle(
+                        x,
+                        y,
+                        grow * rect.w.hypot(rect.h),
+                        palette.on_surface.with_alpha(0.12 * (1.0 - progress)),
+                    );
+                    ui.p.unclip();
+                }
+            }
             // The intro or the Game Over, over everything.
             if let Some(overlay) = state.overlay {
                 let (w, h) = placements.size;
                 crate::modules::overlay::draw(&mut ui, Rect::new(0.0, 0.0, w, h), overlay, now);
             }
         })?;
+        self.motion.finish();
         self.hits = hits;
         Ok(())
+    }
+
+    /// Wheel actions on controls (notably app volume) take precedence.
+    pub fn scroll_panel(&mut self, x: f32, y: f32, delta: f32) {
+        for (panel, placement) in [
+            (&mut self.bluetooth_scroll, self.placements.bluetooth),
+            (&mut self.wifi_scroll, self.placements.wifi),
+            (&mut self.mixer_scroll, self.placements.mixer),
+        ] {
+            if placement.clip.contains(x, y) {
+                panel.offset = (panel.offset + delta).clamp(0.0, panel.overflow);
+                self.dirty = true;
+                break;
+            }
+        }
     }
 
     /// The topmost hit region under the pointer.
@@ -1731,6 +1781,46 @@ fn melt_into_frame(mut placement: Placement, inner: Rect) -> Placement {
     placement
 }
 
+/// Keep text at the user's chosen size even on a short monitor.
+#[derive(Default)]
+struct PanelScroll {
+    offset: f32,
+    overflow: f32,
+}
+
+impl PanelScroll {
+    fn fit(&mut self, (w, h): (f32, f32), inner: Rect, material: bool) -> (f32, f32) {
+        self.overflow = if material {
+            (h - inner.h).max(0.0)
+        } else {
+            0.0
+        };
+        self.offset = self.offset.min(self.overflow);
+        (if material { w.min(inner.w) } else { w }, h - self.overflow)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, placement: &Placement, draw: fn(&mut Ui, Rect)) {
+        if placement.blob.is_none() {
+            self.offset = 0.0;
+        }
+        drawer(ui, placement, |ui, r| {
+            draw(
+                ui,
+                Rect::new(r.x, r.y - self.offset, r.w, r.h + self.overflow),
+            );
+            if self.overflow > 0.0 {
+                let h = r.h * r.h / (r.h + self.overflow);
+                let top = r.y + self.offset / self.overflow * (r.h - h);
+                ui.p.rect(
+                    Rect::new(r.right() - 6.0, top, 3.0, h),
+                    1.5,
+                    ui.pal.primary.with_alpha(0.55),
+                );
+            }
+        });
+    }
+}
+
 fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
     if placement.blob.is_none() || placement.clip.w < 1.0 || placement.clip.h < 1.0 {
         return;
@@ -1760,6 +1850,90 @@ pub fn monitor_key(monitor: HMONITOR) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn devices(n: usize) -> crate::state::SystemState {
+        use norbanner_shell::{audio_devices, bluetooth, wifi};
+        let mut state = crate::state::SystemState::default();
+        state.wifi.report = Some(wifi::Report {
+            adapter: true,
+            on: true,
+            location: true,
+            networks: (0..n)
+                .map(|i| wifi::Network {
+                    ssid: format!("Network {i}"),
+                    bars: 3,
+                    secured: true,
+                    saved: true,
+                    connected: i == 0,
+                })
+                .collect(),
+        });
+        state.bt_panel.report = Some(bluetooth::Report {
+            adapter: true,
+            on: true,
+            devices: (0..n)
+                .map(|i| bluetooth::Device {
+                    id: i.to_string(),
+                    name: format!("Headphones {i}"),
+                    kind: bluetooth::Kind::Audio,
+                    paired: i % 2 == 0,
+                    connected: i == 0,
+                    container: None,
+                })
+                .collect(),
+        });
+        state.outputs = (0..n)
+            .map(|i| audio_devices::Device {
+                id: i.to_string(),
+                name: format!("Audio device {i}"),
+                default: i == 0,
+            })
+            .collect();
+        state.inputs = state.outputs.clone();
+        state.mixer = (0..n)
+            .map(|i| crate::state::MixerEntry {
+                id: i as u64,
+                name: format!("Application {i}"),
+                path: String::new(),
+                level: 0.6,
+                muted: false,
+                active: true,
+                key: i as u64,
+                icon: None,
+            })
+            .collect();
+        state
+    }
+
+    #[test]
+    fn panel_sizes_are_independent_of_osd_for_empty_and_full_lists() {
+        let mut cfg = Config::default();
+        cfg.appearance.design = norbanner_config::Design::MaterialYou;
+        let config = cfg.for_shell();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let tokens = Tokens::for_scale(&config, scale);
+            let d = crate::tokens::density(scale);
+            for count in [0, 2, 8, 16] {
+                let state = devices(count);
+                let ctx = Ctx {
+                    t: &tokens,
+                    config: &config,
+                    state: &state,
+                };
+                for ((w, h), base) in [
+                    (wifi::size(&ctx), 346.0),
+                    (bluetooth::size(&ctx), 346.0),
+                    (mixer::size(&ctx), 438.0),
+                ] {
+                    assert!((w - base * d).abs() < 0.01);
+                    assert!(h > 0.0);
+                    let mut scroll = PanelScroll::default();
+                    let (_, shown) = scroll.fit((w, h), Rect::new(0.0, 0.0, 900.0, 500.0), true);
+                    assert!(shown <= 500.01);
+                    assert!((shown + scroll.overflow - h).abs() < 0.01);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_bubble_hugs_the_edges_of_its_axis() {

@@ -73,7 +73,7 @@ use crate::{
     events::Event,
     hotkeys::{self, Hooks},
     media::{self, Control},
-    modules::{Edge, bar, launcher::LauncherState, session::SessionState},
+    modules::{Edge, launcher::LauncherState, session::SessionState},
     render::{Gpu, paint},
     screen::{self, BarDrop, Drag, Screen},
     state::{ActiveWindow, Clock, DesktopApp, LyricsView, SystemState},
@@ -171,7 +171,7 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 /// Results from background workers.
 enum Work {
     Notifications(u64, Option<Vec<crate::notifications::Notification>>),
-    Theme(u64, u32),
+    Theme(u64, u32, bool),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
     Apps(
@@ -1030,6 +1030,7 @@ pub struct App {
     tokens: Tokens,
     theme: Theme,
     wallpaper_source: Option<u32>,
+    achromatic: bool,
     /// Rejects wallpaper results from an older file change.
     wallpaper_generation: u64,
     state: SystemState,
@@ -1163,6 +1164,7 @@ impl App {
     pub fn new() -> Result<Self> {
         let config_path = norbanner_config::default_path();
         let (config, error) = norbanner_config::load_or_default(&config_path);
+        let config = config.for_shell();
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
         }
@@ -1237,6 +1239,7 @@ impl App {
             tokens,
             theme: Theme::default(),
             wallpaper_source: None,
+            achromatic: false,
             wallpaper_generation: 0,
             state: SystemState::default(),
             launcher: LauncherState::default(),
@@ -1642,7 +1645,11 @@ impl App {
                         // taken with our own layers out of the way.
                         let pixels = wallpaper::pixels_of(captured);
                         if let Some(source) = norbanner_theme::source_from_pixels(&pixels) {
-                            let _ = tx.send(Work::Theme(generation, source));
+                            let _ = tx.send(Work::Theme(
+                                generation,
+                                source,
+                                norbanner_theme::achromatic(&pixels),
+                            ));
                         }
                         wake(control);
                     }
@@ -1686,12 +1693,17 @@ impl App {
                     // with our layers hidden - not from a second one.
                     return;
                 }
-                let source = wallpaper::engine()
+                let pixels = wallpaper::engine()
                     .and_then(|path| wallpaper::pixels(&path))
-                    .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
-                    .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
-                if let Some(source) = source {
-                    let _ = tx.send(Work::Theme(generation, source));
+                    .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)));
+                if let Some(pixels) = pixels
+                    && let Some(source) = norbanner_theme::source_from_pixels(&pixels)
+                {
+                    let _ = tx.send(Work::Theme(
+                        generation,
+                        source,
+                        norbanner_theme::achromatic(&pixels),
+                    ));
                     // SAFETY: As in `start_workers`.
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -1723,9 +1735,23 @@ impl App {
                 .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
             SchemeSource::Custom => norbanner_config::parse_hex(&self.config.theme.source_color),
         }
-        .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
-        self.theme = Theme::from_source(source, dark, variant);
-        self.theme_other = Theme::from_source(source, !dark, variant);
+        .unwrap_or(if self.config.appearance.material() {
+            0x7e57c2
+        } else {
+            norbanner_theme::DEFAULT_SOURCE
+        });
+        let a = &self.config.appearance;
+        let scheme = if a.material() {
+            a.material_you.scheme.as_str()
+        } else {
+            ""
+        };
+        let mono = a.material()
+            && a.material_you.smart_scheme
+            && self.achromatic
+            && self.config.theme.source == SchemeSource::Wallpaper;
+        self.theme = Theme::resolve(source, dark, variant, scheme, mono);
+        self.theme_other = Theme::resolve(source, !dark, variant, scheme, mono);
         self.mark_all_dirty();
     }
 
@@ -1787,7 +1813,7 @@ impl App {
         for screen in &mut self.screens {
             let t = Tokens::for_scale(&self.config, screen.scale);
             let bar = if self.config.bar.persistent {
-                bar::width(t.bar_inner, border, t.padding.small)
+                t.bar_width(border)
             } else {
                 border
             };
@@ -2194,7 +2220,10 @@ impl App {
             norbanner_shell::log::line(&format!("{error}; keeping the previous configuration"));
             return;
         }
-        let theme_changed = config.theme != self.config.theme;
+        let config = config.for_shell();
+        let theme_changed = config.theme != self.config.theme
+            || config.appearance.design != self.config.appearance.design
+            || config.appearance.material_you != self.config.appearance.material_you;
         if config.bar.logo != self.config.bar.logo {
             let tx = self.work_tx.clone();
             let control = self.control.0 as isize;
@@ -2265,7 +2294,21 @@ impl App {
         let mut config = self.config.clone();
         edit(&mut config);
         match norbanner_config::update(&self.config_path, |mut saved| {
-            saved.theme = config.theme.clone();
+            if config.appearance.material() {
+                saved
+                    .appearance
+                    .material_you
+                    .theme
+                    .clone_from(&config.theme);
+                saved
+                    .appearance
+                    .material_you
+                    .scheme
+                    .clone_from(&config.appearance.material_you.scheme);
+            } else {
+                saved.theme.clone_from(&config.theme);
+                saved.appearance.neon_frame = config.appearance.neon_frame;
+            }
             saved.dashboard.lyrics = config.dashboard.lyrics;
             saved.bar.pins.clone_from(&config.bar.pins);
             saved.bar.folders.clone_from(&config.bar.folders);
@@ -2273,8 +2316,6 @@ impl App {
             saved.bar.entries.clone_from(&config.bar.entries);
             saved.launcher.settings_seen = config.launcher.settings_seen;
             saved.launcher.pins.clone_from(&config.launcher.pins);
-            // The neon frame's switch (the desktop's menu, `>neon`).
-            saved.appearance.neon_frame = config.appearance.neon_frame;
             // The desktop is the shell's to keep (widgets, icon places).
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
@@ -2317,14 +2358,22 @@ impl App {
                 self.config.desktop.layout_key = saved.desktop.layout_key;
                 self.config.desktop.icon_categories = saved.desktop.icon_categories;
                 self.config.desktop.icon_cells = saved.desktop.icon_cells;
-                self.config.theme = saved.theme;
+                if self.config.appearance.material() {
+                    self.config
+                        .theme
+                        .clone_from(&saved.appearance.material_you.theme);
+                    self.config.appearance.material_you = saved.appearance.material_you;
+                } else {
+                    self.config.theme = saved.theme;
+                }
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
                 self.config.bar.pins = saved.bar.pins;
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
                 self.config.launcher.pins = saved.launcher.pins;
-                self.config.appearance.neon_frame = saved.appearance.neon_frame;
+                self.config.appearance.neon_frame =
+                    !self.config.appearance.material() && saved.appearance.neon_frame;
             }
             Err(error) => {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
@@ -2471,7 +2520,7 @@ impl App {
             matches!(&item.kind, crate::modules::launcher::Kind::App(id) if id.eq_ignore_ascii_case(app_id))
         }) {
             self.launcher.selected = index;
-            let shown = (self.config.launcher.max_shown as usize).max(1);
+            let shown = self.launcher_rows();
             if index < self.launcher.first {
                 self.launcher.first = index;
             } else if index >= self.launcher.first + shown {
@@ -3116,14 +3165,10 @@ impl App {
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
-            for item in
-                self.launcher
-                    .items
-                    .iter()
-                    .take(crate::modules::launcher::home_grid_capacity(
-                        self.config.launcher.show_categories,
-                    ))
-            {
+            for item in self.launcher.items.iter().take(
+                crate::modules::launcher::home_grid_capacity(self.config.launcher.show_categories)
+                    .max(crate::modules::launcher::PIN_ROWS),
+            ) {
                 if let crate::modules::launcher::Kind::App(id) = &item.kind {
                     let _ = self.state.icons.get(id);
                 }
@@ -4716,7 +4761,12 @@ impl App {
                 }
             }
             Action::SetVariant(variant) => {
-                self.save_config(|c| c.theme.variant = variant);
+                self.save_config(|c| {
+                    c.theme.variant = variant;
+                    if c.appearance.material() {
+                        c.appearance.material_you.scheme.clear();
+                    }
+                });
                 self.recompute_theme();
                 self.launcher.refresh(&self.state.apps, &self.config);
                 self.launcher
@@ -4748,6 +4798,9 @@ impl App {
                 }
             }
             Action::ToggleNeon => {
+                if self.config.appearance.material() {
+                    return;
+                }
                 let on = !self.config.appearance.neon_frame;
                 self.save_config(|c| c.appearance.neon_frame = on);
                 self.keep_spectrum();
@@ -5049,7 +5102,13 @@ impl App {
                     _ => None,
                 };
                 match hit.map(|h| (h.rect, h.kind)) {
-                    Some((_, HitKind::Click(action))) => screen.pressed = Some(action),
+                    Some((rect, HitKind::Click(action))) => {
+                        let a = &self.config.appearance;
+                        if a.material() && a.anim() > 0.0 && rect.h.min(rect.w) < 100.0 {
+                            screen.ripple = Some((rect, (lx, ly), Instant::now(), 0.35 * a.anim()));
+                        }
+                        screen.pressed = Some(action);
+                    }
                     Some((rect, HitKind::VSlider(slider))) => {
                         let drag = Drag {
                             rect,
@@ -5194,7 +5253,7 @@ impl App {
                         self.perform(Action::LauncherListScroll(-step));
                     }
                     Some(Action::LauncherSelect(_)) => {
-                        let shown = self.config.launcher.max_shown as usize;
+                        let shown = self.launcher_rows();
                         if self.launcher.slider {
                             self.launcher.move_selection(-step, shown);
                         } else {
@@ -5203,6 +5262,7 @@ impl App {
                         self.request_visible_icons();
                         self.mark_all_dirty();
                     }
+                    None => self.screens[i].scroll_panel(lx, ly, -48.0 * step as f32),
                     _ => {}
                 }
             }
@@ -5593,10 +5653,25 @@ impl App {
         }
     }
 
+    fn launcher_rows(&self) -> usize {
+        let Some(screen) = self.screens.iter().find(|s| s.launcher.wanted) else {
+            return self.config.launcher.max_shown.max(1) as usize;
+        };
+        let height = screen.logical_size().1 - 2.0 * self.config.border.thickness;
+        crate::modules::launcher::visible_rows(
+            &self.config,
+            self.launcher.home,
+            screen.scale,
+            height,
+        )
+    }
+
     fn request_visible_icons(&self) {
-        let shown = (self.config.launcher.max_shown as usize).max(
-            crate::modules::launcher::home_grid_capacity(self.config.launcher.show_categories),
-        );
+        let shown = self
+            .launcher_rows()
+            .max(crate::modules::launcher::home_grid_capacity(
+                self.config.launcher.show_categories,
+            ));
         for item in self
             .launcher
             .items
@@ -5638,7 +5713,7 @@ impl App {
         }
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
-        let shown = self.config.launcher.max_shown as usize;
+        let shown = self.launcher_rows();
         let vk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk);
         if self
             .screens
@@ -5856,11 +5931,12 @@ impl App {
     fn receive_work(&mut self) {
         while let Ok(work) = self.work_rx.try_recv() {
             match work {
-                Work::Theme(generation, source) => {
+                Work::Theme(generation, source, achromatic) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
                     }
                     self.wallpaper_source = Some(source);
+                    self.achromatic = achromatic;
                     self.recompute_theme();
                 }
                 Work::Apps(apps, pins, used) => {
@@ -6378,7 +6454,7 @@ impl App {
         let carrying = self.desk_icon_drag.as_ref().is_some_and(|d| d.moved);
         for screen in &mut self.screens {
             let t = Tokens::for_scale(config, screen.scale);
-            let full_bar = bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+            let full_bar = t.bar_width(config.border.thickness);
             let pointer = screen.pointer;
             let bar_edge = Edge::from(config.bar.side);
             let p = screen.placements;
@@ -6810,7 +6886,7 @@ impl App {
                     &self.state,
                     screen,
                     now,
-                    anim_scale,
+                    &self.config.appearance,
                 );
             if !(screen.dirty || moving) {
                 continue;
@@ -6985,7 +7061,7 @@ impl App {
                     &self.state,
                     s,
                     now,
-                    self.config.appearance.anim(),
+                    &self.config.appearance,
                 )
         }) || self.desk_wants_frame()
     }
@@ -7005,6 +7081,8 @@ impl Drop for App {
             }
         }
         self.screens.clear();
+        // Release cached Direct2D objects on the UI thread before the device.
+        paint::with_cache(|cache| *cache = Default::default());
         // Windows' volume and brightness indicator, visible again.
         crate::flyouts::restore();
         // Work area first: giving the taskbar back then lets Explorer

@@ -222,7 +222,7 @@ pub fn rect_of(widget: &Widget, bounds: Rect, safe: Rect) -> Rect {
 pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Rect {
     let border = config.border.thickness;
     let bar = if config.bar.persistent {
-        super::bar::width(t.bar_inner, border, t.padding.small)
+        t.bar_width(border)
     } else {
         border
     };
@@ -384,6 +384,7 @@ pub fn draw(
         // Each widget in the palette that reads over what is behind it.
         let palette = palette_for(ui, widget, bounds, r, extras.palettes);
         let mut w_ui = Ui {
+            motion: ui.motion,
             p: &mut *ui.p,
             pal: &palette,
             t: ui.t,
@@ -406,12 +407,12 @@ pub fn draw(
         }
         let inner = r.inset(w_ui.t.padding.large);
         match widget.kind.as_str() {
-            "clock" => clock(&mut w_ui, widget, inner),
+            "clock" => clock(&mut w_ui, widget, inner, i),
             "music" => music(&mut w_ui, widget, r, inner),
             "lyrics" => lyrics(&mut w_ui, widget, r, inner),
-            "calendar" => month(&mut w_ui, widget, inner),
+            "calendar" => month(&mut w_ui, widget, inner, i),
             "notes" => notes(&mut w_ui, widget, r, inner, i, view),
-            "system" => system(&mut w_ui, widget, inner),
+            "system" => system(&mut w_ui, widget, inner, i),
             "claude" => claude(&mut w_ui, widget, inner),
             "visualizer" => visualizer(&mut w_ui, widget, inner),
             _ => {}
@@ -463,6 +464,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     let radius = 18.0 * scale;
     match fence.background.as_str() {
         "none" => {}
+        _ if ui.t.material => ui.p.rect(r, ui.t.rounding.extra_large, p.surface_container),
         "liquid" => liquid_glass(ui, r, radius, bounds),
         "frosted" => {
             // The reference's Frosted Glass: the same glass, veiled by the
@@ -543,7 +545,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     } else {
         (other_p, theme_p)
     };
-    let ink = if fence.background == "solid" {
+    let ink = if fence.background == "solid" || (ui.t.material && fence.background != "none") {
         p.on_surface
     } else {
         match backdrop_luma(ui, bounds, head) {
@@ -809,6 +811,11 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let p = *ui.pal;
     match widget.background.as_str() {
         "none" => {}
+        _ if widget.style == "material" => {
+            let (main, _, _) = accent(ui, widget);
+            ui.p.rect(r, radius * 1.35, p.surface_container.mix(main, 0.06));
+        }
+        _ if ui.t.material => ui.p.rect(r, radius, p.surface_container),
         "liquid" => liquid_glass(ui, r, radius, bounds),
         "solid" => ui.p.rect(r, radius, p.surface_container.with_alpha(0.92)),
         _ => {
@@ -829,6 +836,10 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
 /// as through a lens, a little frost, light caught along the top edge and
 /// rim, a shade at the bottom and a shadow under it.
 fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
+    if ui.t.material {
+        ui.p.rect(r, radius, ui.pal.surface_container);
+        return;
+    }
     let white = |a: f32| Color::rgba(1.0, 1.0, 1.0, a);
     let black = |a: f32| Color::rgba(0.0, 0.0, 0.0, a);
     ui.p.glow(
@@ -925,11 +936,52 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
 
 // ---- clock ---------------------------------------------------------------
 
-fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
+use super::material::{Shape, Slot};
+
+fn clock(ui: &mut Ui, widget: &Widget, r: Rect, index: usize) {
     let c = ui.state.clock;
     let twelve = ui.config.services.use_twelve_hour_clock;
     let (main, _, _) = accent(ui, widget);
     let p = *ui.pal;
+    if widget.style == "material" {
+        let side = r.w.min(r.h);
+        let (cx, cy) = r.center();
+        ui.mark(
+            Slot::Widget(index, 0),
+            Shape::Cookie9,
+            r,
+            main.with_alpha(0.17),
+            60.,
+        );
+        let seconds = widget.shows("seconds");
+        let time = if seconds {
+            format!("{}:{:02}:{:02}", c.hour_text(twelve), c.minute, c.second)
+        } else {
+            format!("{}:{:02}", c.hour_text(twelve), c.minute)
+        };
+        let date = widget.shows("date");
+        let size = side * if seconds { 0.146 } else { 0.22 };
+        let y = cy - if date { side * 0.055 } else { 0. };
+        ui.p.text(
+            &time,
+            Rect::new(cx - side * 0.4, y - size * 0.65, side * 0.8, size * 1.3),
+            TextStyle::new(size)
+                .weight(760.)
+                .center()
+                .face(&widget.font)
+                .clock(widget.font.is_empty()),
+            main,
+        );
+        if date {
+            ui.p.text(
+                &capitalize(&format_date(c.year, c.month, c.day, "ddd, d MMM")),
+                Rect::new(cx - side * 0.32, cy + side * 0.09, side * 0.64, side * 0.12),
+                TextStyle::new(side * 0.078).weight(600.).center(),
+                p.on_surface,
+            );
+        }
+        return;
+    }
     if crate::modules::clocks::draw(ui, widget, r, main) {
         return;
     }
@@ -973,7 +1025,8 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
             let style = TextStyle::new(line * 0.95)
                 .weight(700.0)
                 .center()
-                .face(&widget.font);
+                .face(&widget.font)
+                .clock(ui.t.material && widget.font.is_empty());
             let top = r.y + (r.h - line * 2.0 - line * 0.3) / 2.0;
             ui.p.text_gradient(
                 &c.hour_text(twelve),
@@ -1020,7 +1073,8 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
                 TextStyle::new(size)
                     .weight(650.0)
                     .center()
-                    .face(&widget.font),
+                    .face(&widget.font)
+                    .clock(ui.t.material && widget.font.is_empty()),
                 main,
                 p.secondary,
             );
@@ -2127,7 +2181,9 @@ fn lyrics(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     {
         return;
     }
-    ambient_wash(ui, widget, card, 0.5);
+    if widget.style != "material" {
+        ambient_wash(ui, widget, card, 0.5);
+    }
     let track = ui.state.media.clone();
     let mut area = r;
     if widget.shows("title")
@@ -2170,7 +2226,7 @@ fn lyrics(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     let time = anim_time(ui.now);
     // The next line, small and faint, when there is room for it.
     let mut words_area = area;
-    if effect == "lines"
+    if matches!(effect, "lines" | "material")
         && area.h > 90.0
         && let Some(next) = next.filter(|n| !n.text.is_empty())
     {
@@ -2186,6 +2242,10 @@ fn lyrics(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
             p.on_surface_variant.with_alpha(0.6),
         );
     }
+    if effect == "material" {
+        ui.p.rect(words_area, t.rounding.large, main.with_alpha(0.14));
+        words_area = words_area.inset(t.spacing.small);
+    }
     let weight = if effect == "neon" { 800.0 } else { 700.0 };
     let style = TextStyle::new(20.0).weight(weight).face(&widget.font);
     let max_size = (words_area.h * 0.42).clamp(14.0, 46.0);
@@ -2200,7 +2260,16 @@ fn lyrics(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     );
     let style = style_sized(style, size);
     // Each new line slides up and fades in.
-    let entered = (position.saturating_sub(line.at).as_secs_f32() / 0.32).clamp(0.0, 1.0);
+    let speed = if effect == "material" {
+        ui.config.appearance.anim()
+    } else {
+        1.
+    };
+    let entered = if speed > 0. {
+        (position.saturating_sub(line.at).as_secs_f32() / (0.32 * speed)).clamp(0.0, 1.0)
+    } else {
+        1.
+    };
     let ease = 1.0 - (1.0 - entered).powi(3);
     let lift = (1.0 - ease) * size * 0.8;
     let typed_chars = if effect == "typewriter" {
@@ -2561,9 +2630,10 @@ fn music_glass(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     let (main, _, _) = accent(ui, widget);
     let track = ui.state.media.clone();
     let track = track.as_ref();
-    let radius = t.rounding.extra_large;
-    let _ = radius;
-    ambient_wash(ui, widget, card, 0.6);
+    let material = widget.style == "material";
+    if !material {
+        ambient_wash(ui, widget, card, 0.6);
+    }
     let (title, artist) = title_and_artist(track);
     let playing = track.is_some_and(|t| t.playing);
     // Rows: header (cover + names), times and bar, controls.
@@ -2575,10 +2645,27 @@ fn music_glass(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     match track.and_then(|t| t.artwork.clone()) {
         Some(art) => {
             ui.click(cover_rect, Action::OpenPlayer);
-            ui.p.image(art_key(track), &art, cover_rect, t.rounding.medium)
+            ui.p.image(
+                art_key(track),
+                &art,
+                cover_rect,
+                if material {
+                    cover * 0.38
+                } else {
+                    t.rounding.medium
+                },
+            )
         }
         None => {
-            ui.p.rect(cover_rect, t.rounding.medium, main.with_alpha(0.85));
+            ui.p.rect(
+                cover_rect,
+                if material {
+                    cover * 0.38
+                } else {
+                    t.rounding.medium
+                },
+                main.with_alpha(0.85),
+            );
             let (cx, cy) = cover_rect.center();
             ui.p.icon(icons::MUSIC_NOTE, cx, cy, cover * 0.45, 1.0, p.on_primary);
         }
@@ -2630,7 +2717,12 @@ fn music_glass(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
         r.w - lw - rw - 20.0,
         4.0,
     );
-    ui.p.rect(bar, 2.0, p.on_surface.with_alpha(0.16));
+    let bar = if material {
+        Rect::new(bar.x, bar.y - 2., bar.w, 8.)
+    } else {
+        bar
+    };
+    ui.p.rect(bar, bar.h / 2., p.on_surface.with_alpha(0.16));
     let done = if duration > 0.0 {
         (position / duration).clamp(0.0, 1.0)
     } else {
@@ -2638,14 +2730,23 @@ fn music_glass(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
     };
     if done > 0.0 {
         ui.p.rect(
-            Rect::new(bar.x, bar.y, (bar.w * done).max(4.0), 4.0),
-            2.0,
-            p.on_surface.with_alpha(0.85),
+            Rect::new(bar.x, bar.y, (bar.w * done).max(bar.h), bar.h),
+            bar.h / 2.,
+            if material {
+                main
+            } else {
+                p.on_surface.with_alpha(0.85)
+            },
         );
     }
     // Controls.
     let row = Rect::new(r.x, r.bottom() - controls_h, r.w, controls_h);
-    transport(ui, track, row, main, p.on_surface, p.surface);
+    if material {
+        ui.p.rect(row, row.h / 2., p.secondary_container);
+        transport(ui, track, row, main, main, accent(ui, widget).1);
+    } else {
+        transport(ui, track, row, main, p.on_surface, p.surface);
+    }
 }
 
 /// Wave: the player's app and name on top, the title beside a large play
@@ -2980,7 +3081,11 @@ fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
     } else {
         Rect::new(body.right() - chart_w, body.y, chart_w, body.h)
     };
-    let label_h = 14.0;
+    let label_h = if widget.style == "material" {
+        18.0
+    } else {
+        14.0
+    };
     let most = usage.days.iter().copied().max().unwrap_or(0).max(1) as f32;
     let slot = chart.w / 7.0;
     let first = (ui.state.clock.weekday + 1) % 7;
@@ -2990,20 +3095,40 @@ fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
         let h = (full * n as f32 / most).max(3.0);
         let bar = Rect::new(x + slot * 0.2, chart.y + full - h, slot * 0.6, h);
         let today = i == 6;
-        ui.p.rect(
-            bar,
-            bar.w.min(6.0) / 2.0,
-            if today { main } else { main.with_alpha(0.35) },
-        );
+        if widget.style == "material" {
+            let w = slot * 0.74;
+            let x = x + slot * 0.13;
+            ui.p.rect(
+                Rect::new(x, chart.y, w, full),
+                w / 2.,
+                p.surface_container_highest,
+            );
+            let h = h.max(w.min(full));
+            ui.p.rect(
+                Rect::new(x, chart.y + full - h, w, h),
+                w / 2.,
+                if today { main } else { p.secondary },
+            );
+        } else {
+            ui.p.rect(
+                bar,
+                bar.w.min(6.0) / 2.0,
+                if today { main } else { main.with_alpha(0.35) },
+            );
+        }
         let wd = (first + i as u32) % 7;
         let name = format_date(2023, 1, 1 + wd, "ddd");
         let initial: String = name.chars().take(1).collect::<String>().to_uppercase();
         ui.p.text(
             &initial,
             Rect::new(x, chart.bottom() - label_h, slot, label_h),
-            TextStyle::new(10.0)
-                .center()
-                .weight(if today { 700.0 } else { 400.0 }),
+            TextStyle::new(if widget.style == "material" {
+                12.0
+            } else {
+                10.0
+            })
+            .center()
+            .weight(if today { 700.0 } else { 400.0 }),
             if today {
                 p.on_surface
             } else {
@@ -3015,7 +3140,7 @@ fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
 
 // ---- calendar ------------------------------------------------------------
 
-fn month(ui: &mut Ui, widget: &Widget, r: Rect) {
+fn month(ui: &mut Ui, widget: &Widget, r: Rect, index: usize) {
     let t = *ui.t;
     let p = *ui.pal;
     let (main, on_main, _) = accent(ui, widget);
@@ -3066,7 +3191,11 @@ fn month(ui: &mut Ui, widget: &Widget, r: Rect) {
         };
         if is_today {
             let (cx, cy) = cell_rect.center();
-            ui.p.circle(cx, cy, cell.min(rows) * 0.46, main);
+            if widget.style == "material" {
+                ui.mark(Slot::Widget(index, 0), Shape::Flower, cell_rect, main, 0.);
+            } else {
+                ui.p.circle(cx, cy, cell.min(rows) * 0.46, main);
+            }
             colour = on_main;
         }
         ui.p.text(
@@ -3111,6 +3240,15 @@ fn notes(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect, index: usize, view: 
         shown.push('▏');
     }
     match widget.style.as_str() {
+        "material" => {
+            let (main, on, _) = accent(ui, widget);
+            let d = 36_f32.min(r.h * 0.35);
+            let badge = Rect::new(r.right() - d, r.bottom() - d, d, d);
+            ui.p.rect(badge, d * 0.36, main);
+            let (x, y) = badge.center();
+            ui.p.icon(icons::EDIT, x, y, d * 0.55, 1., on);
+            notes_paper(ui, widget, Rect::new(r.x, r.y, r.w, r.h - d), &shown, empty);
+        }
         "list" => notes_list(ui, widget, card, r, &shown, empty),
         "sticky" => notes_sticky(ui, widget, card, r, &shown, empty),
         "terminal" => notes_terminal(ui, widget, r, &shown, empty),
@@ -3497,6 +3635,17 @@ fn visualizer(ui: &mut Ui, widget: &Widget, r: Rect) {
     let (cx, cy) = r.center();
     let side = r.w.min(r.h);
     match widget.style.as_str() {
+        "material" => {
+            let count = (r.w / 10.).clamp(12., 80.) as usize;
+            let step = r.w / count as f32;
+            for i in 0..count {
+                let u = i as f32 / (count - 1) as f32;
+                let v = if quiet { 0. } else { level(u).sqrt() };
+                let h = (v * r.h).max(step * 0.65).min(r.h);
+                let bar = Rect::new(r.x + step * (i as f32 + 0.15), cy - h / 2., step * 0.7, h);
+                ui.p.rect(bar, step / 2., picked.mix(ui.pal.tertiary, u));
+            }
+        }
         "wave" => {
             let n = sound.wave.len();
             let peak = sound.wave.iter().fold(0.0f32, |m, v| m.max(v.abs()));
@@ -3648,7 +3797,7 @@ fn visualizer(ui: &mut Ui, widget: &Widget, r: Rect) {
     }
 }
 
-fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
+fn system(ui: &mut Ui, widget: &Widget, r: Rect, index: usize) {
     let t = *ui.t;
     let p = *ui.pal;
     let (main, _, _) = accent(ui, widget);
@@ -3708,24 +3857,35 @@ fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
     for (i, (label, value, _, colour)) in meters.into_iter().enumerate() {
         let cx = r.x + column * (i as f32 + 0.5);
         let cy = r.y + r.h * 0.42;
-        ui.p.arc(
-            cx,
-            cy,
-            ring,
-            PI * 1.25,
-            PI * 1.5,
-            width,
-            p.surface_container_highest,
-        );
-        ui.p.arc(
-            cx,
-            cy,
-            ring,
-            PI * 1.25,
-            PI * 1.5 * value.clamp(0.0, 1.0),
-            width,
-            colour,
-        );
+        if widget.style == "material" {
+            let mark = Rect::new(cx - ring, cy - ring, ring * 2., ring * 2.);
+            ui.mark(
+                Slot::Widget(index, i),
+                Shape::usage(Some(value)),
+                mark,
+                colour.with_alpha(0.24),
+                0.,
+            );
+        } else {
+            ui.p.arc(
+                cx,
+                cy,
+                ring,
+                PI * 1.25,
+                PI * 1.5,
+                width,
+                p.surface_container_highest,
+            );
+            ui.p.arc(
+                cx,
+                cy,
+                ring,
+                PI * 1.25,
+                PI * 1.5 * value.clamp(0.0, 1.0),
+                width,
+                colour,
+            );
+        }
         ui.p.text(
             &format!("{}%", (value * 100.0).round() as u32),
             Rect::new(cx - ring, cy - ring * 0.5, ring * 2.0, ring),
@@ -4661,8 +4821,7 @@ mod tests {
             config.bar.persistent = true;
             let t = crate::tokens::Tokens::for_scale(&config, 1.0);
             let safe = safe_area(&config, &t, bounds);
-            let bar =
-                crate::modules::bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+            let bar = t.bar_width(config.border.thickness);
             for (x, y) in corners {
                 let widget = Widget {
                     x,

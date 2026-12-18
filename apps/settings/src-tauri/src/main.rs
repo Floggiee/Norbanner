@@ -178,21 +178,37 @@ fn open_animation_settings() -> Result<(), String> {
 #[tauri::command]
 async fn scheme_preview(
     theme: norbanner_config::ThemeConfig,
+    material: Option<norbanner_config::MaterialYou>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use norbanner_config::{Mode, SchemeSource};
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
         // SAFETY: COM for this blocking worker thread only.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut mono = false;
         let source = match theme.source {
-            SchemeSource::Wallpaper => norbanner_shell::wallpaper::current()
+            SchemeSource::Wallpaper => material
+                .as_ref()
+                .and_then(|_| norbanner_shell::wallpaper::engine())
                 .and_then(|path| norbanner_shell::wallpaper::pixels(&path))
-                .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels)),
+                .or_else(|| {
+                    norbanner_shell::wallpaper::current()
+                        .and_then(|path| norbanner_shell::wallpaper::pixels(&path))
+                })
+                .and_then(|pixels| {
+                    mono = material.as_ref().is_some_and(|m| m.smart_scheme)
+                        && norbanner_theme::achromatic(&pixels);
+                    norbanner_theme::source_from_pixels(&pixels)
+                }),
             SchemeSource::Accent => norbanner_shell::system::accent_color()
                 .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
             SchemeSource::Custom => norbanner_config::parse_hex(&theme.source_color),
         }
-        .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
+        .unwrap_or(if material.is_some() {
+            0x7e57c2
+        } else {
+            norbanner_theme::DEFAULT_SOURCE
+        });
         let dark = match theme.mode {
             Mode::Dark => true,
             Mode::Light => false,
@@ -202,7 +218,8 @@ async fn scheme_preview(
             .into_iter()
             .find(|v| v.id() == theme.variant)
             .unwrap_or_default();
-        let p = norbanner_theme::Theme::from_source(source, dark, variant).palette;
+        let scheme = material.as_ref().map_or("", |m| m.scheme.as_str());
+        let p = norbanner_theme::Theme::resolve(source, dark, variant, scheme, mono).palette;
         let roles = [
             ("source", norbanner_theme::Color::from_u32(source)),
             ("primary", p.primary),

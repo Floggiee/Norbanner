@@ -10,6 +10,7 @@
 //! └──────────────────────────────────────────────────┘
 //! ```
 
+use crate::modules::material::{Shape, Slot};
 use crate::{
     actions::Action,
     icons,
@@ -266,14 +267,22 @@ fn layout(ui: &Ctx) -> Layout {
         .dash_date_width
         .max(weekday_chars * t.font.normal * theme::CALENDAR_WEEKDAY_WIDTH + t.padding.large * 2.0);
     // The cover style wants room: the song takes more width.
-    let front = ui.config.dashboard.media_style != "classic";
+    let front = !t.material && ui.config.dashboard.media_style != "classic";
     let media = if front {
         t.dash_media_width * 1.1
     } else {
         t.dash_media_width
     };
     Layout {
-        user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
+        user_h: if t.material {
+            (t.font.large * 1.3
+                + t.font.smaller * 2.9
+                + t.spacing.extra_small
+                + t.padding.small * 2.0)
+                .max(theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0)
+        } else {
+            theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0
+        },
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
         date_w,
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
@@ -361,7 +370,12 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
     } else {
         Page::ALL.len() - 1
     };
-    let width = tab_width(&t).min((area.w - TAB_INSET * 2.0) / count as f32);
+    let available = (area.w - TAB_INSET * 2.0) / count as f32;
+    let width = if t.material {
+        available
+    } else {
+        tab_width(&t).min(available)
+    };
     if width <= 0.0 {
         return;
     }
@@ -371,7 +385,15 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         width * count as f32 + TAB_INSET * 2.0,
         tabs_height(&t),
     );
-    ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    if t.material {
+        ui.p.rect(
+            Rect::new(track.x, track.bottom(), track.w, 1.0),
+            0.0,
+            pal.outline_variant,
+        );
+    } else {
+        ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    }
     let target = dash.page.index() as f32;
     let active = if ui.config.appearance.anim() == 0.0 {
         target
@@ -388,7 +410,15 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         )
     };
     let pill = cell(active);
-    ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+    if t.material {
+        ui.p.rect(
+            Rect::new(pill.x + width * 0.2, track.bottom() - 3.0, width * 0.6, 3.0),
+            1.5,
+            pal.primary,
+        );
+    } else {
+        ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+    }
     for (index, page) in Page::ALL.into_iter().take(count).enumerate() {
         let pill = cell(index as f32);
         if dash.page != page {
@@ -404,7 +434,11 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
             pill,
             TextStyle::new(t.font.normal).weight(600.0).center(),
             pal.on_surface_variant.mix(
-                pal.on_secondary_container,
+                if t.material {
+                    pal.primary
+                } else {
+                    pal.on_secondary_container
+                },
                 (1.0 - (active - index as f32).abs()).max(0.0),
             ),
         );
@@ -614,22 +648,42 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     ui.card(rect, t.rounding.extra_large);
-    let side = rect.h - t.padding.large * 2.0;
+    let side = if t.material {
+        (rect.h - t.padding.large * 2.0).min(rect.w * 0.22)
+    } else {
+        rect.h - t.padding.large * 2.0
+    };
     let avatar = Rect::new(
         rect.x + t.padding.large,
-        rect.y + t.padding.large,
+        rect.center().1 - side / 2.0,
         side,
         side,
     );
-    if let Some(image) = ui.state.avatar.clone() {
-        ui.p.image(state::image_key("avatar"), &image, avatar, side / 2.0);
-    } else {
-        ui.p.circle(
-            avatar.x + side / 2.0,
-            avatar.y + side / 2.0,
-            side / 2.0,
+    if t.material {
+        ui.mark(
+            Slot::Profile,
+            Shape::Gem,
+            avatar,
             pal.primary_container,
+            40.0,
         );
+    }
+    if let Some(image) = ui.state.avatar.clone() {
+        let photo = if t.material {
+            avatar.inset(side * 0.08)
+        } else {
+            avatar
+        };
+        ui.p.image(state::image_key("avatar"), &image, photo, photo.w / 2.0);
+    } else {
+        if !t.material {
+            ui.p.circle(
+                avatar.center().0,
+                avatar.center().1,
+                side / 2.0,
+                pal.primary_container,
+            );
+        }
         ui.p.icon(
             icons::ACCOUNT_CIRCLE,
             avatar.x + side / 2.0,
@@ -671,13 +725,30 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         system.map(|s| (icons::SETTINGS, s, pal.primary)),
     ];
     for (glyph, label, ink) in info.into_iter().flatten() {
+        if t.material && glyph == icons::SCHEDULE {
+            ui.mark(
+                Slot::Uptime,
+                Shape::Shell,
+                Rect::new(x, y, t.icon.small, line_h),
+                pal.tertiary_container,
+                0.0,
+            );
+        }
         ui.p.icon(
             glyph,
             x + t.icon.small / 2.0,
             y + line_h / 2.0,
-            t.icon.small * 0.9,
+            if t.material && glyph == icons::SCHEDULE {
+                t.icon.small * 0.68
+            } else {
+                t.icon.small * 0.9
+            },
             0.0,
-            ink,
+            if t.material && glyph == icons::SCHEDULE {
+                pal.on_tertiary_container
+            } else {
+                ink
+            },
         );
         let tx = x + t.icon.small + t.spacing.small;
         ui.p.text(
@@ -736,11 +807,29 @@ fn date_card(ui: &mut Ui, rect: Rect) {
     let clock = ui.state.clock;
     let twelve = ui.config.services.use_twelve_hour_clock;
     let big = TextStyle::new(t.font.extra_large * 1.25)
+        .clock(t.material)
         .weight(600.0)
         .center();
     let line = big.size * 1.2;
     let total = line * 2.0 + t.font.normal * 1.6 + t.font.normal * 1.4 + t.spacing.small * 2.0;
     let mut y = rect.y + (rect.h - total) / 2.0;
+    if t.material {
+        ui.p.clip(rect.inset(t.rounding.medium * 0.35));
+        let side = line * 2.2;
+        ui.mark(
+            Slot::Clock,
+            Shape::Cookie4,
+            Rect::new(
+                rect.center().0 - side / 2.0,
+                y + line - side / 2.0,
+                side,
+                side,
+            ),
+            pal.primary.with_alpha(0.10),
+            60.0,
+        );
+        ui.p.unclip();
+    }
     ui.p.text(
         &clock.hour_text(twelve),
         Rect::new(rect.x, y, rect.w, line),
@@ -896,7 +985,17 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         if is_today {
             let side = cell.min(rows) * theme::TODAY_MARKER_DIAMETER;
             let (cx, cy) = cell_rect.center();
-            ui.p.circle(cx, cy, side / 2.0, pal.primary);
+            if t.material {
+                ui.mark(
+                    Slot::Today,
+                    Shape::Sunny,
+                    cell_rect.centered(side, side),
+                    pal.primary,
+                    0.0,
+                );
+            } else {
+                ui.p.circle(cx, cy, side / 2.0, pal.primary);
+            }
             colour = pal.on_primary;
         }
         let style =
@@ -960,6 +1059,21 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let cx = tile.center().0;
         let label_y = tile.y + t.padding.medium;
         let label_h = t.font.small * 1.35;
+        if t.material {
+            let side = (t.icon.small * 1.48).min(tile.w);
+            ui.mark(
+                Slot::Meter(index),
+                Shape::usage(targets[index]),
+                Rect::new(
+                    cx - side / 2.0,
+                    label_y + (label_h - side) / 2.0,
+                    side,
+                    side,
+                ),
+                accent.with_alpha(0.24),
+                0.0,
+            );
+        }
         ui.p.icon(
             glyphs[index],
             cx,
@@ -1012,7 +1126,7 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let track_top = detail_y + detail_h + t.spacing.small;
         let track_bottom = tile.bottom() - t.padding.medium;
         let track_h = (track_bottom - track_top).max(t.font.small);
-        let bar_w = (tile.w * 0.24).clamp(t.dash_progress * 1.6, t.osd_slider_width * 1.1);
+        let bar_w = (tile.w * 0.24).clamp(t.dash_progress * 1.6, t.panel_unit * 1.1);
         for step in 1..4 {
             let y = track_top + track_h * (step as f32 / 4.0);
             ui.p.line(
@@ -1096,28 +1210,55 @@ fn media_front(ui: &mut Ui, rect: Rect) {
 fn media_card(ui: &mut Ui, rect: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
-    if ui.config.dashboard.media_style != "classic" {
+    if !t.material && ui.config.dashboard.media_style != "classic" {
         media_front(ui, rect);
         return;
     }
     ui.card(rect, t.rounding.extra_large * 2.0);
     let track = ui.state.media.clone();
-    let cover = t.dash_cover.min(rect.w - t.padding.large * 2.0);
+    let mut cover = t.dash_cover.min(rect.w - t.padding.large * 2.0);
+    if t.material {
+        let controls = t.padding.large * 1.5
+            + t.spacing.extra_large
+            + t.font.normal * 3.0
+            + t.spacing.medium
+            + t.icon.large
+            + t.padding.small * 2.0
+            + t.padding.medium;
+        cover = cover.min((rect.h - controls).max(0.0));
+    }
     let (cx, _) = rect.center();
     let cy = rect.y + t.padding.large * 1.5 + cover / 2.0;
+    if t.material && cover > 0.0 {
+        let playing = track.as_ref().is_some_and(|track| track.playing);
+        let side = (cover + 2.0 * t.padding.medium).min(rect.w);
+        ui.mark(
+            Slot::Media,
+            if track.is_some() {
+                Shape::Cookie9
+            } else {
+                Shape::Shell
+            },
+            Rect::new(cx - side / 2.0, cy - side / 2.0, side, side),
+            pal.primary_container,
+            if playing { 22.0 } else { 0.0 },
+        );
+    }
     // Progress arc around the cover: half a turn, starting bottom-left.
     let ring = cover / 2.0 + t.dash_progress * 1.5;
     let sweep = std::f32::consts::PI;
     let start = std::f32::consts::PI * 1.25;
-    ui.p.arc(
-        cx,
-        cy,
-        ring,
-        start,
-        sweep,
-        t.dash_progress,
-        pal.secondary_container,
-    );
+    if !t.material || track.is_some() {
+        ui.p.arc(
+            cx,
+            cy,
+            ring,
+            start,
+            sweep,
+            t.dash_progress,
+            pal.secondary_container,
+        );
+    }
     if let Some(track) = &track
         && let Some(timeline) = track.timeline
     {
@@ -1177,14 +1318,20 @@ fn media_card(ui: &mut Ui, rect: Rect) {
             ui.p.image(key, &art, cover_rect, cover / 2.0);
         }
         None => {
-            ui.p.circle(cx, cy, cover / 2.0, pal.surface_container_high);
+            if !t.material {
+                ui.p.circle(cx, cy, cover / 2.0, pal.surface_container_high);
+            }
             ui.p.icon(
                 icons::MUSIC_NOTE,
                 cx,
                 cy,
                 cover * 0.4,
                 1.0,
-                pal.on_surface_variant,
+                if t.material {
+                    pal.on_primary_container
+                } else {
+                    pal.on_surface_variant
+                },
             );
         }
     }

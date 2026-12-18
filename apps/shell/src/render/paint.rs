@@ -59,6 +59,7 @@ pub struct TextStyle {
     pub size: f32,
     pub weight: f32,
     pub mono: bool,
+    pub clock: bool,
     /// A font from `norbanner_config::WIDGET_FONTS` (its index + 1); 0 is
     /// the theme's.
     pub face: u8,
@@ -67,12 +68,18 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    pub const fn clock(mut self, material: bool) -> Self {
+        self.clock = material;
+        self
+    }
+
     #[must_use]
     pub const fn new(size: f32) -> Self {
         Self {
             size,
             weight: 400.0,
             mono: false,
+            clock: false,
             face: 0,
             align: Align::Start,
             wrap: false,
@@ -154,6 +161,7 @@ pub fn faces() -> Vec<String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Family {
     Sans,
+    Clock,
     Mono,
     Icon,
     /// A font of `WIDGET_FONTS`, by index + 1.
@@ -453,6 +461,7 @@ impl<'a> Painter<'a> {
                 Family::Sans => cache.sans.clone(),
                 Family::Mono => cache.mono.clone(),
                 Family::Icon => fonts::ICON_FAMILY.to_string(),
+                Family::Clock => "Rubik".into(),
                 Family::Face(n) => faces()
                     .get(usize::from(n.saturating_sub(1)))
                     .cloned()
@@ -487,7 +496,9 @@ impl<'a> Painter<'a> {
         max_w: f32,
         max_h: f32,
     ) -> Option<IDWriteTextLayout> {
-        let family = if style.face > 0 {
+        let family = if style.clock {
+            Family::Clock
+        } else if style.face > 0 {
             Family::Face(style.face)
         } else if style.mono {
             Family::Mono
@@ -1067,6 +1078,15 @@ impl<'a> Painter<'a> {
             });
             sink.Close().ok()?;
             Some(path)
+        }
+    }
+
+    pub fn solid_shape(&mut self, points: &[(f32, f32)], color: Color) {
+        if let Some(path) = self.path_through(points, true)
+            && let Some(brush) = self.brush(color)
+        {
+            // SAFETY: Geometry and brush belong to this drawing context.
+            unsafe { self.gpu.dc.FillGeometry(&path, &brush, None) };
         }
     }
 

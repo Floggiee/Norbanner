@@ -64,6 +64,7 @@ pub struct Ctx<'a> {
 }
 
 pub struct Ui<'a, 'g> {
+    pub motion: &'a crate::modules::material::Motion,
     pub p: &'a mut Painter<'g>,
     pub pal: &'a Palette,
     pub t: &'a Tokens,
@@ -124,7 +125,13 @@ impl Ui<'_, '_> {
     pub fn state_layer(&mut self, rect: Rect, radius: f32, on: Color) -> bool {
         let hovered = self.hovered(rect);
         if hovered {
-            let opacity = if self.pressed { 0.12 } else { 0.08 };
+            let opacity = if self.pressed && self.t.material {
+                0.14
+            } else if self.pressed {
+                0.12
+            } else {
+                0.08
+            };
             self.p.rect(rect, radius, on.with_alpha(opacity));
         }
         hovered
@@ -159,6 +166,14 @@ impl Ui<'_, '_> {
     }
 
     pub fn card(&mut self, rect: Rect, radius: f32) {
-        self.p.rect(rect, radius, self.layer);
+        self.p.rect(
+            rect,
+            if self.t.material {
+                self.t.rounding.medium
+            } else {
+                radius
+            },
+            self.layer,
+        );
     }
 }

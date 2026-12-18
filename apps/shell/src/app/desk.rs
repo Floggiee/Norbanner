@@ -372,7 +372,14 @@ impl App {
                 (w.kind == "music"
                     && matches!(
                         w.style.as_str(),
-                        "crystal" | "wave" | "vinyl" | "pill" | "spectrum" | "record" | "drip"
+                        "material"
+                            | "crystal"
+                            | "wave"
+                            | "vinyl"
+                            | "pill"
+                            | "spectrum"
+                            | "record"
+                            | "drip"
                     ))
                     || w.kind == "lyrics"
                     || w.kind == "visualizer"
@@ -399,7 +406,16 @@ impl App {
             .live
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::moving);
-        music || fading || dragging || draining || flipping || live
+        music
+            || fading
+            || dragging
+            || draining
+            || flipping
+            || live
+            || self
+                .desks
+                .iter()
+                .any(|d| (!d.covered || d.raised()) && d.motion.moving())
     }
 
     /// Starts, changes or stops the animated wallpaper to match the
@@ -790,12 +806,15 @@ impl App {
                 screen: numbers[i],
                 ..view
             };
+            let mut motion = std::mem::take(&mut desk.motion);
+            motion.begin();
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
                 // The animated wallpaper first, under everything.
                 if let Some(live) = live {
                     live.paint(p, bounds, now);
                 }
                 let mut ui = Ui {
+                    motion: &motion,
                     p,
                     pal: &palette,
                     t: &tokens,
@@ -827,6 +846,8 @@ impl App {
                     },
                 );
             });
+            motion.finish();
+            desk.motion = motion;
             desk.icons = icons
                 .iter()
                 .map(|icon| (icon.id.clone(), icon.rect))
@@ -1540,6 +1561,9 @@ impl App {
         ];
         // With more than one arrangement of screens saved: copy this one.
         let mut entries = entries;
+        if self.config.appearance.material() {
+            entries.retain(|entry| !matches!(entry, Entry::Check(11, ..)));
+        }
         if !self.config.desktop.live_wallpaper.is_empty()
             && let Some(at) = entries
                 .iter()
@@ -1742,12 +1766,16 @@ impl App {
                 }
             }
             Desk::Add(kind, screen) => {
-                let style = WIDGET_STYLES
-                    .iter()
-                    .find(|(k, _)| *k == kind)
-                    .and_then(|(_, styles)| styles.first())
-                    .copied()
-                    .unwrap_or_default();
+                let style = if self.config.appearance.material() {
+                    "material"
+                } else {
+                    WIDGET_STYLES
+                        .iter()
+                        .find(|(k, _)| *k == kind)
+                        .and_then(|(_, styles)| styles.first())
+                        .copied()
+                        .unwrap_or_default()
+                };
                 let (width, height) = widget_size(&kind, style);
                 // New widgets cascade from the middle, so they never stack.
                 let n = self

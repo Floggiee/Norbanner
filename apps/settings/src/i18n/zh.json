@@ -1,4 +1,7 @@
 {
+  "design": "设计",
+  "dynamicScheme": "动态",
+  "smartScheme": "灰度壁纸使用单色配色",
   "language": "语言",
   "languageSystem": "跟随 Windows",
   "title": "Norbanner",
@@ -225,6 +228,7 @@
   "logoCustom": "你的图片",
   "logoDefault": "Norbanner 标志",
   "workspacesApps": "每个工作区的应用",
+  "drawerIconSize": "托盘和文件夹图标大小",
   "taskbarIconSize": "任务栏应用图标大小",
   "workspaceAppDisplay": "任务栏上的运行应用",
   "workspaceAppDisplayHint": "固定应用保持原位；选择运行应用的显示方式。",

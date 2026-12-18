@@ -38,7 +38,7 @@ const METER_SEGMENTS: usize = 18;
 const COLUMNS: usize = 2;
 
 fn width(t: &Tokens) -> f32 {
-    t.osd_slider_width * 29.0
+    t.panel_unit * 29.0
 }
 
 fn pad(t: &Tokens) -> f32 {
@@ -59,7 +59,7 @@ fn card_height(t: &Tokens) -> f32 {
     // Tall enough for the icon, the controls and their spacing at any font
     // scale the user picks.
     let content = t.icon.small * 1.2 + 5.0 + t.font.smaller * 1.45;
-    (content + t.spacing.small * 2.0).max(t.osd_slider_width * 5.4)
+    (content + t.spacing.small * 2.0).max(t.panel_unit * 5.4)
 }
 
 fn card_gap(t: &Tokens) -> f32 {
@@ -67,7 +67,7 @@ fn card_gap(t: &Tokens) -> f32 {
 }
 
 fn device_height(t: &Tokens) -> f32 {
-    (t.osd_slider_width * 2.65).max(t.font.smaller * 2.1)
+    (t.panel_unit * 2.65).max(t.font.smaller * 2.1)
 }
 
 /// A device, spatial sound or sound settings row.
@@ -188,7 +188,16 @@ fn header(ui: &mut Ui, head: Rect) {
     let pal = *ui.pal;
     let side = head.h * 0.78;
     let badge = Rect::new(head.x, head.y + (head.h - side) / 2.0, side, side);
-    ui.p.rect_gradient(badge, side * 0.34, pal.primary, pal.tertiary);
+    ui.p.rect_gradient(
+        badge,
+        side * 0.34,
+        pal.primary,
+        if ui.t.material {
+            pal.primary
+        } else {
+            pal.tertiary
+        },
+    );
     let (bx, by) = badge.center();
     tune_glyph(ui, bx, by, side * 0.46, pal.on_primary);
 
@@ -297,7 +306,9 @@ fn empty_card(ui: &mut Ui, card: Rect) {
     let pal = *ui.pal;
     let radius = t.rounding.large * 0.9;
     ui.p.rect(card, radius, pal.surface_container_highest.with_alpha(0.28));
-    ui.p.outline(card, radius, 1.0, pal.outline_variant.with_alpha(0.18));
+    if !t.material {
+        ui.p.outline(card, radius, 1.0, pal.outline_variant.with_alpha(0.18));
+    }
     let style = TextStyle::new(t.font.smaller * 0.80).weight(540.0);
     let text = word("mixer_empty");
     let (tw, _) = ui.p.measure(text, style);
@@ -329,20 +340,25 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
     let pal = *ui.pal;
     let muted = app.muted;
     let hovered = ui.hovered(card);
-    let radius = t.rounding.large * 0.9;
-    ui.p.rect(
-        card,
-        radius,
-        pal.surface_container_highest
-            .with_alpha(if hovered { 0.62 } else { 0.34 }),
-    );
-    ui.p.outline(
-        card,
-        radius,
-        1.0,
-        pal.outline_variant
-            .with_alpha(if hovered { 0.52 } else { 0.20 }),
-    );
+    if t.material {
+        ui.card(card, t.rounding.medium);
+        ui.state_layer(card, t.rounding.medium, pal.on_surface);
+    } else {
+        let radius = t.rounding.large * 0.9;
+        ui.p.rect(
+            card,
+            radius,
+            pal.surface_container_highest
+                .with_alpha(if hovered { 0.62 } else { 0.34 }),
+        );
+        ui.p.outline(
+            card,
+            radius,
+            1.0,
+            pal.outline_variant
+                .with_alpha(if hovered { 0.52 } else { 0.20 }),
+        );
+    }
     ui.scroll(card, Action::AppVolumeStep(app.id, 0));
 
     // A slim status stripe: accent while the app makes sound, red when
@@ -443,7 +459,7 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
             pal.on_surface.with_alpha(0.06)
         },
     );
-    if mute_hovered && !muted {
+    if !t.material && mute_hovered && !muted {
         ui.p.outline(mute, mute_radius, 1.0, pal.on_surface.with_alpha(0.14));
     }
     ui.click(mute, Action::MixerMute(app.id));
@@ -483,7 +499,7 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
     let track_x = mute.right() + gap;
     let track_right = pct_rect.x - gap;
     let track_w = (track_right - track_x).max(20.0);
-    let thick = t.osd_slider_width * 0.36;
+    let thick = t.panel_unit * 0.36;
     let (_, cy) = pct_rect.center();
     let track = Rect::new(track_x, cy - thick / 2.0, track_w, thick);
     ui.p.rect(track, thick / 2.0, pal.on_surface.with_alpha(0.11));
@@ -518,7 +534,12 @@ fn device_line(ui: &mut Ui, line: Rect, device: &Device, glyph: char) {
     let pal = *ui.pal;
     let hovered = ui.hovered(line);
     let radius = t.rounding.medium * 1.15;
-    if device.default {
+    if t.material {
+        if device.default {
+            ui.p.rect(line, radius, pal.secondary_container);
+        }
+        ui.state_layer(line, radius, pal.on_surface);
+    } else if device.default {
         ui.p.rect(line, radius, pal.primary.with_alpha(0.10));
         ui.p.outline(line, radius, 1.0, pal.primary.with_alpha(0.20));
     } else if hovered {
@@ -701,7 +722,19 @@ fn mic_test(ui: &mut Ui, line: Rect) {
     let radius = button_h / 2.0;
     let hovered = ui.hovered(button);
     if on {
-        ui.p.rect_gradient(button, radius, pal.primary, pal.tertiary);
+        ui.p.rect_gradient(
+            button,
+            radius,
+            pal.primary,
+            if ui.t.material {
+                pal.primary
+            } else {
+                pal.tertiary
+            },
+        );
+    } else if t.material {
+        ui.p.rect(button, radius, pal.surface_container_highest);
+        ui.state_layer(button, radius, pal.primary);
     } else if hovered {
         ui.p.rect(button, radius, pal.on_surface.with_alpha(0.10));
     } else {

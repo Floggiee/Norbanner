@@ -13,6 +13,7 @@ pub mod keyboard;
 pub mod launcher;
 pub mod lyric_fx;
 pub mod lyrics;
+pub mod material;
 pub mod mixer;
 pub mod neon;
 pub mod osd;

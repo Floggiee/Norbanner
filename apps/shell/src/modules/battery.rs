@@ -63,7 +63,9 @@ pub fn plug_notice(ui: &mut Ui, area: Rect, now: Instant) {
     ui.p.faded(shown, |p| {
         p.glow(pill, h / 2.0, Color::rgba(0.0, 0.0, 0.0, 0.35), 14.0);
         p.rect(pill, h / 2.0, pal.surface_container_high.with_alpha(0.94));
-        p.outline(pill, h / 2.0, 1.0, accent.with_alpha(0.35));
+        if !ui.t.material {
+            p.outline(pill, h / 2.0, 1.0, accent.with_alpha(0.35));
+        }
         // The plug in a dot, beating once as it comes.
         let dot = h * 0.68;
         let (cx, cy) = (pill.x + h / 2.0, pill.y + h / 2.0);
@@ -132,7 +134,7 @@ fn saver_key(battery: Battery) -> &'static str {
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     (
-        t.bar_inner * 6.0 + t.padding.large * 2.0,
+        t.panel_base * 6.0 + t.padding.large * 2.0,
         t.font.normal * 12.0 + t.padding.large * 2.0,
     )
 }
@@ -200,8 +202,12 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
 
     let button_h = t.font.normal * 2.6;
     let button = Rect::new(area.x, area.bottom() - button_h, area.w, button_h);
-    ui.p.rect(button, button_h / 2.0, ui.layer);
-    ui.p.outline(button, button_h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    if ui.t.material {
+        ui.p.rect(button, button.h / 2.0, pal.surface_container_highest);
+    } else {
+        ui.p.rect(button, button_h / 2.0, ui.layer);
+        ui.p.outline(button, button_h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    }
     ui.button(
         button,
         button_h / 2.0,

@@ -1,4 +1,7 @@
 {
+  "design": "Design",
+  "dynamicScheme": "Dynamique",
+  "smartScheme": "Palette monochrome pour les fonds en niveaux de gris",
   "language": "Langue",
   "languageSystem": "Comme Windows",
   "title": "Norbanner",
@@ -225,6 +228,7 @@
   "logoCustom": "Votre image",
   "logoDefault": "Logo de Norbanner",
   "workspacesApps": "Applis par bureau",
+  "drawerIconSize": "Taille des icônes de la zone de notification et des dossiers",
   "taskbarIconSize": "Taille des icônes des applications",
   "workspaceAppDisplay": "Applis ouvertes dans la barre",
   "workspaceAppDisplayHint": "Les applis épinglées restent fixes ; choisissez comment afficher les applis ouvertes.",

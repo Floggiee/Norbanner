@@ -1,5 +1,6 @@
 //! Shared notification history and the two views that display it.
 
+use crate::modules::material::{Shape, Slot};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -221,11 +222,18 @@ impl Center {
         !self.banners.is_empty()
     }
 
-    pub fn animating(&self, monitor: isize, now: Instant, scale: f32) -> bool {
+    pub fn animating(
+        &self,
+        monitor: isize,
+        now: Instant,
+        appearance: &norbanner_config::Appearance,
+    ) -> bool {
         self.banners
             .iter()
             .filter(|banner| banner.monitor == monitor)
-            .any(|banner| banners::animating(banner.shown, banners::NOTIFICATION_TIME, now, scale))
+            .any(|banner| {
+                banners::animating(banner.shown, banners::NOTIFICATION_TIME, now, appearance)
+            })
     }
 }
 
@@ -238,12 +246,7 @@ pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
         .iter()
         .any(|entry| entry.key > center.preferences.read_through);
     let size = ui.t.icon.small;
-    ui.button(
-        cell,
-        ui.t.full,
-        ui.pal.on_surface,
-        Action::ToggleNotifications,
-    );
+    ui.button(cell, ui.t.full, ui.pal.primary, Action::ToggleNotifications);
     ui.p.icon(
         if quiet {
             icons::NOTIFICATIONS_OFF
@@ -254,14 +257,21 @@ pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
         y,
         size,
         1.0,
-        ui.pal.on_surface_variant,
+        ui.pal.primary,
     );
     if unread {
-        ui.p.rect(
-            Rect::new(x + size * 0.22, y - size * 0.50, size * 0.36, size * 0.36),
-            size * 0.18,
-            ui.pal.primary,
-        );
+        let (bx, by) = (x + size * 0.38, y - size * 0.32);
+        let size = if ui.t.material {
+            size * ui.material_value(
+                Slot::Badge,
+                true,
+                norbanner_core::anim::Curve::ExpressiveFastSpatial,
+            )
+        } else {
+            size
+        };
+        ui.p.circle(bx, by, size * 0.24, ui.layer);
+        ui.p.circle(bx, by, size * 0.18, ui.pal.error);
     }
 }
 
@@ -307,11 +317,15 @@ pub(crate) fn draw_panel(ui: &mut Ui, rect: Rect, view: View, scroll: usize) {
     ui.click(rect, Action::NotificationPanel);
     ui.scroll(rect, Action::ScrollNotifications(view, 0));
     let mark = Rect::new(area.x, area.y, header, header);
-    ui.p.rect(
-        mark,
-        t.rounding.large.min(header / 2.0),
-        pal.primary_container,
-    );
+    if t.material {
+        ui.mark(Slot::Notification, Shape::Cookie9, mark, pal.primary, 40.0);
+    } else {
+        ui.p.rect(
+            mark,
+            t.rounding.large.min(header / 2.0),
+            pal.primary_container,
+        );
+    }
     let (mx, my) = mark.center();
     ui.p.icon(
         icons::NOTIFICATIONS,
@@ -319,7 +333,11 @@ pub(crate) fn draw_panel(ui: &mut Ui, rect: Rect, view: View, scroll: usize) {
         my,
         t.icon.medium,
         1.0,
-        pal.on_primary_container,
+        if t.material {
+            pal.on_primary
+        } else {
+            pal.on_primary_container
+        },
     );
     let close_width = if view == View::Drawer {
         button + gap
@@ -351,12 +369,27 @@ pub(crate) fn draw_panel(ui: &mut Ui, rect: Rect, view: View, scroll: usize) {
         TextStyle::new(t.font.small),
         pal.on_surface_variant,
     );
+    // The drawer has a close button after the bell. Anchor both the
+    // ornament and the glyph to the same button in either view.
+    if t.material {
+        ui.mark(
+            Slot::Ornament,
+            Shape::Flower,
+            quiet_button,
+            if center.preferences.quiet {
+                pal.secondary_container
+            } else {
+                pal.primary.with_alpha(0.12)
+            },
+            60.0,
+        );
+    }
     ui.icon_button(
         quiet_button,
         icons::NOTIFICATIONS_OFF,
         t.icon.small,
         1.0,
-        center.preferences.quiet.then_some(pal.secondary_container),
+        (!t.material && center.preferences.quiet).then_some(pal.secondary_container),
         if center.preferences.quiet {
             pal.on_secondary_container
         } else {
@@ -540,14 +573,23 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             let family = sender.split_once('!').map_or(sender, |(family, _)| family);
             std::borrow::Cow::Borrowed(family.split_once('_').map_or(family, |(label, _)| label))
         });
+    let toast = banner && t.material;
     let side = t.icon.large + t.padding.small * 2.0;
-    let mark = Rect::new(
-        rect.x + t.padding.medium,
-        rect.y + t.padding.medium,
-        side,
-        side,
-    );
-    ui.p.rect(mark, t.rounding.medium, pal.secondary_container);
+    let mark = if toast {
+        Rect::new(rect.x + 10.0, rect.center().1 - side / 2.0, side, side)
+    } else {
+        Rect::new(
+            rect.x + t.padding.medium,
+            rect.y + t.padding.medium,
+            side,
+            side,
+        )
+    };
+    if toast {
+        ui.p.rect(mark, t.full, pal.primary_container);
+    } else {
+        ui.p.rect(mark, t.rounding.medium, pal.secondary_container);
+    }
     if let Some(image) = (!id.is_empty()).then(|| ui.state.icons.get(&id)).flatten() {
         ui.p.image_fit(
             crate::state::image_key(&id),
@@ -561,10 +603,19 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             mark.center().1,
             t.icon.small,
             1.0,
-            pal.on_secondary_container,
+            if toast {
+                pal.on_primary_container
+            } else {
+                pal.on_secondary_container
+            },
         );
     }
-    let x = mark.right() + t.spacing.small;
+    let x = mark.right()
+        + if toast {
+            t.padding.medium
+        } else {
+            t.spacing.small
+        };
     let top = rect.y + t.padding.small;
     let line = t.font.normal * 1.4;
     let width = (rect.right() - x - side).max(0.0);
@@ -577,11 +628,19 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
     ui.p.text(
         &entry.title,
         Rect::new(x, top + line, width, line),
-        TextStyle::new(t.font.normal).weight(650.0),
+        if toast {
+            TextStyle::new(t.font.normal * 14.0 / 13.0).weight(500.0)
+        } else {
+            TextStyle::new(t.font.normal).weight(650.0)
+        },
         pal.on_surface,
     );
     let y = top + line * 2.0 + t.spacing.extra_small;
-    let style = TextStyle::new(t.font.small);
+    let style = TextStyle::new(if toast {
+        t.font.normal * 12.5 / 13.0
+    } else {
+        t.font.small
+    });
     ui.p.text(
         &entry.body,
         Rect::new(

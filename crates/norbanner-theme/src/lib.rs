@@ -78,7 +78,8 @@ impl Color {
 }
 
 /// The Material 3 colour roles the shell uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Palette {
     pub primary: Color,
     pub on_primary: Color,
@@ -113,6 +114,45 @@ pub struct Palette {
     pub inverse_primary: Color,
     pub shadow: Color,
     pub scrim: Color,
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let hex = String::deserialize(d)?;
+        u32::from_str_radix(hex.trim_start_matches('#'), 16)
+            .map(Self::from_u32)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+type Schemes = std::collections::BTreeMap<String, std::collections::BTreeMap<String, Palette>>;
+
+fn schemes() -> &'static Schemes {
+    static DATA: std::sync::OnceLock<Schemes> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../assets/material-schemes.json"))
+            .unwrap_or_default()
+    })
+}
+
+/// Match Stellaria's threshold for nearly achromatic wallpapers.
+#[must_use]
+pub fn achromatic(pixels: &[u32]) -> bool {
+    use material_colors::hct::Hct;
+    // Captured live wallpapers can contain millions of pixels.
+    let stride = pixels.len().div_ceil(160 * 160).max(1);
+    let sample = pixels.iter().step_by(stride);
+    let count = sample.len();
+    count > 0
+        && sample
+            .filter(|&&rgb| {
+                let hct: Hct = Rgb::from_u32(rgb).into();
+                hct.get_chroma() > 16.0
+            })
+            .take(count.div_ceil(100))
+            .count()
+            * 100
+            < count
 }
 
 impl Palette {
@@ -225,6 +265,41 @@ pub struct Theme {
 }
 
 impl Theme {
+    #[must_use]
+    pub fn resolve(
+        source: u32,
+        dark: bool,
+        variant: Variant,
+        scheme: &str,
+        monochrome: bool,
+    ) -> Self {
+        if !scheme.is_empty()
+            && let Some(modes) = schemes().get(scheme)
+        {
+            let mode = if dark { "dark" } else { "light" };
+            if let Some((key, &palette)) = modes
+                .get_key_value(mode)
+                .or_else(|| modes.first_key_value())
+            {
+                return Self {
+                    source: palette.primary,
+                    dark: key == "dark",
+                    variant,
+                    palette,
+                };
+            }
+        }
+        Self::from_source(
+            source,
+            dark,
+            if monochrome {
+                Variant::Monochrome
+            } else {
+                variant
+            },
+        )
+    }
+
     /// Builds the scheme for `source` (0xRRGGBB).
     #[must_use]
     pub fn from_source(source: u32, dark: bool, variant: Variant) -> Self {
@@ -284,6 +359,58 @@ fn chroma(p: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn material_catalog_resolves_all_modes() {
+        assert_eq!(schemes().len(), 24);
+        for (name, modes) in schemes() {
+            for dark in [true, false] {
+                let t = Theme::resolve(0, dark, Variant::Neutral, name, true);
+                let key = if t.dark { "dark" } else { "light" };
+                assert_eq!(t.palette, modes[key]);
+                assert!(t.dark == dark || modes.len() == 1);
+            }
+        }
+        assert_eq!(
+            Theme::resolve(0, true, Variant::Neutral, "nord/medium", false)
+                .palette
+                .primary
+                .hex(),
+            "88c0d0"
+        );
+    }
+
+    #[test]
+    fn smart_scheme_threshold() {
+        let mut pixels = [0x888888; 101];
+        pixels[0] = 0xff0000;
+        assert!(achromatic(&pixels));
+        assert!(!achromatic(&pixels[..100]));
+        assert!(!achromatic(&[]));
+    }
+
+    #[test]
+    fn reference_dynamic_colors() {
+        // Stellaria's Material Color Utilities output for its fallback seed.
+        let expected = [
+            ("d4bbfc", "69548d", "211f24", "f2ecf4"),
+            ("d4bbff", "7b00fd", "221e28", "f4ebfa"),
+            ("76d7c6", "006b5e", "231e25", "f6eaf5"),
+            ("ccc3d5", "625c6b", "201f21", "f1edee"),
+            ("ffffff", "000000", "1f1f1f", "eeeeee"),
+            ("d4bbff", "653da7", "211e25", "f3ebf5"),
+            ("d4bbff", "653da7", "211e25", "f3ebf5"),
+            ("d4bbff", "6c4ea2", "1f1f1f", "eeeeee"),
+            ("9ecaff", "0061a3", "221e28", "f4ebfa"),
+        ];
+        for (v, (dp, lp, dc, lc)) in Variant::ALL.into_iter().zip(expected) {
+            for (dark, primary, container) in [(true, dp, dc), (false, lp, lc)] {
+                let p = Theme::resolve(0x7e57c2, dark, v, "", false).palette;
+                assert_eq!(p.primary.hex(), primary, "{v:?}");
+                assert_eq!(p.surface_container.hex(), container, "{v:?}");
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

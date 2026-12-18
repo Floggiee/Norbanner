@@ -195,6 +195,24 @@ section!(
     }
 );
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Design {
+    #[default]
+    Norbanner,
+    MaterialYou,
+}
+
+section!(MaterialYou {
+    theme: ThemeConfig = ThemeConfig {
+        source_color: "#7e57c2".into(),
+        ..ThemeConfig::default()
+    },
+    scheme: String = String::new(),
+    smart_scheme: bool = true,
+    mono: String = "Cascadia Mono".into(),
+});
+
 section!(Transparency {
     enabled: bool = false,
     /// Opacity of the frame and drawers.
@@ -219,6 +237,8 @@ section!(FontConfig {
 section!(
     /// Global looks.
     Appearance {
+        design: Design = Design::Norbanner,
+        material_you: MaterialYou = MaterialYou::default(),
         rounding: Scale = Scale::default(),
         spacing: Scale = Scale::default(),
         padding: Scale = Scale::default(),
@@ -322,6 +342,8 @@ section!(
         side: Side = Side::Left,
         /// Inner thickness of the bar in logical pixels.
         thickness: f32 = 44.0,
+        /// Shared size of app tiles in the hidden-icons tray and folder drawers.
+        drawer_icon_scale: f32 = 1.0,
         /// Its items gathered in the middle on a soft glass island (as a
         /// dock) instead of spread along the edge.
         centered: bool = false,
@@ -538,6 +560,11 @@ pub enum Performance {
 
 impl Appearance {
     #[must_use]
+    pub fn material(&self) -> bool {
+        self.design == Design::MaterialYou
+    }
+
+    #[must_use]
     pub fn performance(&self) -> Performance {
         match self.performance.as_str() {
             "max" => Performance::Max,
@@ -579,7 +606,7 @@ impl Appearance {
     /// the performance profile draws them plain.
     #[must_use]
     pub fn glass(&self) -> bool {
-        self.performance() != Performance::Max
+        !self.material() && self.performance() != Performance::Max
     }
 }
 
@@ -605,16 +632,17 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "clock",
         &[
             "digital", "analog", "stacked", "flip", "neon", "words", "rings", "dots", "orbit",
-            "gradient", "lcd", "outline",
+            "gradient", "lcd", "outline", "material",
         ],
     ),
     (
         "music",
         &[
             "crystal", "wave", "vinyl", "poster", "pill", "spectrum", "record", "front", "drip",
+            "material",
         ],
     ),
-    ("claude", &["summary", "chart"]),
+    ("claude", &["summary", "chart", "material"]),
     (
         "lyrics",
         &[
@@ -625,14 +653,20 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
             "neon",
             "typewriter",
             "lines",
+            "material",
         ],
     ),
-    ("calendar", &["month"]),
-    ("notes", &["paper", "list", "sticky", "terminal"]),
-    ("system", &["rings", "bars"]),
+    ("calendar", &["month", "material"]),
+    (
+        "notes",
+        &["paper", "list", "sticky", "terminal", "material"],
+    ),
+    ("system", &["rings", "bars", "material"]),
     (
         "visualizer",
-        &["bars", "wave", "circle", "fluid", "minimal", "pulse"],
+        &[
+            "bars", "wave", "circle", "fluid", "minimal", "pulse", "material",
+        ],
     ),
 ];
 
@@ -700,6 +734,9 @@ impl Widget {
 pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
     // Each style needs its own room: below it, its parts would overlap.
     match (kind, style) {
+        ("clock", "material") => (220., 220.),
+        ("music", "material") => (360., 190.),
+        ("lyrics", "material") => (300., 160.),
         ("clock", "analog") => (170.0, 170.0),
         ("clock", "stacked") => (160.0, 210.0),
         ("clock", "flip") => (250.0, 120.0),
@@ -726,6 +763,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("notes", _) => (190.0, 150.0),
         ("system", "bars") => (250.0, 160.0),
         ("system", _) => (270.0, 130.0),
+        ("claude", "material") => (320., 210.),
         ("claude", "chart") => (270.0, 200.0),
         ("claude", _) => (270.0, 160.0),
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
@@ -739,6 +777,10 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
 #[must_use]
 pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
     match (kind, style) {
+        ("clock", "material") => (300., 300.),
+        ("claude", "material") => (400., 230.),
+        ("music", "material") => (420., 220.),
+        ("lyrics", "material") => (480., 220.),
         ("clock", "analog") => (240.0, 240.0),
         ("clock", "stacked") => (220.0, 300.0),
         ("clock", "flip") => (380.0, 180.0),
@@ -911,6 +953,21 @@ section!(
 );
 
 impl Config {
+    /// Runtime view only. Keep the saved Norbanner appearance intact.
+    #[must_use]
+    pub fn for_shell(mut self) -> Self {
+        let a = &mut self.appearance;
+        if a.material() {
+            self.theme.clone_from(&a.material_you.theme);
+            a.transparency.enabled = false;
+            a.neon_frame = false;
+            a.font.family.sans = "Google Sans Flex".into();
+            a.font.family.mono.clone_from(&a.material_you.mono);
+            self.border.highlight = false;
+        }
+        self
+    }
+
     /// Whether the bar shows the keyboard language, and so the shell (not
     /// Windows) answers Win+Space.
     #[must_use]
@@ -946,8 +1003,14 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
+        self.bar.drawer_icon_scale = self.bar.drawer_icon_scale.clamp(0.75, 1.5);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
-        if !self.bar.status_icons.iter().any(|e| e.id == "notifications") {
+        if !self
+            .bar
+            .status_icons
+            .iter()
+            .any(|e| e.id == "notifications")
+        {
             self.bar.status_icons.push(Entry {
                 id: "notifications".into(),
                 enabled: true,
@@ -1227,6 +1290,27 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn material_design_does_not_replace_saved_appearance() -> serde_json::Result<()> {
+        let mut cfg: Config = serde_json::from_str(
+            r##"{"theme":{"sourceColor":"#abcdef"},"appearance":{"transparency":{"enabled":true},"neonFrame":true}}"##,
+        )?;
+        assert_eq!(cfg.clone().for_shell(), cfg);
+        let original = cfg.clone();
+        cfg.appearance.design = Design::MaterialYou;
+        let material = cfg.clone().for_shell();
+        assert!(!material.appearance.glass());
+        assert!(!material.appearance.neon());
+        assert!(!material.appearance.transparency.enabled);
+        assert_eq!(material.appearance.font.family.sans, "Google Sans Flex");
+        assert_eq!(material.theme.source_color, "#7e57c2");
+        let mut restarted: Config = serde_json::from_str(&serde_json::to_string(&cfg)?)?;
+        assert_eq!(restarted.clone().for_shell(), material);
+        restarted.appearance.design = Design::Norbanner;
+        assert_eq!(restarted.for_shell(), original);
+        Ok(())
+    }
+
+    #[test]
     fn apps_and_name_swap_both_ways() {
         let mut entries = super::Bar::default().entries;
         let ids = |e: &[super::Entry]| e.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
@@ -1278,6 +1362,7 @@ mod tests {
             WorkspaceIndicatorScope::Current
         );
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
+        assert_eq!(config.bar.drawer_icon_scale, 1.0);
         assert_eq!(config.bar.entries.len(), 12);
         assert_eq!(config.dashboard.sections.len(), 5);
         assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
@@ -1403,6 +1488,7 @@ mod tests {
         config.border.thickness = 500.0;
         config.bar.thickness = 10.0;
         config.bar.workspaces.app_icon_scale = 9.0;
+        config.bar.drawer_icon_scale = 9.0;
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
@@ -1415,6 +1501,7 @@ mod tests {
         assert_eq!(config.border.thickness, 60.0);
         assert_eq!(config.bar.thickness, 32.0);
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.5);
+        assert_eq!(config.bar.drawer_icon_scale, 1.5);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");

@@ -7,6 +7,7 @@ cbuffer Scene : register(b0)
     float4 inner;        // hole: x, y, w, h (physical pixels)
     float4 params;       // hole radius, smoothing, shadow size, shadow alpha
     float4 surfaceColor; // premultiplied
+    float4 cardColor;    // optional opaque tonal layer
     float4 shadowColor;  // straight rgb
     float4 counts;       // x: total blobs, y: outline width (px), z: connected blobs
     float4 glass;        // x: wallpaper behind (0/1), y: tint over it
@@ -113,6 +114,6 @@ float4 ps(VsOut i) : SV_Target
             opacity = blobRadii[f].y;
         }
     }
-    float4 card = shadeSurface(nearest, surface) * opacity;
+    float4 card = shadeSurface(nearest, cardColor.a > 0.0 ? cardColor : surface) * opacity;
     return card + frame * (1.0 - card.a);
 }

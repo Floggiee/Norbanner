@@ -44,7 +44,8 @@ Caelestia's design, not its code.
   sleep, restart, shut down. Arithmetic shows its result as you type. The home
   page's automatic app folders can be hidden to fit more pinned apps while
   keeping the A–Z list button. Settings also offers a search-first layout that
-  shows starred apps at home and switches to filtered results when you type.
+  shows up to 15 starred apps before scrolling. Short screens fit fewer rows.
+  The search result limit applies when you type.
 - **Pinned apps.** Right-click an app on the bar to pin it, then reorder pins
   in Settings → Bar. Pins stay in a fixed position as you switch desktops;
   choose whether running apps are grouped by desktop, limited to the current
@@ -96,8 +97,10 @@ front of the wallpaper. Turn it on in Settings → Panels → *Desktop*.
   while a full-screen app is in front.
 - **Widgets.** Clock (digital, analog, stacked), music (crystal, wave,
   vinyl, poster, pill, with shuffle, repeat and the cover's colours),
-  lyrics, calendar, notes, system meters and your Claude Code usage (read
-  locally from `~/.claude`, nothing is sent).
+  lyrics, calendar, notes, system meters, audio visualizer and Claude Code
+  usage (read locally from `~/.claude`). All eight types offer a **Material You**
+  style in the desktop editor. New widgets use it when the Material You design
+  is active. Switching designs preserves each saved widget's style.
 - **Beautiful lyrics.** Synced lyrics that glide like Apple Music: each word
   fills with light as it is sung, the lines around blur, three dots breathe
   through pauses. Also in the island and six more styles (karaoke, pop, wave,
@@ -184,7 +187,7 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-theme` | Material You colour schemes |
 | `crates/norbanner-config` | `shell.json` schema and persistence |
 | `crates/norbanner-shell` | Windows services |
-| `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
+| `assets/fonts` | Google Sans Flex, Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
 | `norbanner` | Website |
 
 ## Privacy
@@ -214,7 +217,13 @@ Norbanner was built from two open-source projects:
 - **[Caelestia](https://github.com/caelestia-dots/shell)** by soramane and
   contributors: the design Norbanner follows.
 
-Fonts: [Rubik](https://fonts.google.com/specimen/Rubik)
+The optional **Material You** design follows [Stellaria for Windows](https://github.com/SMIDR76/stellaria-windows).
+Its 24 fixed palettes use the color role values from Stellaria’s `pack/schemes.json`.
+Switch designs under **Settings → Appearance → Design** and choose colors in **Wallpaper & style**. The original theme stays saved separately. Both designs share bar thickness, frame width, text scale, padding, spacing, rounding and dashboard scale. Material You uses the shared text scale even if an older configuration contains a separate Material You font scale.
+
+Material You uses Stellaria’s seven shapes for animated accents. Performance indicators change shape at 40% and 80% usage. Set animation speed to zero to disable motion.
+
+Fonts: [Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex) (OFL), [Rubik](https://fonts.google.com/specimen/Rubik)
 (OFL), [Material Symbols](https://fonts.google.com/icons) (Apache 2.0) and
 Faith Collapsing by nihilschiz (free, not for sale; its terms are in
 `assets/fonts/FaithCollapsing-READ-ME.txt`).

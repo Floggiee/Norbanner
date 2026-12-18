@@ -7,6 +7,7 @@
 //! digits; and a battery drawn as a capsule of liquid. Everything takes its
 //! colours from the Material You scheme.
 
+use crate::modules::material::Slot;
 use std::time::Instant;
 
 use norbanner_core::{
@@ -104,11 +105,6 @@ impl BarState {
     }
 }
 
-/// The bar's full width for these tokens and border.
-pub fn width(ui_inner: f32, border: f32, padding_small: f32) -> f32 {
-    ui_inner + padding_small.max(border) * 2.0
-}
-
 enum Entry {
     Logo,
     Workspaces,
@@ -176,7 +172,14 @@ impl Fit {
 
 /// The two accent colours every gradient runs between.
 fn accents(ui: &Ui) -> (Color, Color) {
-    (ui.pal.primary, ui.pal.tertiary)
+    (
+        ui.pal.primary,
+        if ui.t.material {
+            ui.pal.primary
+        } else {
+            ui.pal.tertiary
+        },
+    )
 }
 
 /// The bar's long axis: vertical on the left and right edges, horizontal on
@@ -210,7 +213,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         let style = TextStyle::new(t.font.normal).weight(600.0);
         let (w, _) = ui.p.measure(&active_label(ui), style);
         // A little slack: text laid out at exactly its width gets ellipsised.
-        w + 6.0
+        w + if t.material { 30.0 } else { 6.0 }
     };
     let has_active = entries.iter().any(|e| matches!(e, Entry::ActiveWindow));
     let vertical = matches!(along, Along::Vertical);
@@ -220,7 +223,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         0.0
     };
     let spacing = t.spacing.medium;
-    let v_padding = t.padding.large;
+    let v_padding = if t.material {
+        t.spacing.medium
+    } else {
+        t.padding.large
+    };
     let centered = ui.config.bar.centered;
     let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
         music_length(ui, vertical)
@@ -238,7 +245,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Desktops => Some(desktops_height(ui)),
-                Entry::Tray => Some(inner * 0.6),
+                Entry::Tray => Some(if t.material { inner } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui, along)),
@@ -345,7 +352,10 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.battery = None;
     state.notifications = None;
     state.power = None;
-    if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
+    if let Some(first) = (centered && !t.material)
+        .then(|| slots.iter().flatten().next())
+        .flatten()
+    {
         // The items in the middle, on a soft glass island.
         let used = layout::needed(&items, spacing);
         let pad = t.padding.large;
@@ -358,6 +368,9 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     for (entry, slot) in entries.iter().zip(&slots) {
         let Some(slot) = *slot else { continue };
         let rect = along.rect(slot, (cross, inner));
+        if t.material && matches!(entry, Entry::Tray | Entry::Clock | Entry::ActiveWindow) {
+            ui.p.rect(rect, t.full, ui.layer);
+        }
         match entry {
             Entry::Logo => logo(ui, rect),
             Entry::Workspaces => workspaces(ui, rect, state, fit, along, desktop_switched),
@@ -739,6 +752,16 @@ fn folders_length(ui: &Ui) -> f32 {
 
 /// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
 fn desktop_metrics(t: &crate::tokens::Tokens, count: usize) -> (f32, f32, f32, f32, bool) {
+    if t.material {
+        let unit = t.icon.small / 24.0;
+        return (
+            12.0 * unit,
+            22.0 * unit,
+            6.0 * unit,
+            16.0 * unit,
+            count < 20,
+        );
+    }
     let dot = (t.icon.small * 0.42).clamp(6.0, 10.0);
     let active_len = dot * 2.8;
     let gap = t.spacing.extra_small.max(4.0);
@@ -806,7 +829,20 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             .get(i)
             .is_some_and(|apps| apps.iter().any(|app| !app.windows.is_empty()));
         let center = pos + hit_len / 2.0;
-        let dot_rect = along.rect((center - dot / 2.0, dot), (cross_mid - dot / 2.0, dot));
+        let hover = if t.material {
+            ui.material_value(Slot::Desktop(i), hovered, Curve::ExpressiveDefaultSpatial)
+        } else {
+            0.0
+        };
+        let diameter = if t.material {
+            dot * (2.0 + hover) / 3.0
+        } else {
+            dot
+        };
+        let dot_rect = along.rect(
+            (center - diameter / 2.0, diameter),
+            (cross_mid - diameter / 2.0, diameter),
+        );
         let covered =
             ((active_len + dot) / 2.0 - (center - active_center).abs()).clamp(0.0, dot) / dot;
         let base_alpha = if hovered {
@@ -819,12 +855,18 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         ui.p.rect(
             dot_rect,
             dot / 2.0,
-            pal.on_surface_variant
-                .with_alpha(base_alpha * (1.0 - covered)),
+            if t.material {
+                pal.outline_variant
+                    .mix(pal.on_surface, hover.clamp(0.0, 1.0))
+                    .with_alpha(1.0 - covered)
+            } else {
+                pal.on_surface_variant
+                    .with_alpha(base_alpha * (1.0 - covered))
+            },
         );
         pos += hit_len;
     }
-    if ui.hovered(pill) {
+    if !t.material && ui.hovered(pill) {
         ui.p.glow(pill, dot / 2.0, a.with_alpha(0.45), 6.0);
     }
     ui.p.rect_gradient(pill, dot / 2.0, a, b);
@@ -868,39 +910,16 @@ fn taskbar_app_opacity(dim_inactive: bool, has_windows: bool, is_front: bool, he
     }
 }
 
-fn app_open_on_desktop(
-    app_id: &str,
-    desktop_apps: &[Vec<crate::state::DesktopApp>],
-    desktop: usize,
-) -> bool {
-    desktop_apps.get(desktop).is_some_and(|apps| {
-        apps.iter()
-            .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
-    })
-}
-
-fn app_open_anywhere(app_id: &str, desktop_apps: &[Vec<crate::state::DesktopApp>]) -> bool {
-    desktop_apps
-        .iter()
-        .flatten()
-        .any(|app| app.app_id.eq_ignore_ascii_case(app_id) && !app.windows.is_empty())
-}
-
+// Pin resolution already prefers the current desktop and matches shortcut
+// aliases. The tile ID can differ from every tracked window ID.
 fn show_open_app_indicator(
-    app_id: &str,
-    desktop_apps: &[Vec<crate::state::DesktopApp>],
+    app: &crate::state::DesktopApp,
     current: usize,
     tile_desktop: usize,
-    pinned: bool,
     scope: norbanner_config::WorkspaceIndicatorScope,
 ) -> bool {
-    match scope {
-        norbanner_config::WorkspaceIndicatorScope::Current => {
-            (pinned || tile_desktop == current)
-                && app_open_on_desktop(app_id, desktop_apps, current)
-        }
-        norbanner_config::WorkspaceIndicatorScope::All => app_open_anywhere(app_id, desktop_apps),
-    }
+    !app.windows.is_empty()
+        && (tile_desktop == current || scope == norbanner_config::WorkspaceIndicatorScope::All)
 }
 
 fn workspaces(
@@ -916,7 +935,15 @@ fn workspaces(
     let (a, b) = accents(ui);
     let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
-    ui.p.rect(rect, t.rounding.medium.min(rect.w / 2.0), ui.layer);
+    ui.p.rect(
+        rect,
+        if t.material {
+            t.full
+        } else {
+            t.rounding.medium.min(rect.w / 2.0)
+        },
+        ui.layer,
+    );
     if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
     }
@@ -1053,11 +1080,9 @@ fn workspaces(
         }
         if ui.config.bar.workspaces.show_open_indicators
             && show_open_app_indicator(
-                &app.app_id,
-                &ui.state.desktop_apps,
+                &app,
                 current,
                 i,
-                app.pinned,
                 ui.config.bar.workspaces.open_indicator_scope,
             )
         {
@@ -1095,12 +1120,20 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             state.add_folder = Some(tile);
             ui.button(tile, side * 0.24, pal.on_surface, Action::NewFolder);
             let (x, y) = tile.center();
-            ui.p.outline(
-                tile.inset(side * 0.14),
-                side * 0.2,
-                1.2,
-                pal.outline.with_alpha(0.6),
-            );
+            if ui.t.material {
+                ui.p.rect(
+                    tile.inset(side * 0.14),
+                    side * 0.24,
+                    pal.surface_container_highest,
+                );
+            } else {
+                ui.p.outline(
+                    tile.inset(side * 0.14),
+                    side * 0.2,
+                    1.2,
+                    pal.outline.with_alpha(0.6),
+                );
+            }
             ui.p.icon(
                 crate::icons::ADD,
                 x,
@@ -1197,7 +1230,8 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     let label = active_label(ui);
     let style = TextStyle::new(t.font.normal).weight(600.0);
     let (text_w, _) = ui.p.measure(&label, style);
-    let shown = (text_w + 6.0).min(along.span(rect).1);
+    let padding = if t.material { 24.0 } else { 0.0 };
+    let shown = (text_w + 6.0).min(along.span(rect).1 - padding);
     if shown < 20.0 {
         return;
     }
@@ -1307,14 +1341,20 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
             .trim_end_matches('.')
             .to_uppercase();
         let short: String = day.chars().take(3).collect();
-        let style = TextStyle::new(t.font.small * 0.85).weight(700.0).center();
+        let style = TextStyle::new(t.font.small * 0.85)
+            .weight(700.0)
+            .center()
+            .clock(t.material);
         let (tw, _) = ui.p.measure(&short, style);
         ui.p.text(&short, segment(&mut pos, fit_len(tw, h)), style, b);
     }
     if c.show_date {
         let h = t.font.normal * 1.4;
         let date = clock.day.to_string();
-        let style = TextStyle::new(t.font.normal).weight(500.0).center();
+        let style = TextStyle::new(t.font.normal)
+            .weight(500.0)
+            .center()
+            .clock(t.material);
         let (tw, _) = ui.p.measure(&date, style);
         ui.p.text(
             &date,
@@ -1326,9 +1366,12 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
     // Big gradient hours over light minutes, with two dots between.
     let line = digit_line(&t);
     let twelve = ui.config.services.use_twelve_hour_clock;
-    let size = t.font.large * 1.0;
+    let size = t.font.large;
     let hours = clock.hour_text(twelve);
-    let style = TextStyle::new(size).weight(800.0).center();
+    let style = TextStyle::new(size)
+        .weight(800.0)
+        .center()
+        .clock(t.material);
     let (tw, _) = ui.p.measure(&hours, style);
     ui.p.text_gradient(&hours, segment(&mut pos, fit_len(tw, line)), style, a, b);
     let dots = segment(&mut pos, t.spacing.extra_small);
@@ -1346,7 +1389,10 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
         }
     }
     let minutes = format!("{:02}", clock.minute);
-    let style = TextStyle::new(size).weight(300.0).center();
+    let style = TextStyle::new(size)
+        .weight(300.0)
+        .center()
+        .clock(t.material);
     let (tw, _) = ui.p.measure(&minutes, style);
     ui.p.text(
         &minutes,
@@ -1356,7 +1402,7 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
     );
     if c.show_seconds {
         let seconds = format!("{:02}", clock.second);
-        let style = TextStyle::new(t.font.normal).center();
+        let style = TextStyle::new(t.font.normal).center().clock(t.material);
         let (tw, _) = ui.p.measure(&seconds, style);
         ui.p.text(
             &seconds,
@@ -1566,7 +1612,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let (a, _) = accents(ui);
     ui.p.rect(rect, t.full, ui.layer);
     let mut pos = along.span(rect).0 + t.padding.medium;
-    for status in statuses(ui) {
+    for (index, status) in statuses(ui).into_iter().enumerate() {
         let len = status_row(&t, status, along);
         let (cell, cx, cy) = match along {
             Along::Vertical => (
@@ -1580,6 +1626,23 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 rect.center().1,
             ),
         };
+        let hover = if t.material && !matches!(status, Status::Battery) {
+            let hover = ui.material_value(
+                Slot::Status(index),
+                ui.hovered(cell),
+                Curve::ExpressiveFastEffects,
+            );
+            if hover > 0.0 && !matches!(status, Status::Notifications) {
+                let radius = t.icon.small * 0.62;
+                ui.p.circle(cx, cy, radius, pal.on_surface.with_alpha(0.08 * hover));
+            }
+            hover
+        } else {
+            0.0
+        };
+        if hover > 0.0 {
+            ui.p.push_scale(1.0 + 0.08 * hover, cx, cy);
+        }
         match status {
             Status::Lock => {
                 ui.p.icon(icons::KEYBOARD_CAPSLOCK, cx, cy, t.icon.small, 1.0, a);
@@ -1643,6 +1706,9 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 crate::notifications::bell(ui, cell);
             }
         }
+        if hover > 0.0 {
+            ui.p.pop_transform();
+        }
         pos += len;
     }
 }
@@ -1681,6 +1747,16 @@ pub fn pulsing_avatar(
 ) {
     let side = shape.w;
     let (cx, cy) = shape.center();
+    if ui.t.material {
+        ui.p.image(
+            crate::state::image_key("avatar"),
+            picture,
+            shape,
+            side / 2.0,
+        );
+        ui.state_layer(shape, side / 2.0, ui.pal.on_surface);
+        return;
+    }
     let beat = heartbeat();
     // The ripple of the strong beat, growing out of the ring and fading.
     let phase = avatar_time() % HEARTBEAT;
@@ -1728,6 +1804,19 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     let (cx, cy) = shape.center();
     if let Some(picture) = ui.state.avatar.clone() {
         pulsing_avatar(ui, shape, &picture, (a, b), hovered);
+        return;
+    }
+    if ui.t.material {
+        ui.p.circle(cx, cy, side / 2.0, pal.error_container);
+        ui.state_layer(shape, side / 2.0, pal.on_error_container);
+        ui.p.icon(
+            icons::POWER_SETTINGS_NEW,
+            cx,
+            cy,
+            ui.t.icon.medium,
+            0.0,
+            pal.on_error_container,
+        );
         return;
     }
     // A gradient ring around a dark well; under the pointer the well turns
@@ -1850,44 +1939,16 @@ mod tests {
 
     #[test]
     fn open_indicator_scope_selects_current_or_all_workspaces() {
-        let desktops = vec![vec![app("editor", false)], vec![app("browser", false)]];
-        assert!(show_open_app_indicator(
-            "editor",
-            &desktops,
-            0,
-            0,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
-        assert!(!show_open_app_indicator(
-            "browser",
-            &desktops,
-            0,
-            1,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
-        assert!(show_open_app_indicator(
-            "browser",
-            &desktops,
-            0,
-            1,
-            false,
-            norbanner_config::WorkspaceIndicatorScope::All,
-        ));
-    }
-
-    #[test]
-    fn pinned_open_indicator_checks_current_desktop_independently_of_pin_position() {
-        let desktops = vec![vec![app("editor", false)], vec![]];
-        assert!(show_open_app_indicator(
-            "editor",
-            &desktops,
-            0,
-            1,
-            true,
-            norbanner_config::WorkspaceIndicatorScope::Current,
-        ));
+        use norbanner_config::WorkspaceIndicatorScope::{All, Current};
+        for pinned in [false, true] {
+            let mut tile = app("shortcut-alias", pinned);
+            tile.windows = vec![42, 43];
+            assert!(show_open_app_indicator(&tile, 1, 1, Current));
+            assert!(!show_open_app_indicator(&tile, 0, 1, Current));
+            assert!(show_open_app_indicator(&tile, 0, 1, All));
+            tile.windows.clear();
+            assert!(!show_open_app_indicator(&tile, 1, 1, All));
+        }
     }
 
     #[test]

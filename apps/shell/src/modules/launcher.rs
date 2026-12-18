@@ -3,6 +3,7 @@
 //! colour variant, light/dark, session actions); arithmetic shows its
 //! result live.
 
+use crate::modules::material::{Shape, Slot};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -768,7 +769,10 @@ fn commands(
                 .map(|v| Item {
                     kind: Kind::Run(Action::SetVariant(v.id().to_string())),
                     title: v.id().to_string(),
-                    subtitle: if config.theme.variant == v.id() {
+                    subtitle: if config.theme.variant == v.id()
+                        && (!config.appearance.material()
+                            || config.appearance.material_you.scheme.is_empty())
+                    {
                         "✓".into()
                     } else {
                         String::new()
@@ -955,6 +959,9 @@ fn commands(
     let mut ranked: Vec<(i32, Item)> = all
         .into_iter()
         .filter_map(|(id, group, mut item)| {
+            if config.appearance.material() && id == "neon" {
+                return None;
+            }
             let by_name = fuzzy::score(&query, &fuzzy::fold(&item.title));
             let by_id = fuzzy::score(&query, id);
             item.tag = id;
@@ -1050,6 +1057,41 @@ struct Metrics {
     header: f32,
 }
 
+pub const PIN_ROWS: usize = 15;
+
+fn typebar_layout(
+    t: &crate::tokens::Tokens,
+    config: &Config,
+    home: bool,
+    height: f32,
+) -> (usize, f32) {
+    let count = if home {
+        PIN_ROWS
+    } else {
+        config.launcher.max_shown.max(1) as usize
+    };
+    let d = t.bar_inner / 44.0;
+    // Padding, search field, gap, optional heading and bottom strip.
+    let chrome = 2.0 * 22.0 + 42.0 + 8.0 + if home { 34.0 } else { 0.0 } + 60.0;
+    let room = (height - chrome * d).max(1.0);
+    let min_row = (36.0 * t.panel_unit / 14.0).max(t.font.smaller * 1.6);
+    let rows = count.min((room / min_row).floor() as usize).max(1);
+    (rows, (room / rows as f32).min((44.0 * d).max(min_row)))
+}
+
+pub fn visible_rows(config: &Config, home: bool, scale: f32, height: f32) -> usize {
+    if config.launcher.design != LauncherDesign::Typebar {
+        return config.launcher.max_shown.max(1) as usize;
+    }
+    typebar_layout(
+        &crate::tokens::Tokens::for_scale(config, scale),
+        config,
+        home,
+        height,
+    )
+    .0
+}
+
 fn metrics(ui: &Ctx) -> Metrics {
     let d = ui.t.bar_inner / 44.0;
     let pad = 22.0 * d;
@@ -1067,8 +1109,10 @@ fn metrics(ui: &Ctx) -> Metrics {
             + search
             + 8.0 * d
             + title
-            + header
-            + row * ui.config.launcher.max_shown as f32
+            + row
+                .max(36.0 * ui.t.panel_unit / 14.0)
+                .max(ui.t.font.smaller * 1.6)
+                * PIN_ROWS.max(ui.config.launcher.max_shown as usize) as f32
             + strip
     } else {
         pad + search
@@ -1114,7 +1158,7 @@ pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
     let pal = *ui.pal;
     let m = metrics(&ui.ctx());
     let strip_y = content.bottom() - m.strip;
-    if strip_y > blob.rect.y {
+    if !ui.t.material && strip_y > blob.rect.y {
         ui.p.rect(
             Rect::new(blob.rect.x, strip_y, blob.rect.w, 1.0),
             0.0,
@@ -1125,7 +1169,10 @@ pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     let ctx = ui.ctx();
-    let m = metrics(&ctx);
+    let mut m = metrics(&ctx);
+    if ui.config.launcher.design == LauncherDesign::Typebar {
+        m.row = typebar_layout(ui.t, ui.config, launcher.home, rect.h).1;
+    }
     let inner = Rect::new(
         rect.x + m.pad,
         rect.y + m.pad,
@@ -1247,7 +1294,9 @@ fn status(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     ui.p.opacity = before * alpha;
     ui.p.glow(pill, h / 2.0, pal.shadow.with_alpha(0.35), 10.0);
     ui.p.rect(pill, h / 2.0, pal.surface_container_high);
-    ui.p.outline(pill, h / 2.0, 1.0, colour.with_alpha(0.45));
+    if !ui.t.material {
+        ui.p.outline(pill, h / 2.0, 1.0, colour.with_alpha(0.45));
+    }
     let (icx, cy) = (pill.x + h * 0.62, pill.y + h / 2.0);
     match glyph {
         Some(glyph) => ui.p.icon(glyph, icx, cy, h * 0.55, 1.0, colour),
@@ -1527,12 +1576,7 @@ fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
     let pal = *ui.pal;
     // A 1920-pixel-wide screen shrunk to the card.
     let k = r.w / 1920.0;
-    let bar = (crate::modules::bar::width(
-        ui.t.bar_inner,
-        ui.config.border.thickness,
-        ui.t.padding.small,
-    ) * k)
-        .max(4.0 * scale);
+    let bar = (ui.t.bar_width(ui.config.border.thickness) * k).max(4.0 * scale);
     let frame = (ui.config.border.thickness * k).max(1.5 * scale);
     let glass = pal.surface.with_alpha(0.72);
     let inner = match ui.config.bar.side {
@@ -1599,7 +1643,9 @@ fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
         };
         ui.p.circle(x, y, dot / 2.0, pal.on_surface.with_alpha(0.55));
     }
-    ui.p.outline(r, radius, 1.0, pal.on_surface.with_alpha(0.12));
+    if !ui.t.material {
+        ui.p.outline(r, radius, 1.0, pal.on_surface.with_alpha(0.12));
+    }
 }
 
 /// A small label in the top-right corner of a picture.
@@ -1986,8 +2032,13 @@ fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) 
     ui.p.clip(area);
     let mut y = area.y;
     let mut index = launcher.first.min(launcher.items.len());
+    let limit = if launcher.home {
+        PIN_ROWS
+    } else {
+        ui.config.launcher.max_shown as usize
+    };
     while let Some(item) = launcher.items.get(index) {
-        if y + m.row > area.bottom() {
+        if index - launcher.first >= limit || y + m.row > area.bottom() + 0.01 {
             break;
         }
         typebar_row(
@@ -2007,7 +2058,7 @@ fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) 
 fn star_button(ui: &mut Ui, rect: Rect, scale: f32, filled: bool, color: Color, action: Action) {
     ui.button(rect, rect.w.min(rect.h) / 2.0, color, action);
     let (cx, cy) = rect.center();
-    let outer_radius = 8.5 * scale;
+    let outer_radius = (8.5 * scale).min(rect.h * 0.4);
     let points: [(f32, f32); 11] = std::array::from_fn(|index| {
         let point = index % 10;
         let angle = -std::f32::consts::FRAC_PI_2 + point as f32 * std::f32::consts::PI / 5.0;
@@ -2031,7 +2082,7 @@ fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, s
         return;
     };
     let palette = *ui.pal;
-    let button_side = 32.0 * m.d;
+    let button_side = (32.0 * m.d).min(row.h);
     let star_rect = Rect::new(
         row.right() - button_side,
         row.y + (row.h - button_side) / 2.0,
@@ -2068,12 +2119,55 @@ fn search_field(ui: &mut Ui, search: Rect, launcher: &LauncherState) {
     ui.p.rect(
         search,
         search.h / 2.0,
-        pal.surface_container_highest.with_alpha(0.8),
+        if t.material {
+            pal.surface_container
+        } else {
+            pal.surface_container_highest.with_alpha(0.8)
+        },
     );
     let icon_x = search.x + t.padding.large + t.icon.small / 2.0;
     let (_, cy) = search.center();
-    ui.p.icon(icons::SEARCH, icon_x, cy, t.icon.small, 0.0, a);
-    let text_x = icon_x + t.icon.small / 2.0 + t.spacing.medium;
+    let text_x = if t.material {
+        let art = search.h * 0.9;
+        ui.mark(
+            Slot::SearchArt,
+            Shape::Burst,
+            Rect::new(
+                search.right() - art - search.h * 0.14,
+                cy - art / 2.0,
+                art,
+                art,
+            ),
+            a.with_alpha(0.10),
+            60.0,
+        );
+        let shape = if launcher.slider || launcher.is_wallpaper_gallery() {
+            Shape::Flower
+        } else if launcher.query.starts_with(">variant") {
+            Shape::Burst
+        } else if launcher.query.starts_with('>') {
+            Shape::Cookie4
+        } else if launcher.query.is_empty() {
+            Shape::Cookie9
+        } else {
+            Shape::Sunny
+        };
+        let side = search.h * 0.82;
+        let mark = Rect::new(search.x + search.h * 0.09, cy - side / 2.0, side, side);
+        ui.mark(Slot::Launcher, shape, mark, a, 40.0);
+        ui.p.icon(
+            icons::SEARCH,
+            mark.center().0,
+            cy,
+            side * 0.55,
+            0.0,
+            pal.on_primary,
+        );
+        mark.right() + t.spacing.medium
+    } else {
+        ui.p.icon(icons::SEARCH, icon_x, cy, t.icon.small, 0.0, a);
+        icon_x + t.icon.small / 2.0 + t.spacing.medium
+    };
     let text_rect = Rect::new(
         text_x,
         search.y,
@@ -2106,13 +2200,18 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     let t = *ui.t;
     let pal = *ui.pal;
     let hovered = ui.hovered(r);
-    if selected {
+    if t.material {
+        if selected {
+            ui.p.rect(r, t.rounding.medium, pal.secondary_container);
+        }
+        ui.state_layer(r, t.rounding.medium, pal.on_surface);
+    } else if selected {
         ui.p.rect(r, t.rounding.small, pal.primary.with_alpha(0.16));
     } else if hovered {
         ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.07));
     }
     ui.click(r, action);
-    let side = 28.0 * m.d;
+    let side = (28.0 * m.d).min(r.h * 0.85);
     let icon = Rect::new(r.x + 8.0 * m.d, r.y + (r.h - side) / 2.0, side, side);
     let mut right = r.right() - 6.0 * m.d;
     if item.tag.is_empty() {
@@ -2652,5 +2751,51 @@ mod tests {
         assert!(launcher.home);
         assert!(!launcher.slider);
         assert!(launcher.thumbs.is_empty());
+    }
+    #[test]
+    fn typebar_scroll_stops_at_last_complete_page() {
+        let mut c = Config::default();
+        c.launcher.design = LauncherDesign::Typebar;
+        for count in [0usize, 15, 16, 18] {
+            let apps: Vec<_> = (0..count)
+                .map(|i| App {
+                    id: i.to_string(),
+                    name: i.to_string(),
+                    search: i.to_string(),
+                })
+                .collect();
+            c.launcher.pins = apps.iter().map(|app| app.id.clone()).collect();
+            let mut l = LauncherState {
+                usage_loaded: true,
+                ..Default::default()
+            };
+            l.refresh(&apps, &c);
+            assert_eq!(l.items.len(), count);
+            l.move_selection(14, PIN_ROWS);
+            assert_eq!(l.first, 0);
+            l.move_selection(10, PIN_ROWS);
+            assert_eq!(l.first, count.saturating_sub(PIN_ROWS));
+            l.scroll(-20, PIN_ROWS);
+            assert_eq!(l.first, 0);
+            l.scroll(20, PIN_ROWS);
+            assert_eq!(l.first, count.saturating_sub(PIN_ROWS));
+        }
+    }
+
+    #[test]
+    fn typebar_capacity_respects_screen_and_search_limit() {
+        let mut c = Config::default();
+        c.bar.thickness = 70.;
+        c.launcher.design = LauncherDesign::Typebar;
+        c.launcher.max_shown = 10;
+        for design in [
+            norbanner_config::Design::default(),
+            norbanner_config::Design::MaterialYou,
+        ] {
+            c.appearance.design = design;
+            assert_eq!(visible_rows(&c, true, 1., 1080.), 15);
+            assert_eq!(visible_rows(&c, false, 1., 1080.), 10);
+            assert!(visible_rows(&c, true, 1., 720.) < 15);
+        }
     }
 }

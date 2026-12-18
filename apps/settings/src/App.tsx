@@ -1,3 +1,4 @@
+import schemes from "../../../assets/material-schemes.json";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -66,6 +67,13 @@ function FontRow({ label, value, onChange }: { label: string; value: string; onC
 type ChangeConfig = (patch: Patch<Config>) => void;
 
 /** The switches people reach for most, one click from the top of the app. */
+function schemeLabel(id: string) {
+  const [family, flavour] = id.split("/");
+  const names: Record<string, string> = { darkgreen: "Dark Green", onedark: "One Dark", rosepine: "Rosé Pine", tokyonight: "Tokyo Night", frappe: "Frappé" };
+  const display = (key: string) => names[key] ?? key[0].toUpperCase() + key.slice(1);
+  return [display(family), ...(["default", "medium"].includes(flavour) ? [] : [display(flavour)])].join(" ");
+}
+
 function QuickActions({ t, config, change }: { t: Texts; config: Config; change: ChangeConfig }) {
   const mode = config.theme.mode;
   const dark = mode === "dark";
@@ -93,7 +101,7 @@ function QuickActions({ t, config, change }: { t: Texts; config: Config; change:
     },
   ];
   return <div className="quick-actions">
-    {actions.map((action) => <button key={action.key} type="button" className="quick-action"
+    {actions.filter(a => config.appearance.design !== "materialYou" || !["neon", "transparency"].includes(a.key)).map((action) => <button key={action.key} type="button" className="quick-action"
       data-active={action.active} aria-pressed={action.active} onClick={action.onClick}>
       <span className="quick-action-icon"><Glyph name={action.icon} size={19} /></span>
       <span className="quick-action-text">
@@ -127,6 +135,29 @@ function NavIcon({ section }: { section: Section }) {
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="8" r=".8" /></>,
   };
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[section]}</svg>;
+}
+
+// Equal sample counts let the SVG path interpolate between all seven silhouettes.
+function polarPath(lobes: number, amplitude: number) {
+  const points = Array.from({ length: 240 }, (_, i) => {
+    const a = i * Math.PI / 120;
+    const r = 50 * (1 + amplitude * Math.sin(lobes * a)) / (1 + amplitude);
+    return [(50 + r * Math.cos(a)).toFixed(2), (50 + r * Math.sin(a)).toFixed(2)].join(",");
+  });
+  return "M" + points.join("L") + "Z";
+}
+
+const marks: Record<Section, string> = {
+  style: polarPath(5, .16), bar: polarPath(6, .05), panels: polarPath(9, .07),
+  look: polarPath(10, .11), performance: polarPath(8, .075),
+  general: polarPath(4, .12), about: polarPath(2, .08),
+};
+
+function SectionMark({ section }: { section: Section }) {
+  return <div className="section-mark" aria-hidden="true">
+    <svg viewBox="0 0 100 100"><path d={marks[section]} /></svg>
+    <NavIcon section={section} />
+  </div>;
 }
 
 function sectionLabel(t: Texts, section: Section): string {
@@ -166,7 +197,9 @@ function lyricsAnimationLabel(t: Texts, value: LyricsAnimation): string {
 const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
 
 export function App() {
-  const [config, setConfigState] = useState<Config | null>(null);
+  const [savedConfig, setConfigState] = useState<Config | null>(null);
+  const material = savedConfig?.appearance.design === "materialYou" ? savedConfig.appearance.materialYou : undefined;
+  const config = material && savedConfig ? { ...savedConfig, theme: material.theme } : savedConfig;
   const [palette, setPalette] = useState<Palette | null>(null);
   const [autostart, setAutostartState] = useState<boolean | undefined>(undefined);
   const [barPins, setBarPins] = useState<BarPin[] | null>(null);
@@ -240,9 +273,9 @@ export function App() {
   useEffect(() => {
     if (!theme) return;
     let alive = true;
-    schemePreview(theme).then((p) => { if (alive) setPalette(p); }).catch(() => {});
+    schemePreview(theme, material).then((p) => { if (alive) setPalette(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, wallpaper]);
+  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, material?.scheme, material?.smartScheme, wallpaper]);
 
   const checkForUpdate = useCallback(() => {
     setChecking("checking");
@@ -311,6 +344,11 @@ export function App() {
 
   /** Applies a change at once and saves it shortly after (sliders send bursts). */
   const change = useCallback((patch: Patch<Config>) => {
+    if (material && patch.theme) {
+      const { theme, ...rest } = patch;
+      const dynamic = theme.variant !== undefined || theme.source !== undefined || theme.sourceColor !== undefined;
+      patch = { ...rest, appearance: { ...rest.appearance, materialYou: { theme, ...(dynamic ? { scheme: "" } : {}) } } };
+    }
     setConfigState((current) => current && merge(current, patch));
     pending.current = merge(pending.current as Config, patch) as Patch<Config>;
     window.clearTimeout(timer.current);
@@ -327,7 +365,7 @@ export function App() {
         }
       });
     }, 140);
-  }, [t]);
+  }, [t, material]);
 
   const jumpTo = useCallback((next: Section, target?: string) => {
     setSearchOpen(false);
@@ -378,6 +416,7 @@ export function App() {
   // Everything the search can jump to. Keywords carry both English and
   // Spanish names so a query still finds the setting in either language.
   const searchEntries: SearchEntry[] = [
+    { section: "look", label: t.design, target: "design", keywords: "design material you norbanner stellaria palette" },
     { section: "style", label: t.quickActions, target: "quick-actions", keywords: "quick actions accesos rapidos atajos" },
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
@@ -389,6 +428,7 @@ export function App() {
     { section: "style", label: t.resetThemeColour, target: "theme-colour", keywords: "reset colour color restablecer tema" },
     { section: "bar", label: t.barPersistent, hint: t.barPersistentHint, target: "bar-position", keywords: "bar persistent siempre visible" },
     { section: "bar", label: t.barSide, target: "bar-position", keywords: "bar side position izquierda derecha arriba abajo" },
+    { section: "bar", label: t.drawerIconSize, target: "bar-position", keywords: "tray hidden icons folder drawer size" },
     { section: "bar", label: t.barThickness, target: "bar-position", keywords: "bar thickness width left bar thicker grosor ancho barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
@@ -507,14 +547,28 @@ export function App() {
     return 1;
   };
   const searchResults = tokens.length === 0 ? [] : searchEntries
+    .filter(({ target, label }) => !material || (
+      !["neon", "transparency", "performance-neon", "performance-transparency"].includes(target ?? "") &&
+      ![t.mediaStyle, t.borderHighlight, t.fontSans, t.googleFonts].includes(label)))
     .filter((entry) => tokens.every((token) => normalizeText(
       [entry.label, entry.hint ?? "", entry.keywords ?? "", sectionLabel(t, entry.section)].join(" "),
     ).includes(token)))
     .sort((a, b) => matchScore(b) - matchScore(a))
     .slice(0, 14);
 
+  const designSelector = (
+      <Card id="design">
+        <Row label={t.design}>
+          <Segmented label={t.design} value={config.appearance.design}
+            options={[{ value: "norbanner", label: "Norbanner" }, { value: "materialYou", label: "Material You" }]}
+            onChange={(design) => change({ appearance: { design } })} />
+        </Row>
+      </Card>
+  );
+
   const pages: Record<Section, ReactNode> = {
     style: <>
+      {designSelector}
       <div className="hero">
         <div className="hero-wallpaper" style={wallpaper ? { backgroundImage: `url(${wallpaper})` } : undefined}>
           <div className="hero-frame" />
@@ -527,6 +581,24 @@ export function App() {
       <Card id="quick-actions" title={t.quickActions}>
         <QuickActions t={t} config={config} change={change} />
       </Card>
+      {material && <Card id="schemes" title={t.palette}>
+        <div className="scheme-grid" role="radiogroup" aria-label={t.palette}>
+          <button type="button" className="scheme" role="radio" aria-checked={!material.scheme}
+            onClick={() => change({ appearance: { materialYou: { scheme: "" } } })}>{t.dynamicScheme}</button>
+          {Object.entries(schemes).map(([id, modes]) => {
+            const roles = "dark" in modes ? modes.dark : modes.light;
+            return <button key={id} type="button" className="scheme" role="radio" aria-checked={material.scheme === id}
+              onClick={() => change({ appearance: { materialYou: { scheme: id } } })}>
+              <span className="scheme-colors">{[roles.primary, roles.secondary, roles.tertiary].map((background, i) =>
+                <span key={i} style={{ background }} />)}</span>{schemeLabel(id)}
+            </button>;
+          })}
+        </div>
+        {!material.scheme && config.theme.source === "wallpaper" && <Row label={t.smartScheme}>
+          <Toggle label={t.smartScheme} checked={material.smartScheme}
+            onChange={(smartScheme) => change({ appearance: { materialYou: { smartScheme } } })} />
+        </Row>}
+      </Card>}
       <Card id="theme-colour" title={t.colourSource}>
         <Row label={t.colourSource} hint={t.colourSourceHint} stacked>
           <Segmented label={t.colourSource} value={config.theme.source}
@@ -556,7 +628,7 @@ export function App() {
         <Row label={t.resetThemeColour}>
           <button type="button" className="tonal-button"
             onClick={() => void defaultConfig().then((d) => change({
-              theme: { source: d.theme.source, sourceColor: d.theme.sourceColor, variant: d.theme.variant },
+              theme: { source: d.theme.source, sourceColor: material ? d.appearance.materialYou.theme.sourceColor : d.theme.sourceColor, variant: d.theme.variant },
             }))}>{t.resetThemeColour}</button>
         </Row>
         <Row label={t.mode}>
@@ -571,7 +643,7 @@ export function App() {
         <Row label={t.variant} stacked>
           <div className="chips" role="radiogroup" aria-label={t.variant}>
             {VARIANTS.map((variant, i) => (
-              <button key={variant} type="button" role="radio" aria-checked={config.theme.variant === variant}
+              <button key={variant} type="button" role="radio" aria-checked={!material?.scheme && config.theme.variant === variant}
                 className="chip" onClick={() => change({ theme: { variant } })}>
                 {(t.variantNames as string[])[i] ?? variant}
               </button>
@@ -580,7 +652,7 @@ export function App() {
         </Row>
       </Card>
       <div id="wallpaper"><WallpaperGallery texts={t} onApplied={setWallpaper} /></div>
-      <Card id="transparency" title={t.transparency}>
+      {!material && <Card id="transparency" title={t.transparency}>
         <Row label={t.transparency} hint={t.transparencyHint}>
           <Toggle label={t.transparency} checked={config.appearance.transparency.enabled}
             onChange={(enabled) => change({ appearance: { transparency: { enabled } } })} />
@@ -595,7 +667,7 @@ export function App() {
             value={Math.round(config.appearance.transparency.layers * 100)}
             onChange={(v) => change({ appearance: { transparency: { layers: v / 100 } } })} />
         </SubRow>
-      </Card>
+      </Card>}
     </>,
     bar: <>
       <Card id="bar-position">
@@ -620,6 +692,11 @@ export function App() {
         <Row label={t.barThickness}>
           <Slider label={t.barThickness} min={32} max={96} value={config.bar.thickness ?? 44}
             onChange={(thickness) => change({ bar: { thickness } })} />
+        </Row>
+        <Row label={t.drawerIconSize}>
+          <Slider label={t.drawerIconSize} unit="%" min={75} max={150}
+            value={Math.round((config.bar.drawerIconScale ?? 1) * 100)}
+            onChange={(size) => change({ bar: { drawerIconScale: size / 100 } })} />
         </Row>
         <Row label={t.barCentered} hint={t.barCenteredHint}>
           <Toggle label={t.barCentered} checked={config.bar.centered ?? false}
@@ -907,14 +984,14 @@ export function App() {
             options={LYRICS_ANIMATIONS.map((value) => ({ value, label: lyricsAnimationLabel(t, value) }))}
             onChange={(lyricsAnimation) => change({ dashboard: { lyricsAnimation } })} />
         </SubRow>
-        <Row label={t.mediaStyle}>
+        {!material && <Row label={t.mediaStyle}>
           <Select label={t.mediaStyle} value={config.dashboard.mediaStyle ?? "front"}
             options={[
               { value: "front", label: t.mediaFront },
               { value: "classic", label: t.mediaClassic },
             ]}
             onChange={(mediaStyle) => change({ dashboard: { mediaStyle: mediaStyle as "front" | "classic" } })} />
-        </Row>
+        </Row>}
         <Row label={t.performanceLayout} hint={t.performanceLayoutHint}>
           <Select label={t.performanceLayout} value={config.dashboard.performanceStyle ?? "rings"}
             options={[
@@ -1037,6 +1114,7 @@ export function App() {
       </Card>
     </>,
     look: <>
+      {designSelector}
       <Card id="border" title={t.border}>
         <Row label={t.borderThickness}>
           <Slider label={t.borderThickness} min={0} max={40} value={config.border.thickness}
@@ -1050,10 +1128,10 @@ export function App() {
           <Slider label={t.borderSmoothing} min={0} max={60} value={config.border.smoothing}
             onChange={(smoothing) => change({ border: { smoothing } })} />
         </Row>
-        <Row label={t.borderHighlight} hint={t.borderHighlightHint}>
+        {!material && <Row label={t.borderHighlight} hint={t.borderHighlightHint}>
           <Toggle label={t.borderHighlight} checked={config.border.highlight ?? true}
             onChange={(highlight) => change({ border: { highlight } })} />
-        </Row>
+        </Row>}
         <Row label={t.hoverNotches} hint={t.hoverNotchesHint}>
           <Toggle label={t.hoverNotches} checked={config.border.hoverNotches ?? false}
             onChange={(hoverNotches) => change({ border: { hoverNotches } })} />
@@ -1075,7 +1153,7 @@ export function App() {
             onChange={(v) => change({ appearance: { font: { size: { scale: v / 100 } } } })} />
         </Row>
       </Card>
-      <Card id="neon" title={t.neonFrame}>
+      {!material && <Card id="neon" title={t.neonFrame}>
         <Row id="neon-toggle" label={t.enabled} hint={t.neonFrameHint}>
           <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
             onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
@@ -1103,15 +1181,15 @@ export function App() {
               onChange={(v) => change({ appearance: { neonIntensity: v / 100 } })} />
           </Row>
         </> : null}
-      </Card>
+      </Card>}
       <Card id="fonts" title={t.fonts}>
-        <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
-          onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
-        <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
-          onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
-        <Row label={t.googleFonts} stacked>
+        {!material && <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
+          onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />}
+        <FontRow label={t.fontMono} value={material?.mono ?? config.appearance.font.family.mono}
+          onChange={(mono) => change({ appearance: material ? { materialYou: { mono } } : { font: { family: { mono } } } })} />
+        {!material && <Row label={t.googleFonts} stacked>
           <GoogleFonts t={t} onUse={(sans) => change({ appearance: { font: { family: { sans } } } })} />
-        </Row>
+        </Row>}
       </Card>
     </>,
     performance: <>
@@ -1144,14 +1222,14 @@ export function App() {
         </Row>
       </Card>
       <Card id="performance-effects" title={t.performanceEffects} hint={t.performanceEffectsHint}>
-        <Row id="performance-neon" label={t.neonFrame} hint={t.neonFrameHint}>
+        {!material && <><Row id="performance-neon" label={t.neonFrame} hint={t.neonFrameHint}>
           <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
             onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
         </Row>
         <Row id="performance-transparency" label={t.transparency} hint={t.transparencyHint}>
           <Toggle label={t.transparency} checked={config.appearance.transparency.enabled}
             onChange={(enabled) => change({ appearance: { transparency: { enabled } } })} />
-        </Row>
+        </Row></>}
         <Row id="performance-gallery" label={t.galleryAnimation}>
           <Toggle label={t.galleryAnimation} checked={config.launcher.galleryAnimation}
             onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
@@ -1262,7 +1340,9 @@ export function App() {
   };
 
   return (
-    <div className="app" style={paletteStyle(palette)} data-mode={config.theme.mode}
+    <div className="app" data-design={config.appearance.design} data-motion={config.appearance.animScale > 0} style={{ ...paletteStyle(palette),
+        "--motion-scale": config.appearance.animScale * (config.appearance.performance === "max" ? .6 : 1)
+      } as CSSProperties} data-performance={config.appearance.performance} data-mode={config.theme.mode}
       data-scheme={isLightPalette(palette) ? "light" : "dark"}>
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
@@ -1286,6 +1366,7 @@ export function App() {
       </nav>
       <main className="content">
         <header className="content-header" data-tauri-drag-region>
+          {material && <SectionMark section={section} />}
           <div className="header-title" data-tauri-drag-region>
             <span className="header-eyebrow" data-tauri-drag-region>{t.title}</span>
             <h1 data-tauri-drag-region>{sectionLabel(t, section)}</h1>

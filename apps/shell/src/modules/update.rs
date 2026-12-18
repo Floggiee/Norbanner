@@ -33,7 +33,7 @@ pub enum UpdateStatus {
 }
 
 fn badge(ctx: &Ctx) -> f32 {
-    ctx.t.bar_inner * 0.9
+    ctx.t.panel_base * 0.9
 }
 
 fn button_height(ctx: &Ctx) -> f32 {
@@ -43,7 +43,7 @@ fn button_height(ctx: &Ctx) -> f32 {
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     (
-        t.bar_inner * 6.5 + t.padding.large * 2.0,
+        t.panel_base * 6.5 + t.padding.large * 2.0,
         badge(ctx) + t.spacing.medium + button_height(ctx) + t.padding.large * 2.0,
     )
 }

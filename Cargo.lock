@@ -2312,6 +2312,7 @@ version = "0.1.94"
 dependencies = [
  "material-colors",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

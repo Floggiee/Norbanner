@@ -477,6 +477,7 @@ pub fn word(key: &str) -> &str {
 
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
+    ("material", ["Material You"; 4]),
     (
         "desktop_name",
         ["Desktop", "Escritorio", "Bureau", "Área de trabalho"],

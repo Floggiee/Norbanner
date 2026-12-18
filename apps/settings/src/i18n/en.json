@@ -1,4 +1,7 @@
 {
+  "design": "Design",
+  "dynamicScheme": "Dynamic",
+  "smartScheme": "Use monochrome for grayscale wallpapers",
   "language": "Language",
   "languageSystem": "Same as Windows",
   "title": "Norbanner",
@@ -225,6 +228,7 @@
   "logoCustom": "Your image",
   "logoDefault": "Norbanner's logo",
   "workspacesApps": "Apps per workspace",
+  "drawerIconSize": "Tray and folder icon size",
   "taskbarIconSize": "Taskbar app icon size",
   "workspaceAppDisplay": "Running apps on the bar",
   "workspaceAppDisplayHint": "Pinned apps stay fixed; choose how open apps are shown.",

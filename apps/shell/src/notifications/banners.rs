@@ -76,12 +76,21 @@ impl Card<'_> {
     }
 }
 
-fn transition(lifetime: Duration, scale: f32) -> Duration {
-    Duration::from_secs_f32(scale * 0.18).min(lifetime / 3)
+pub(crate) fn transition(
+    lifetime: Duration,
+    appearance: &norbanner_config::Appearance,
+) -> Duration {
+    let seconds = if appearance.material() { 0.5 } else { 0.18 };
+    Duration::from_secs_f32(appearance.anim() * seconds).min(lifetime / 3)
 }
 
-pub(crate) fn animating(shown: Instant, lifetime: Duration, now: Instant, scale: f32) -> bool {
-    let duration = transition(lifetime, scale);
+pub(crate) fn animating(
+    shown: Instant,
+    lifetime: Duration,
+    now: Instant,
+    appearance: &norbanner_config::Appearance,
+) -> bool {
+    let duration = transition(lifetime, appearance);
     let age = now.saturating_duration_since(shown);
     age < lifetime && !duration.is_zero() && (age < duration || age >= lifetime - duration)
 }
@@ -90,27 +99,44 @@ pub(crate) fn stack_animating(
     state: &crate::state::SystemState,
     screen: &crate::screen::Screen,
     now: Instant,
-    scale: f32,
+    appearance: &norbanner_config::Appearance,
 ) -> bool {
     !screen.is_fullscreen
-        && (state.notifications.animating(screen.monitor, now, scale)
+        && (state
+            .notifications
+            .animating(screen.monitor, now, appearance)
             || state.workspace_notice.as_ref().is_some_and(|notice| {
                 notice.monitor == screen.monitor
-                    && animating(notice.shown, WORKSPACE_TIME, now, scale)
+                    && animating(notice.shown, WORKSPACE_TIME, now, appearance)
             }))
 }
 
-fn visibility(shown: Instant, lifetime: Duration, now: Instant, scale: f32) -> f32 {
+fn motion(
+    shown: Instant,
+    lifetime: Duration,
+    now: Instant,
+    appearance: &norbanner_config::Appearance,
+) -> (f32, f32) {
     let age = now.saturating_duration_since(shown);
     if age >= lifetime {
-        return 0.0;
+        return (0.0, 1.0);
     }
-    let duration = transition(lifetime, scale).as_secs_f32();
+    let duration = transition(lifetime, appearance).as_secs_f32();
     if duration == 0.0 {
-        return 1.0;
+        return (1.0, 0.0);
     }
-    Curve::ExpressiveFastEffects.ease(age.as_secs_f32() / duration)
-        * (1.0 - Curve::EmphasizedAccel.ease(1.0 - (lifetime - age).as_secs_f32() / duration))
+    let entering = age.as_secs_f32() / duration;
+    let exiting = 1.0 - (lifetime - age).as_secs_f32() / duration;
+    if appearance.material() {
+        let opacity = Curve::ExpressiveDefaultEffects.ease(entering * 2.5)
+            * (1.0 - Curve::ExpressiveDefaultEffects.ease(exiting * 2.5));
+        let offset = 1.0 - Curve::ExpressiveDefaultSpatial.ease(entering)
+            + Curve::ExpressiveDefaultSpatial.ease(exiting);
+        return (opacity, offset);
+    }
+    let visibility =
+        Curve::ExpressiveFastEffects.ease(entering) * (1.0 - Curve::EmphasizedAccel.ease(exiting));
+    (visibility, 1.0 - visibility)
 }
 
 pub(crate) fn layout<'a>(
@@ -126,18 +152,18 @@ pub(crate) fn layout<'a>(
     if room < t.font.normal * 14.0 {
         return Vec::new();
     }
-    let scale = ctx.config.appearance.anim();
+
     avoid.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
     let mut bottom = inner.bottom();
     let mut cards = Vec::new();
     let mut push =
         |content, shown, lifetime, size: (f32, f32), radius: f32, inset: f32, gap: f32| {
             let (width, height) = size;
-            let visibility = visibility(shown, lifetime, now, scale);
+            let (visibility, offset) = motion(shown, lifetime, now, &ctx.config.appearance);
             if visibility <= 0.001 {
                 return false;
             }
-            let slide = (1.0 - visibility) * margin;
+            let slide = offset * if t.material { width + 40.0 } else { margin };
             let mut rect = Rect::new(
                 inner.right() - margin - width + slide,
                 bottom.min(inner.bottom() - inset) - height,
@@ -212,9 +238,20 @@ pub(crate) fn layout<'a>(
                 Content::Notification(&banner.entry),
                 banner.shown,
                 NOTIFICATION_TIME,
-                (room.min(t.font.normal * 25.0), t.font.normal * 6.0),
-                t.rounding.extra_large,
-                margin,
+                (
+                    room.min(if t.material {
+                        360.0
+                    } else {
+                        t.font.normal * 25.0
+                    }),
+                    t.font.normal * 6.0,
+                ),
+                if t.material {
+                    28.0
+                } else {
+                    t.rounding.extra_large
+                },
+                if t.material { 20.0 } else { margin },
                 margin,
             );
         }
@@ -310,12 +347,13 @@ mod tests {
     #[test]
     fn a_zero_animation_notice_stays_visible_until_it_expires() {
         let now = Instant::now();
-        assert_eq!(visibility(now, WORKSPACE_TIME, now, 0.0), 1.0);
-        assert_eq!(
-            visibility(now, WORKSPACE_TIME, now + WORKSPACE_TIME, 0.0),
-            0.0
-        );
-        assert!(!animating(now, WORKSPACE_TIME, now, 0.0));
+        let a = norbanner_config::Appearance {
+            anim_scale: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(motion(now, WORKSPACE_TIME, now, &a).0, 1.0);
+        assert_eq!(motion(now, WORKSPACE_TIME, now + WORKSPACE_TIME, &a).0, 0.0);
+        assert!(!animating(now, WORKSPACE_TIME, now, &a));
     }
 
     #[test]

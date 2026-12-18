@@ -37,6 +37,8 @@ export interface Scale { scale: number }
 export interface Config {
   version: number;
   appearance: {
+    design: "norbanner" | "materialYou";
+    materialYou: { theme: Config["theme"]; scheme: string; smartScheme: boolean; mono: string };
     rounding: Scale;
     spacing: Scale;
     padding: Scale;
@@ -74,6 +76,7 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     /** Inner thickness of the bar in logical pixels. */
     thickness?: number;
+    drawerIconScale?: number;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     persistent: boolean;
@@ -175,7 +178,7 @@ export const getBarPins = () => invoke<BarPin[]>("get_bar_pins");
 export const getLauncherPins = () => invoke<BarPin[]>("get_launcher_pins");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
-export const schemePreview = (theme: Config["theme"]) => invoke<Palette>("scheme_preview", { theme });
+export const schemePreview = (theme: Config["theme"], material?: Config["appearance"]["materialYou"]) => invoke<Palette>("scheme_preview", { theme, material });
 /** Windows' open dialog for an image; the path, or null when cancelled. */
 export const pickLogo = (filter: string) => invoke<string | null>("pick_logo", { filter });
 /** The same dialog, for a wallpaper. */

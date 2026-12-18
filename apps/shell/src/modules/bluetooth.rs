@@ -21,11 +21,16 @@ use crate::{
 const MAX_ROWS: usize = 8;
 
 fn width(t: &Tokens) -> f32 {
-    t.osd_slider_width * 23.0
+    t.panel_unit * 23.0
 }
 
 fn header_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 3.0
+    let h = t.panel_unit * 3.0;
+    if t.material {
+        h.max(t.icon.small * 1.65)
+    } else {
+        h
+    }
 }
 
 fn section_height(t: &Tokens) -> f32 {
@@ -33,15 +38,25 @@ fn section_height(t: &Tokens) -> f32 {
 }
 
 fn row_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 3.3
+    let h = t.panel_unit * 3.3;
+    if t.material {
+        h.max(t.icon.small * 1.86)
+    } else {
+        h
+    }
 }
 
 fn detail_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 2.5 + t.spacing.small * 2.0 + t.font.smaller * 1.7
+    t.panel_unit * 2.5 + t.spacing.small * 2.0 + t.font.smaller * 1.7
 }
 
 fn footer_height(t: &Tokens) -> f32 {
-    t.osd_slider_width * 2.8
+    let h = t.panel_unit * 2.8;
+    if t.material {
+        h.max(t.font.smaller * 2.3)
+    } else {
+        h
+    }
 }
 
 /// What shows instead of the list, if anything.
@@ -126,8 +141,8 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         TextStyle::new(t.font.normal * 1.15).weight(700.0),
         pal.on_surface,
     );
-    let switch_w = t.osd_slider_width * 3.2;
-    let switch_h = t.osd_slider_width * 1.8;
+    let switch_w = t.panel_unit * if t.material { 52.0 / 14.0 } else { 3.2 };
+    let switch_h = t.panel_unit * if t.material { 32.0 / 14.0 } else { 1.8 };
     let switch = Rect::new(
         head.right() - switch_w - t.spacing.small,
         hcy - switch_h / 2.0,
@@ -135,7 +150,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         switch_h,
     );
     if adapter {
-        toggle(ui, switch, view_on);
+        toggle(ui, switch, view_on, super::material::Slot::Bluetooth);
         ui.click(switch.inset(-4.0), Action::BluetoothRadio(!view_on));
     }
     if view_on {
@@ -292,7 +307,18 @@ fn device_row(ui: &mut Ui, row: Rect, device: &Device, open: bool) {
     let t = *ui.t;
     let pal = *ui.pal;
     let over = ui.hovered(row);
-    if open || over {
+    if t.material {
+        ui.p.rect(
+            row.inset(t.spacing.extra_small * 0.35),
+            t.rounding.medium,
+            if open {
+                pal.secondary_container
+            } else {
+                ui.layer
+            },
+        );
+        ui.state_layer(row, t.rounding.medium, pal.on_surface);
+    } else if open || over {
         ui.p.rect(
             row,
             t.rounding.medium,
@@ -357,7 +383,7 @@ fn detail(ui: &mut Ui, rect: Rect, device: &Device) {
     let x = rect.x + t.spacing.medium;
     let w = rect.w - t.spacing.medium * 2.0;
     let y = rect.y + gap;
-    let bh = t.osd_slider_width * 2.5;
+    let bh = t.panel_unit * 2.5;
     let busy = ui.state.bt_panel.busy.as_deref() == Some(device.id.as_str());
     let note = |ui: &mut Ui, text: &str, colour| {
         ui.p.text(

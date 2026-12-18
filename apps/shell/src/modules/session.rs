@@ -2,6 +2,7 @@
 //! signed in, then sign out, shut down, sleep, hibernate and restart as a row
 //! of small coloured buttons with their names, navigable with the keyboard.
 
+use crate::modules::material::{Shape, Slot};
 use norbanner_core::geom::Rect;
 use norbanner_shell::session::Action as SessionAction;
 use norbanner_theme::{Color, Palette};
@@ -57,16 +58,24 @@ fn name(action: SessionAction) -> &'static str {
 }
 
 fn button_side(ui: &Ctx) -> f32 {
-    ui.t.session_button * 0.5
+    ui.t.session_button * if ui.t.material { 1.05 } else { 0.5 }
 }
 
 /// A button with its name under it.
 fn cell_width(ui: &Ctx) -> f32 {
-    button_side(ui) * 1.75
+    if ui.t.material {
+        (button_side(ui) + ui.t.spacing.medium).max(ui.t.font.smaller * 6.0)
+    } else {
+        button_side(ui) * 1.75
+    }
 }
 
 fn header_height(ui: &Ctx) -> f32 {
-    button_side(ui) * 1.15
+    if ui.t.material {
+        ui.t.icon.large * 1.6
+    } else {
+        button_side(ui) * 1.15
+    }
 }
 
 fn name_height(ui: &Ctx) -> f32 {
@@ -136,26 +145,63 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
         let (from, to) = colours(*action, &pal);
         let r = Rect::new(x + (cell - b) / 2.0, y, b, b);
         let lit = i == session.focused || ui.hovered(r);
-        let radius = if lit && ui.pressed {
+        let focus = if t.material {
+            ui.material_value(
+                Slot::Session(i),
+                lit,
+                norbanner_core::anim::Curve::ExpressiveDefaultSpatial,
+            )
+        } else {
+            0.0
+        };
+        let radius = if t.material {
+            (t.rounding.extra_large.min(b / 2.0) * (1.0 - focus) + t.rounding.medium * focus)
+                .max(0.0)
+        } else if lit && ui.pressed {
             b * 0.28
         } else {
             t.rounding.large_increased.min(b * 0.38)
         };
-        if lit {
+        let danger = matches!(action, SessionAction::Shutdown | SessionAction::Reboot);
+        if t.material {
+            ui.p.rect(r, radius, pal.surface_container);
+            let shapes = [
+                Shape::Cookie9,
+                Shape::Sunny,
+                Shape::Gem,
+                Shape::Burst,
+                Shape::Flower,
+            ];
+            let tint = if danger {
+                pal.error.with_alpha(0.26 * focus.clamp(0.0, 1.0))
+            } else {
+                pal.primary.with_alpha(0.22 * focus.clamp(0.0, 1.0))
+            };
+            ui.mark(Slot::Session(i), shapes[i], r.inset(b / 12.0), tint, 0.0);
+        } else if lit {
             ui.p.glow(r, radius, from.with_alpha(0.45), 9.0);
             ui.p.rect_gradient(r, radius, from, to);
         } else {
             ui.p.rect(r, radius, from.with_alpha(0.14));
             ui.p.outline(r, radius, 1.0, from.with_alpha(0.28));
         }
-        let ink = if lit { pal.surface } else { from };
+        let ink = if t.material {
+            pal.on_surface.mix(
+                if danger { pal.error } else { pal.primary },
+                focus.clamp(0.0, 1.0),
+            )
+        } else if lit {
+            pal.surface
+        } else {
+            from
+        };
         ui.button(r, radius, ink, Action::Session(*action));
         let (cx, cy) = r.center();
         ui.p.icon_weighted(
             *glyph,
             cx,
             cy,
-            b * 0.5,
+            if t.material { t.icon.large } else { b * 0.5 },
             if lit { 1.0 } else { 0.0 },
             500.0,
             ink,

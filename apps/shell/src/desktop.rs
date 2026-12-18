@@ -68,6 +68,7 @@ pub struct DesktopLayer {
     pub rect: RECT,
     pub scale: f32,
     pub dirty: bool,
+    pub motion: crate::modules::material::Motion,
     /// Windows cover the whole screen: nothing to draw.
     pub covered: bool,
     /// Click regions of the last frame (logical pixels).
@@ -139,6 +140,7 @@ impl DesktopLayer {
             rect,
             scale,
             dirty: true,
+            motion: Default::default(),
             covered: false,
             hits: Vec::new(),
             placed: Vec::new(),
