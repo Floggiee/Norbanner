@@ -607,7 +607,7 @@ impl Screen {
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
         // The intro or the Game Over covers the whole screen.
-        self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
+        self.covered || self.scene.contains(x, y) || self.hit_at(x, y, |_| true).is_some()
     }
 
     /// Lets the mouse through everywhere except where the shell is.
@@ -679,41 +679,13 @@ impl Screen {
                 .set(bar_target, curve, config.appearance.anim(), now);
         }
         let bar_w = self.bar_width.value(now).max(border);
-        let inner = match config.bar.side {
-            Side::Left => Rect::new(
-                bar_w,
-                border,
-                (w - bar_w - border).max(0.0),
-                (h - border * 2.0).max(0.0),
-            ),
-            Side::Right => Rect::new(
-                border,
-                border,
-                (w - bar_w - border).max(0.0),
-                (h - border * 2.0).max(0.0),
-            ),
-            Side::Top => Rect::new(
-                border,
-                bar_w,
-                (w - border * 2.0).max(0.0),
-                (h - bar_w - border).max(0.0),
-            ),
-            Side::Bottom => Rect::new(
-                border,
-                border,
-                (w - border * 2.0).max(0.0),
-                (h - bar_w - border).max(0.0),
-            ),
-        };
+        let inner = frame_inner(w, h, border, config.bar.side, bar_w);
         let radius = t.rounding.extra_large;
         let k = config.border.smoothing;
         let bar_edge = Edge::from(config.bar.side);
         // `along` is a y on the left and right edges and an x on top and
         // bottom, so the middle of the hole flips axes with the bar.
-        let center_along = match bar_edge {
-            Edge::Left | Edge::Right => inner.y + inner.h / 2.0,
-            Edge::Top | Edge::Bottom => inner.x + inner.w / 2.0,
-        };
+        let center_along = edge_center(inner, bar_edge);
         // Keeps a bubble of `size` at `along` inside the frame, hugging the
         // hole's edges.
         let hug_along = |along: f32, size: f32| match bar_edge {
@@ -749,7 +721,6 @@ impl Screen {
             dh.min((inner.h - notice_room).max(inner.h * 0.7)),
         );
         let (lw, lh) = launcher::size(ctx, launcher_state);
-        let launcher_bounds = launcher_bounds(w, h, border);
         let (sw, sh) = session::size(ctx);
         let (ow, oh) = osd::size(ctx, self.monitor);
         let (yw, yh) = lyrics::size(ctx);
@@ -844,10 +815,7 @@ impl Screen {
             )
         };
         let dash_edge = Edge::from(config.dashboard.side);
-        let dash_along = match dash_edge {
-            Edge::Top | Edge::Bottom => center_x,
-            Edge::Left | Edge::Right => center_y,
-        };
+        let dash_along = edge_center(inner, dash_edge);
         let dash_shared = match dash_edge {
             Edge::Top => self.top_shared,
             Edge::Left => self.left_shared,
@@ -864,9 +832,7 @@ impl Screen {
             } else {
                 1.0
             };
-            (1.0 - fs)
-                * (1.0 - self.dashboard.progress(now) * 2.5).clamp(0.0, 1.0)
-                * lyrics_fade
+            (1.0 - fs) * (1.0 - self.dashboard.progress(now) * 2.5).clamp(0.0, 1.0) * lyrics_fade
         } else {
             0.0
         };
@@ -923,11 +889,14 @@ impl Screen {
             },
             launcher: {
                 let edge = Edge::from(config.launcher.side);
-                let along = launcher_along(launcher_bounds, edge);
+                // Match the dashboard's final center from the very first
+                // frame, even when the bar is hidden or still sliding in.
+                let deployed =
+                    frame_inner(w, h, config.border.thickness, config.bar.side, full_bar);
                 place(
-                    launcher_bounds,
+                    Rect::new(0.0, 0.0, w, h).inset(border),
                     edge,
-                    along,
+                    edge_center(deployed, edge),
                     lw,
                     lh,
                     self.launcher.progress(now),
@@ -1417,7 +1386,12 @@ impl Screen {
                 ui.p.rect(lit, radius, palette.primary.with_alpha(0.14));
             }
             drawer(&mut ui, &placements.lyrics, lyrics::draw);
-            draw_launcher(&mut ui, placements.launcher, placements.dashboard, launcher_state);
+            draw_launcher(
+                &mut ui,
+                placements.launcher,
+                placements.dashboard,
+                launcher_state,
+            );
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.
                 let mut dash = Ui {
@@ -1547,8 +1521,10 @@ fn draw_launcher(ui: &mut Ui, menu: Placement, dashboard: Placement, state: &Lau
     let Some(blob) = menu.blob else { return };
     let bounds = menu.clip;
     let cover = dashboard.blob.filter(|d| {
-        bounds.x < d.rect.right() && d.rect.x < bounds.right()
-            && bounds.y < d.rect.bottom() && d.rect.y < bounds.bottom()
+        bounds.x < d.rect.right()
+            && d.rect.x < bounds.right()
+            && bounds.y < d.rect.bottom()
+            && d.rect.y < bounds.bottom()
     });
     let pointer = ui.pointer;
     let masked = cover.is_some_and(|d| {
@@ -1568,7 +1544,10 @@ fn draw_launcher(ui: &mut Ui, menu: Placement, dashboard: Placement, state: &Lau
         }
         // Include blank dashboard areas so the launcher cannot receive a
         // click or scroll through the spaces between dashboard controls.
-        ui.hits.push(Hit { rect: bounds, kind: HitKind::Occlude(d) });
+        ui.hits.push(Hit {
+            rect: bounds,
+            kind: HitKind::Occlude(d),
+        });
     }
 }
 
@@ -1577,16 +1556,19 @@ fn next_mixer_from_bar(from_bar: bool, wanted: bool, progress: f32) -> bool {
     from_bar && (wanted || progress > 0.001)
 }
 
-fn launcher_bounds(width: f32, height: f32, border: f32) -> Rect {
+fn frame_inner(width: f32, height: f32, border: f32, side: Side, bar: f32) -> Rect {
+    let inset = |edge| if edge == side { bar } else { border };
+    let left = inset(Side::Left);
+    let top = inset(Side::Top);
     Rect::new(
-        border,
-        border,
-        (width - border * 2.0).max(0.0),
-        (height - border * 2.0).max(0.0),
+        left,
+        top,
+        (width - left - inset(Side::Right)).max(0.0),
+        (height - top - inset(Side::Bottom)).max(0.0),
     )
 }
 
-fn launcher_along(bounds: Rect, edge: Edge) -> f32 {
+fn edge_center(bounds: Rect, edge: Edge) -> f32 {
     match edge {
         Edge::Top | Edge::Bottom => bounds.x + bounds.w / 2.0,
         Edge::Left | Edge::Right => bounds.y + bounds.h / 2.0,
@@ -1797,6 +1779,40 @@ pub fn monitor_key(monitor: HMONITOR) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::Action;
+
+    #[test]
+    fn dashboard_blocks_launcher_clicks_and_scrolling_only_under_its_shape() {
+        let menu = Rect::new(0.0, 60.0, 120.0, 180.0);
+        let hits = [
+            Hit {
+                rect: menu,
+                kind: HitKind::Click(Action::LauncherRun(0)),
+            },
+            Hit {
+                rect: menu,
+                kind: HitKind::Scroll(Action::LauncherListScroll(0)),
+            },
+            Hit {
+                rect: menu,
+                kind: HitKind::Occlude(Blob {
+                    rect: Rect::new(0.0, -200.0, 120.0, 300.0),
+                    radius: 16.0,
+                }),
+            },
+            Hit {
+                rect: Rect::new(45.0, 65.0, 30.0, 20.0),
+                kind: HitKind::Click(Action::OpenWeather),
+            },
+        ];
+        let click = |k: &HitKind| matches!(k, HitKind::Click(_));
+        let scroll = |k: &HitKind| matches!(k, HitKind::Scroll(_));
+        assert_eq!(top_hit(&hits, 60.0, 75.0, click), Some(&hits[3]));
+        assert_eq!(top_hit(&hits, 60.0, 75.0, scroll), None);
+        assert_eq!(top_hit(&hits, 60.0, 94.0, click), None);
+        assert_eq!(top_hit(&hits, 60.0, 110.0, scroll), Some(&hits[1]));
+        assert_eq!(top_hit(&hits, 1.0, 99.0, click), Some(&hits[0]));
+    }
 
     #[test]
     fn a_bubble_hugs_the_edges_of_its_axis() {
@@ -1850,11 +1866,33 @@ mod tests {
     }
 
     #[test]
-    fn launcher_stays_centered_in_screen_bounds_during_bar_reveal() {
-        let screen = launcher_bounds(1920.0, 1080.0, 10.0);
-        assert_eq!(launcher_along(screen, Edge::Top), 960.0);
-        assert_eq!(launcher_along(screen, Edge::Bottom), 960.0);
-        assert_eq!(launcher_along(screen, Edge::Left), 540.0);
-        assert_eq!(launcher_along(screen, Edge::Right), 540.0);
+    fn launcher_uses_the_deployed_dashboard_center_throughout_reveal() {
+        let deployed = frame_inner(1920.0, 1080.0, 0.0, Side::Left, 70.0);
+        let center = edge_center(deployed, Edge::Top);
+        assert_eq!(center, 995.0);
+        for progress in [0.1, 0.5, 1.0] {
+            let menu = place(
+                Rect::new(0.0, 0.0, 1920.0, 1080.0),
+                Edge::Bottom,
+                edge_center(deployed, Edge::Bottom),
+                600.0,
+                700.0,
+                progress,
+                16.0,
+                10.0,
+            );
+            assert_eq!(menu.content.center().0, center);
+        }
+    }
+
+    #[test]
+    fn deployed_center_accounts_for_bar_side_and_opposite_border() {
+        let bounds = |side| frame_inner(1920.0, 1080.0, 10.0, side, 70.0);
+        assert_eq!(edge_center(bounds(Side::Left), Edge::Bottom), 990.0);
+        assert_eq!(edge_center(bounds(Side::Right), Edge::Top), 930.0);
+        assert_eq!(edge_center(bounds(Side::Top), Edge::Left), 570.0);
+        assert_eq!(edge_center(bounds(Side::Bottom), Edge::Right), 510.0);
+        assert_eq!(edge_center(bounds(Side::Top), Edge::Bottom), 960.0);
+        assert_eq!(edge_center(bounds(Side::Left), Edge::Right), 540.0);
     }
 }

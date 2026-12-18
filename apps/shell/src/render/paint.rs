@@ -1253,7 +1253,12 @@ impl<'a> Painter<'a> {
 
     /// Keep a rounded cutout in a drawer so the shared glass surface
     /// remains visible under the overlapping drawer.
-    pub fn begin_cutout(&mut self, bounds: Rect, cutout: Rect, radius: f32) -> windows::core::Result<()> {
+    pub fn begin_cutout(
+        &mut self,
+        bounds: Rect,
+        cutout: Rect,
+        radius: f32,
+    ) -> windows::core::Result<()> {
         use std::mem::ManuallyDrop;
         use windows::Win32::Graphics::Direct2D::{
             Common::D2D1_FILL_MODE_ALTERNATE, D2D1_LAYER_PARAMETERS1,

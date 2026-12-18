@@ -3072,9 +3072,11 @@ impl App {
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
                 if !screen.dashboard.wanted {
-                    screen
-                        .dash_state
-                        .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+                    screen.dash_state.select(
+                        crate::modules::dashboard::Page::Dashboard,
+                        scale,
+                        now,
+                    );
                 }
                 screen.set_activatable(false);
             }
@@ -5706,7 +5708,9 @@ impl App {
                 }
                 // Brightness keys bypass the audio callback. Confirm changes
                 // on the worker since reading a monitor can be slow.
-                if message == WM_SYSTEM_OSD && let Some(tx) = &self.brightness_tx {
+                if message == WM_SYSTEM_OSD
+                    && let Some(tx) = &self.brightness_tx
+                {
                     for screen in &self.screens {
                         let _ = tx.send((screen.monitor, None));
                     }
@@ -6346,8 +6350,8 @@ impl App {
                 };
                 // The dashboard may overlap the launcher, even on short screens.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
-                let reachable = (screen.dashboard.wanted || !shared)
-                    && !screen.notifications.wanted;
+                let reachable =
+                    (screen.dashboard.wanted || !shared) && !screen.notifications.wanted;
                 let over_notch = p
                     .dashboard_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
@@ -7036,6 +7040,24 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_popup_without_a_level_change_does_not_trigger_the_osd() {
+        let level = Some(norbanner_shell::status::Volume {
+            muted: false,
+            level: 2,
+            percent: 45,
+        });
+        assert!(!level_changed(level, level));
+        assert!(!level_changed(level, None));
+        assert!(!level_changed(None, Some(60_u8)));
+        assert!(!level_changed(Some(60_u8), Some(60)));
+        assert!(level_changed(Some(60_u8), Some(61)));
+        assert!(level_changed(
+            level,
+            level.map(|v| norbanner_shell::status::Volume { muted: true, ..v })
+        ));
+    }
 
     #[test]
     fn logo_trim_preserves_the_aspect_ratio_of_the_visible_pixels() {

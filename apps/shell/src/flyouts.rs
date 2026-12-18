@@ -3,9 +3,9 @@
 //!
 //! Explorer creates the indicator when a level changes: a small XAML island
 //! window (`XamlExplorerHostIslandWindow`) with no title, centred near the
-//! bottom (or top) of the screen. Every other island of that class has a
-//! title (Alt+Tab is "Task switching") or is larger, or sits in the middle
-//! of the screen (the virtual desktop name).
+//! bottom (or top) of the screen. The desktop name can also match this
+//! shape, so the shell checks for a real volume or brightness change
+//! before opening its own panel.
 //!
 //! Hiding it once shown always leaves it on screen for a frame or two (a
 //! flicker), so the shell also makes it fully transparent: Explorer keeps

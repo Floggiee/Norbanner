@@ -9,7 +9,9 @@
 
 use std::time::Instant;
 
-use norbanner_config::ActiveWindowOverflow;
+use norbanner_config::{
+    ActiveWindowOverflow, OpenIndicatorStyle, WorkspaceIndicatorScope, Workspaces,
+};
 use norbanner_core::{
     anim::{Anim, Curve},
     geom::Rect,
@@ -901,16 +903,42 @@ fn taskbar_app_opacity(dim_inactive: bool, has_windows: bool, is_front: bool, he
     }
 }
 
-// Pin resolution already prefers the current desktop and matches shortcut
-// aliases. The tile ID can differ from every tracked window ID.
-fn show_open_app_indicator(
+const APP_MARKER_THICKNESS: f32 = 3.0;
+
+/// The active bar and the open-app dot share the same center line.
+fn edge_marker(along: Along, island: Rect, tile: Rect, length: f32) -> Rect {
+    let (start, size) = along.span(tile);
+    let edge = along.cross(island).0;
+    along.rect(
+        (start + (size - length) / 2.0, length),
+        (edge + APP_MARKER_THICKNESS / 2.0, APP_MARKER_THICKNESS),
+    )
+}
+
+/// Keep the theme's foreground contrast without its hue.
+fn neutral_marker(foreground: Color) -> Color {
+    let gray = 0.2126 * foreground.r + 0.7152 * foreground.g + 0.0722 * foreground.b;
+    Color::rgba(gray, gray, gray, foreground.a)
+}
+
+fn open_app_dot(
+    settings: &Workspaces,
     app: &crate::state::DesktopApp,
     current: usize,
     tile_desktop: usize,
-    scope: norbanner_config::WorkspaceIndicatorScope,
-) -> bool {
-    !app.windows.is_empty()
-        && (tile_desktop == current || scope == norbanner_config::WorkspaceIndicatorScope::All)
+    is_front: bool,
+) -> Option<OpenIndicatorStyle> {
+    // Pin resolution already handles shortcut aliases, whose IDs may differ
+    // from every tracked window ID. Use the resolved windows directly.
+    if !settings.show_open_indicators
+        || app.windows.is_empty()
+        || (tile_desktop != current
+            && settings.open_indicator_scope == WorkspaceIndicatorScope::Current)
+        || (is_front && settings.open_indicator_style == OpenIndicatorStyle::Edge)
+    {
+        return None;
+    }
+    Some(settings.open_indicator_style)
 }
 
 fn workspaces(
@@ -993,6 +1021,19 @@ fn workspaces(
         }
     }
 
+    let settings = &ui.config.bar.workspaces;
+    let neutral = neutral_marker(pal.on_surface);
+    let (bar_start, bar_end) = if settings.theme_active_indicator {
+        (a, b)
+    } else {
+        (neutral, neutral)
+    };
+    let dot_color = if settings.theme_open_indicators {
+        pal.primary
+    } else {
+        neutral
+    };
+
     // The selector slides to the app in front: a soft tinted square with a
     // short accent bar on the island's edge.
     let target = tiles
@@ -1021,12 +1062,9 @@ fn workspaces(
             Along::Vertical => Rect::new(cx - side / 2.0, at, side, side),
             Along::Horizontal => Rect::new(at, cy - side / 2.0, side, side),
         };
-        ui.p.rect(square, side * 0.24, a.with_alpha(0.22));
-        let accent = match along {
-            Along::Vertical => Rect::new(rect.x + 1.5, at + side * 0.25, 3.0, side * 0.5),
-            Along::Horizontal => Rect::new(at + side * 0.25, rect.y + 1.5, side * 0.5, 3.0),
-        };
-        ui.p.rect_gradient(accent, 1.5, a, b);
+        ui.p.rect(square, side * 0.24, bar_start.with_alpha(0.22));
+        let accent = edge_marker(along, rect, square, side * 0.5);
+        ui.p.rect_gradient(accent, APP_MARKER_THICKNESS / 2.0, bar_start, bar_end);
     }
 
     for (i, tile, app) in tiles {
@@ -1062,19 +1100,20 @@ fn workspaces(
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
-        if ui.config.bar.workspaces.show_open_indicators
-            && show_open_app_indicator(
-                &app,
-                current,
-                i,
-                ui.config.bar.workspaces.open_indicator_scope,
-            )
-        {
-            let radius = (side * 0.075).max(2.0);
-            let x = tile.right() - side * 0.12;
-            let y = tile.bottom() - side * 0.12;
-            ui.p.circle(x, y, radius + 1.2, pal.surface);
-            ui.p.circle(x, y, radius, pal.primary);
+        match open_app_dot(settings, &app, current, i, is_front) {
+            Some(OpenIndicatorStyle::Corner) => {
+                let radius = (side * 0.075).max(2.0);
+                let x = tile.right() - side * 0.12;
+                let y = tile.bottom() - side * 0.12;
+                ui.p.circle(x, y, radius + 1.2, pal.surface);
+                ui.p.circle(x, y, radius, dot_color);
+            }
+            Some(OpenIndicatorStyle::Edge) => {
+                let dot = edge_marker(along, rect, tile, APP_MARKER_THICKNESS);
+                let (x, y) = dot.center();
+                ui.p.circle(x, y, APP_MARKER_THICKNESS / 2.0, dot_color);
+            }
+            None => {}
         }
         // Several windows: a short bar beside the icon, longer with more.
         let n = app.windows.len();
@@ -1088,7 +1127,7 @@ fn workspaces(
                     Rect::new(tile.right() - 3.0, tile.center().1 - w / 2.0, 2.5, w)
                 }
             };
-            ui.p.rect(marker, 1.25, if is_front { b } else { pal.outline });
+            ui.p.rect(marker, 1.25, if is_front { bar_end } else { pal.outline });
         }
     }
     folders(ui, state, &folder_tiles, side, a);
@@ -1892,16 +1931,66 @@ mod tests {
     }
 
     #[test]
+    fn edge_dot_is_centered_on_the_active_bar_in_both_orientations() {
+        let island = Rect::new(8.0, 20.0, 56.0, 200.0);
+        let tile = Rect::new(16.0, 40.0, 40.0, 40.0);
+        for axis in [Along::Horizontal, Along::Vertical] {
+            let bar = edge_marker(axis, island, tile, 20.0);
+            let dot = edge_marker(axis, island, tile, APP_MARKER_THICKNESS);
+            assert_eq!(dot.center(), bar.center());
+            assert_eq!(dot.w, dot.h);
+            assert_eq!(dot.w, axis.cross(bar).1);
+        }
+    }
+
+    #[test]
+    fn active_bar_replaces_only_the_edge_dot() {
+        let tile = app("app", false);
+        let mut settings = Workspaces::default();
+        assert_eq!(open_app_dot(&settings, &tile, 0, 0, false), None);
+        settings.show_open_indicators = true;
+        assert_eq!(
+            open_app_dot(&settings, &tile, 0, 0, true),
+            Some(OpenIndicatorStyle::Corner)
+        );
+        settings.open_indicator_style = OpenIndicatorStyle::Edge;
+        assert_eq!(open_app_dot(&settings, &tile, 0, 0, true), None);
+        assert_eq!(
+            open_app_dot(&settings, &tile, 0, 0, false),
+            Some(OpenIndicatorStyle::Edge)
+        );
+    }
+
+    #[test]
+    fn neutral_markers_follow_foreground_brightness_without_a_tint() {
+        let light = neutral_marker(Color::from_u32(0xffe6f4));
+        let dark = neutral_marker(Color::from_u32(0x132344));
+        assert!(light.r > dark.r);
+        for color in [light, dark] {
+            assert_eq!(color.r, color.g);
+            assert_eq!(color.g, color.b);
+        }
+    }
+
+    #[test]
     fn open_indicator_scope_selects_current_or_all_workspaces() {
-        use norbanner_config::WorkspaceIndicatorScope::{All, Current};
         for pinned in [false, true] {
             let mut tile = app("shortcut-alias", pinned);
             tile.windows = vec![42, 43];
-            assert!(show_open_app_indicator(&tile, 1, 1, Current));
-            assert!(!show_open_app_indicator(&tile, 0, 1, Current));
-            assert!(show_open_app_indicator(&tile, 0, 1, All));
-            tile.windows.clear();
-            assert!(!show_open_app_indicator(&tile, 1, 1, All));
+            for style in [OpenIndicatorStyle::Corner, OpenIndicatorStyle::Edge] {
+                let mut settings = Workspaces {
+                    show_open_indicators: true,
+                    open_indicator_style: style,
+                    ..Default::default()
+                };
+                assert_eq!(open_app_dot(&settings, &tile, 1, 1, false), Some(style));
+                assert_eq!(open_app_dot(&settings, &tile, 0, 1, false), None);
+                settings.open_indicator_scope = WorkspaceIndicatorScope::All;
+                assert_eq!(open_app_dot(&settings, &tile, 0, 1, false), Some(style));
+                let mut closed = tile.clone();
+                closed.windows.clear();
+                assert_eq!(open_app_dot(&settings, &closed, 1, 1, false), None);
+            }
         }
     }
 
