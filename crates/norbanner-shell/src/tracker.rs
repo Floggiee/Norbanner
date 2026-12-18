@@ -71,6 +71,23 @@ pub struct WindowTracker {
 }
 
 impl WindowTracker {
+    /// Resolve just the foreground window without enumerating other desktops.
+    pub fn visible_app_id(&mut self, window: isize) -> Option<String> {
+        let hwnd = HWND(window as *mut _);
+        is_app_window(hwnd, false).then(|| self.resolve_id(hwnd))?
+    }
+
+    fn resolve_id(&mut self, hwnd: HWND) -> Option<String> {
+        let key = hwnd.0 as isize;
+        if let Some(id) = self.app_ids.get(&key) {
+            return Some(id.clone());
+        }
+        // A newly created UWP app may not have an identifier yet. Retry later.
+        let id = app_id(hwnd)?;
+        self.app_ids.insert(key, id.clone());
+        Some(id)
+    }
+
     pub fn list(&mut self) -> Vec<TrackedWindow> {
         self.list_with_workspaces(false)
     }
@@ -95,20 +112,9 @@ impl WindowTracker {
             .into_iter()
             .filter(|&hwnd| is_app_window(hwnd, show_other_workspaces))
             .filter_map(|hwnd| {
-                let key = hwnd.0 as isize;
-                let app_id = match self.app_ids.get(&key) {
-                    Some(id) => id.clone(),
-                    // The newly created UWP app has not declared an identifier
-                    // yet; do not cache it so the lookup can be retried.
-                    None => {
-                        let id = app_id(hwnd)?;
-                        self.app_ids.insert(key, id.clone());
-                        id
-                    }
-                };
                 Some(TrackedWindow {
-                    hwnd: key,
-                    app_id,
+                    hwnd: hwnd.0 as isize,
+                    app_id: self.resolve_id(hwnd)?,
                     minimized: unsafe { IsIconic(hwnd).as_bool() },
                 })
             })

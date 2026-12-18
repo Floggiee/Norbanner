@@ -1,0 +1,335 @@
+//! Confirm a known destination as soon as Explorer reports it. Only changes
+//! made outside Norbanner need a quiet interval to group intermediate IDs.
+
+use super::*;
+use desktops::{Desktops, Destination};
+
+const EXTERNAL_SETTLE: Duration = Duration::from_millis(32);
+const RETRY: Duration = Duration::from_millis(16);
+const TIMEOUT: Duration = Duration::from_millis(500);
+
+pub(super) struct Pending {
+    started: Instant,
+    ready_at: Instant,
+    target: Option<Destination>,
+    activate: Vec<isize>,
+}
+
+impl Pending {
+    fn new(started: Instant, target: Option<Destination>, activate: Vec<isize>) -> Self {
+        Self {
+            started,
+            ready_at: started,
+            target,
+            activate,
+        }
+    }
+
+    fn registry_changed(&mut self, now: Instant) {
+        if self.target.is_none() {
+            self.ready_at = (now + EXTERNAL_SETTLE).min(self.started + TIMEOUT);
+        }
+    }
+
+    fn retry_in(&self, now: Instant, observed: Option<&Desktops>) -> Option<Duration> {
+        if now < self.ready_at {
+            return Some(self.ready_at - now);
+        }
+        let deadline = self.started + TIMEOUT;
+        if now >= deadline || observed.is_some_and(|d| self.target.is_none_or(|t| t.matches(d))) {
+            return None;
+        }
+        Some(RETRY.min(deadline - now))
+    }
+
+    fn activation(&self, observed: &Desktops) -> Option<&[isize]> {
+        (!self.activate.is_empty() && self.target.is_some_and(|t| t.matches(observed)))
+            .then_some(&self.activate)
+    }
+}
+
+pub(super) struct SwitchTiming {
+    started: Instant,
+    confirmed: Instant,
+    updated: Instant,
+}
+
+impl App {
+    pub(super) fn go_to_desktop(&mut self, index: usize, activate: Vec<isize>) {
+        let started = Instant::now();
+        let target = desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
+        self.track_switch(target, activate, started);
+    }
+
+    pub(super) fn track_switch(
+        &mut self,
+        target: Option<Destination>,
+        activate: Vec<isize>,
+        started: Instant,
+    ) {
+        // Superseding a request also discards its pending window activation.
+        self.desktop_switch = target.map(|t| Pending::new(started, Some(t), activate));
+        if self.desktop_switch.is_none() {
+            self.schedule_window_refresh();
+        }
+        self.check_desktop_switch();
+    }
+
+    pub(super) fn desktop_registry_changed(&mut self) {
+        let now = Instant::now();
+        // Direct switches often finish before their notification arrives.
+        if self.desktop_switch.is_none()
+            && desktops::read_confirmed().as_ref() == Some(&self.state.desktops)
+        {
+            return;
+        }
+        self.desktop_switch
+            .get_or_insert_with(|| Pending::new(now, None, Vec::new()))
+            .registry_changed(now);
+        self.check_desktop_switch();
+    }
+
+    pub(super) fn check_desktop_switch(&mut self) {
+        // SAFETY: One-shot timer on our own control window.
+        unsafe {
+            let _ = KillTimer(Some(self.control), TIMER_DESKTOPS);
+        }
+        let Some(pending) = self.desktop_switch.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let observed = if now >= pending.ready_at {
+            desktops::read_confirmed()
+        } else {
+            None
+        };
+        if let Some(wait) = pending.retry_in(now, observed.as_ref()) {
+            // SAFETY: An old queued tick rechecks the current request's deadline.
+            let timer = unsafe {
+                SetTimer(
+                    Some(self.control),
+                    TIMER_DESKTOPS,
+                    wait.as_millis().max(1) as u32,
+                    None,
+                )
+            };
+            if timer != 0 {
+                self.desktop_switch = Some(pending);
+                return;
+            }
+        }
+        if let Some(current) = observed {
+            let confirmed = Instant::now();
+            if let Some(windows) = pending.activation(&current) {
+                shell_launcher::activate(windows);
+            }
+            self.apply_desktops(current, pending.started, confirmed);
+        } else {
+            // Never highlight a guessed desktop or activate an unconfirmed window.
+            self.refresh_active();
+            self.schedule_window_refresh();
+        }
+    }
+
+    fn apply_desktops(&mut self, current: Desktops, started: Instant, confirmed: Instant) {
+        if current == self.state.desktops {
+            self.refresh_active();
+            return;
+        }
+        if let Some(label) =
+            crate::notifications::banners::workspace_change(&self.state.desktops, &current)
+        {
+            self.state.workspace_notice = self
+                .pointer_screen()
+                .filter(|&i| !tracker::foreground_is_fullscreen(self.screens[i].rect))
+                .map(|i| crate::notifications::banners::WorkspaceNotice {
+                    label,
+                    monitor: self.screens[i].monitor,
+                    shown: confirmed,
+                });
+            self.state.active = None;
+        }
+        remap_apps(&self.state.desktops, &current, &mut self.state.desktop_apps);
+        self.state.desktops = current;
+        self.refresh_pinned_apps();
+        self.refresh_active();
+        self.mark_all_dirty();
+        self.desktop_frame = Some(SwitchTiming {
+            started,
+            confirmed,
+            updated: Instant::now(),
+        });
+    }
+
+    pub(super) fn desktop_frame_drawn(&mut self) {
+        let Some(timing) = self.desktop_frame.take() else {
+            return;
+        };
+        let drawn = Instant::now();
+        if std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some() {
+            norbanner_shell::log::line(&format!(
+                "desktop change: confirmed {:?}, state {:?}, frame {:?} since request or first event",
+                timing.confirmed - timing.started,
+                timing.updated - timing.started,
+                drawn - timing.started,
+            ));
+        }
+        self.schedule_window_refresh();
+    }
+
+    fn schedule_window_refresh(&self) {
+        // SAFETY: Coalesce with window events, after the first frame was drawn.
+        unsafe {
+            SetTimer(Some(self.control), TIMER_WINDOWS, 32, None);
+        }
+    }
+
+    pub(super) fn reconcile_desktops(&mut self) {
+        if self.desktop_frame.is_some() {
+            return; // Rendering will schedule a fresh scan.
+        }
+        if self.desktop_switch.is_some() {
+            self.schedule_window_refresh();
+            return;
+        }
+        // Also catches desktop changes if the registry watch was unavailable.
+        let started = Instant::now();
+        if let Some(current) = desktops::read_confirmed()
+            && current != self.state.desktops
+        {
+            self.apply_desktops(current, started, Instant::now());
+            return;
+        }
+        self.refresh_desktop_apps();
+        self.refresh_active();
+    }
+}
+
+/// Keep cached windows attached to the same desktop through creation,
+/// removal and reordering. A normal switch needs no moves or allocations.
+fn remap_apps(before: &Desktops, after: &Desktops, apps: &mut Vec<Vec<DesktopApp>>) {
+    if before
+        .list
+        .iter()
+        .map(|d| d.id)
+        .eq(after.list.iter().map(|d| d.id))
+    {
+        return;
+    }
+    *apps = after
+        .list
+        .iter()
+        .map(|desktop| {
+            before
+                .list
+                .iter()
+                .position(|old| old.id == desktop.id)
+                .and_then(|i| apps.get_mut(i))
+                .map(std::mem::take)
+                .unwrap_or_default()
+        })
+        .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktops::Desktop;
+    use windows::core::GUID;
+
+    fn snapshot(ids: &[u128], current: usize) -> Desktops {
+        Desktops {
+            list: ids
+                .iter()
+                .map(|&id| Desktop {
+                    id: GUID::from_u128(id),
+                    name: None,
+                })
+                .collect(),
+            current,
+        }
+    }
+
+    #[test]
+    fn direct_jump_finishes_on_the_first_matching_read() {
+        let start = Instant::now();
+        let mut pending = Pending::new(
+            start,
+            Some(Destination::Existing(GUID::from_u128(3))),
+            vec![7],
+        );
+        let mut current = snapshot(&[1, 2, 3], 0);
+        assert_eq!(pending.retry_in(start, None), Some(RETRY));
+        current.current = 1;
+        pending.registry_changed(start);
+        assert_eq!(pending.retry_in(start, Some(&current)), Some(RETRY));
+        assert_eq!(pending.activation(&current), None);
+        current.current = 2;
+        assert_eq!(pending.retry_in(start, Some(&current)), None);
+        assert_eq!(pending.activation(&current), Some([7].as_slice()));
+    }
+
+    #[test]
+    fn reordered_destination_is_matched_by_id() {
+        let now = Instant::now();
+        let pending = Pending::new(
+            now,
+            Some(Destination::Existing(GUID::from_u128(2))),
+            vec![8],
+        );
+        let reordered = snapshot(&[2, 1], 0);
+        assert_eq!(pending.retry_in(now, Some(&reordered)), None);
+        assert!(pending.activation(&reordered).is_some());
+    }
+
+    #[test]
+    fn create_waits_for_the_last_new_desktop() {
+        let now = Instant::now();
+        let pending = Pending::new(now, Some(Destination::Create(2)), Vec::new());
+        assert_eq!(
+            pending.retry_in(now, Some(&snapshot(&[1, 2], 1))),
+            Some(RETRY)
+        );
+        assert_eq!(pending.retry_in(now, Some(&snapshot(&[1, 2, 3], 2))), None);
+    }
+
+    #[test]
+    fn missed_destination_expires_without_activating_another_desktop() {
+        let start = Instant::now();
+        let mut pending = Pending::new(
+            start,
+            Some(Destination::Existing(GUID::from_u128(2))),
+            vec![9],
+        );
+        let actual = snapshot(&[1, 3], 1);
+        pending.registry_changed(start + TIMEOUT - RETRY);
+        assert_eq!(pending.retry_in(start + TIMEOUT, Some(&actual)), None);
+        assert_eq!(pending.retry_in(start + TIMEOUT, None), None);
+        assert_eq!(pending.activation(&actual), None);
+    }
+
+    #[test]
+    fn external_burst_restarts_only_the_short_wait() {
+        let start = Instant::now();
+        let mut pending = Pending::new(start, None, Vec::new());
+        let actual = snapshot(&[1, 2], 1);
+        pending.registry_changed(start);
+        pending.registry_changed(start + RETRY);
+        let stale_tick = start + EXTERNAL_SETTLE;
+        assert_eq!(pending.retry_in(stale_tick, Some(&actual)), Some(RETRY));
+        assert_eq!(pending.retry_in(stale_tick + RETRY, Some(&actual)), None);
+        pending.registry_changed(start + TIMEOUT - RETRY);
+        assert_eq!(pending.retry_in(start + TIMEOUT, Some(&actual)), None);
+    }
+
+    #[test]
+    fn cached_apps_follow_surviving_desktops() {
+        let app = DesktopApp {
+            windows: vec![42],
+            ..Default::default()
+        };
+        let mut apps = vec![vec![], vec![app.clone()]];
+        remap_apps(&snapshot(&[1, 2], 0), &snapshot(&[2, 3], 1), &mut apps);
+        assert_eq!(apps, vec![vec![app], vec![]]);
+    }
+}
