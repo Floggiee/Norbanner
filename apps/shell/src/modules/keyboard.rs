@@ -66,15 +66,20 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         let row = Rect::new(area.x, y, area.w, row_h - 3.0);
         let radius = t.rounding.medium;
         let on = layout.handle == state.keyboard.current;
-        if on {
-            ui.p.rect(row, radius, pal.primary.with_alpha(0.16));
+        if t.material {
+            ui.choice_row(row, on);
+            ui.click(row, Action::SetKeyboard(layout.handle));
+        } else {
+            if on {
+                ui.p.rect(row, radius, pal.primary.with_alpha(0.16));
+            }
+            ui.button(
+                row,
+                radius,
+                pal.on_surface,
+                Action::SetKeyboard(layout.handle),
+            );
         }
-        ui.button(
-            row,
-            radius,
-            pal.on_surface,
-            Action::SetKeyboard(layout.handle),
-        );
         // Its letters, as the bar shows them.
         let side = row.h * 0.7;
         let badge = Rect::new(

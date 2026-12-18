@@ -165,11 +165,42 @@ impl Ui<'_, '_> {
         hovered
     }
 
+    /// A discrete choice in a Material list. Keep the hover wash inside the fill.
+    pub fn choice_row(&mut self, rect: Rect, selected: bool) {
+        let r = rect.inset(self.t.spacing.extra_small * 0.35);
+        let radius = if selected {
+            self.t.rounding.large
+        } else {
+            self.t.rounding.medium
+        };
+        self.p.rect(
+            r,
+            radius,
+            if selected {
+                self.pal.secondary_container
+            } else {
+                self.layer
+            },
+        );
+        self.state_layer(
+            r,
+            radius,
+            if selected {
+                self.pal.on_secondary_container
+            } else {
+                self.pal.on_surface
+            },
+        );
+    }
+
     pub fn card(&mut self, rect: Rect, radius: f32) {
         self.p.rect(
             rect,
             if self.t.material {
-                self.t.rounding.medium
+                // Keep larger outer cards distinct from compact nested rows.
+                radius
+                    .min(self.t.rounding.large_increased)
+                    .min(rect.w.min(rect.h) * 0.4)
             } else {
                 radius
             },

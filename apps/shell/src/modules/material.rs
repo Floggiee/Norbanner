@@ -23,6 +23,9 @@ pub enum Slot {
     Meter(usize),
     Session(usize),
     Launcher,
+    Mixer,
+    Folder(usize),
+    Tray(usize),
     Notification,
     Media,
     Clock,
@@ -164,6 +167,16 @@ impl Motion {
 }
 
 impl Ui<'_, '_> {
+    pub fn drawer_tile(&mut self, slot: Slot, tile: Rect, hovered: bool) {
+        let amount = self.material_value(slot, hovered, Curve::ExpressiveFastSpatial);
+        let radius = tile.w * (0.45 - 0.13 * amount);
+        let fill = self
+            .layer
+            .mix(self.pal.secondary_container, amount.clamp(0.0, 1.0));
+        self.p.rect(tile, radius, fill);
+        self.state_layer(tile, radius, self.pal.on_secondary_container);
+    }
+
     pub fn material_value(&self, slot: Slot, on: bool, curve: Curve) -> f32 {
         let target = if on { 1.0 } else { 0.0 };
         let scale = self.config.appearance.anim();

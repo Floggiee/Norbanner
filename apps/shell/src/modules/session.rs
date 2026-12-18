@@ -202,7 +202,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
             cx,
             cy,
             if t.material { t.icon.large } else { b * 0.5 },
-            if lit { 1.0 } else { 0.0 },
+            if t.material {
+                focus.clamp(0., 1.)
+            } else if lit {
+                1.0
+            } else {
+                0.0
+            },
             500.0,
             ink,
         );
@@ -212,7 +218,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState) {
             TextStyle::new(t.font.smaller)
                 .weight(if lit { 650.0 } else { 500.0 })
                 .center(),
-            if lit {
+            if t.material {
+                pal.on_surface_variant.mix(ink, focus.clamp(0., 1.))
+            } else if lit {
                 pal.on_surface
             } else {
                 pal.on_surface_variant

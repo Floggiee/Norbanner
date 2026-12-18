@@ -2171,7 +2171,14 @@ fn search_field(ui: &mut Ui, search: Rect, launcher: &LauncherState) {
     let text_rect = Rect::new(
         text_x,
         search.y,
-        search.right() - t.padding.large - text_x,
+        (search.right()
+            - if t.material {
+                search.h * 1.1
+            } else {
+                t.padding.large
+            }
+            - text_x)
+            .max(0.),
         search.h,
     );
     let style = TextStyle::new(t.font.smaller);
@@ -2201,10 +2208,19 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     let pal = *ui.pal;
     let hovered = ui.hovered(r);
     if t.material {
+        let radius = t.rounding.large.min(r.h * 0.42);
         if selected {
-            ui.p.rect(r, t.rounding.medium, pal.secondary_container);
+            ui.p.rect(r, radius, pal.secondary_container);
         }
-        ui.state_layer(r, t.rounding.medium, pal.on_surface);
+        ui.state_layer(
+            r,
+            radius,
+            if selected {
+                pal.on_secondary_container
+            } else {
+                pal.on_surface
+            },
+        );
     } else if selected {
         ui.p.rect(r, t.rounding.small, pal.primary.with_alpha(0.16));
     } else if hovered {
@@ -2261,21 +2277,21 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     }
     let tx = icon.right() + 12.0 * m.d;
     let tw = right - tx;
+    let title_ink = if t.material && selected {
+        pal.on_secondary_container
+    } else {
+        pal.on_surface
+    };
     let style = TextStyle::new(t.font.smaller).weight(if selected { 600.0 } else { 500.0 });
     if item.subtitle.is_empty() {
-        ui.p.text(
-            &item.title,
-            Rect::new(tx, r.y, tw, r.h),
-            style,
-            pal.on_surface,
-        );
+        ui.p.text(&item.title, Rect::new(tx, r.y, tw, r.h), style, title_ink);
     } else {
         let half = r.h / 2.0;
         ui.p.text(
             &item.title,
             Rect::new(tx, r.y + half * 0.15, tw, half),
             style,
-            pal.on_surface,
+            title_ink,
         );
         ui.p.text(
             &item.subtitle,
@@ -2535,7 +2551,9 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         // fills, takes the accent, turns a little and glows (a halo of the
         // same glyph), with no box behind it.
         let beckon = glyph == icons::SETTINGS && !ui.config.launcher.settings_seen;
-        if hovered {
+        if t.material {
+            ui.state_layer(r, t.full, pal.on_surface);
+        } else if hovered {
             ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.08));
         }
         ui.click(r, action);

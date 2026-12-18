@@ -246,7 +246,11 @@ pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
         .iter()
         .any(|entry| entry.key > center.preferences.read_through);
     let size = ui.t.icon.small;
-    ui.button(cell, ui.t.full, ui.pal.primary, Action::ToggleNotifications);
+    if ui.t.material {
+        ui.click(cell, Action::ToggleNotifications);
+    } else {
+        ui.button(cell, ui.t.full, ui.pal.primary, Action::ToggleNotifications);
+    }
     ui.p.icon(
         if quiet {
             icons::NOTIFICATIONS_OFF
@@ -585,7 +589,7 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             side,
         )
     };
-    if toast {
+    if t.material {
         ui.p.rect(mark, t.full, pal.primary_container);
     } else {
         ui.p.rect(mark, t.rounding.medium, pal.secondary_container);
@@ -603,7 +607,7 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             mark.center().1,
             t.icon.small,
             1.0,
-            if toast {
+            if t.material {
                 pal.on_primary_container
             } else {
                 pal.on_secondary_container
@@ -623,7 +627,11 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
         &name,
         Rect::new(x, top, width, line),
         TextStyle::new(t.font.small).weight(600.0),
-        pal.on_surface_variant,
+        if t.material {
+            pal.primary
+        } else {
+            pal.on_surface_variant
+        },
     );
     ui.p.text(
         &entry.title,

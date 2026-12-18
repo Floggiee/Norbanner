@@ -214,7 +214,12 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         let style = TextStyle::new(t.font.normal).weight(600.0);
         let (w, _) = ui.p.measure(&active_label(ui), style);
         // A little slack: text laid out at exactly its width gets ellipsised.
-        w + if t.material { 30.0 } else { 6.0 }
+        let text_width = w + 6.0;
+        if t.material {
+            text_width.max(20.0) + title_padding(&t)
+        } else {
+            text_width
+        }
     };
     let has_active = entries.iter().any(|e| matches!(e, Entry::ActiveWindow));
     let vertical = matches!(along, Along::Vertical);
@@ -248,6 +253,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Desktops => Some(desktops_height(ui)),
                 Entry::Tray => Some(if t.material { inner } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
+                Entry::Clock if t.material && !vertical => Some(horizontal_clock_width(ui)),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui, along)),
                 Entry::Power => Some(inner),
@@ -318,7 +324,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     } else {
         left
     };
-    let active_h = title_length(overflow, active_natural, room);
+    let active_h = if room < title_padding(&t) + 20.0 {
+        0.0
+    } else {
+        title_length(overflow, active_natural, room)
+    };
     let items = items_for(&heights, active_h);
     let slots = layout::flex(
         &items,
@@ -378,7 +388,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     for (entry, slot) in entries.iter().zip(&slots) {
         let Some(slot) = *slot else { continue };
         let rect = along.rect(slot, (cross, inner));
-        if t.material && matches!(entry, Entry::Tray | Entry::Clock | Entry::ActiveWindow) {
+        if t.material && matches!(entry, Entry::Tray | Entry::Clock) {
             ui.p.rect(rect, t.full, ui.layer);
         }
         match entry {
@@ -388,7 +398,14 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::Spacer => {}
             Entry::ActiveWindow => {
                 if active_h > 0. {
-                    active_window(ui, rect, along);
+                    let title = if t.material {
+                        let pill = title_pill(rect, along, active_h);
+                        ui.p.rect(pill, t.full, ui.layer);
+                        pill
+                    } else {
+                        rect
+                    };
+                    active_window(ui, title, along);
                 }
             }
             Entry::Tray => {
@@ -1065,7 +1082,11 @@ fn workspaces(
             Along::Vertical => Rect::new(cx - side / 2.0, at, side, side),
             Along::Horizontal => Rect::new(at, cy - side / 2.0, side, side),
         };
-        ui.p.rect(square, side * 0.24, a.with_alpha(0.22));
+        if t.material {
+            ui.p.rect(square, side * 0.36, pal.secondary_container);
+        } else {
+            ui.p.rect(square, side * 0.24, a.with_alpha(0.22));
+        }
         let accent = match along {
             Along::Vertical => Rect::new(rect.x + 1.5, at + side * 0.25, 3.0, side * 0.5),
             Along::Horizontal => Rect::new(at + side * 0.25, rect.y + 1.5, side * 0.5, 3.0),
@@ -1088,7 +1109,12 @@ fn workspaces(
                 windows: app.windows.clone(),
             }
         };
-        ui.button(tile, side * 0.24, pal.on_surface, action);
+        ui.button(
+            tile,
+            side * if t.material { 0.36 } else { 0.24 },
+            pal.on_surface,
+            action,
+        );
         let icon = tile.inset(side * 0.12);
         // Apps on other workspaces are dimmed.
         // Pinned apps that are not open are dimmed too.
@@ -1250,6 +1276,22 @@ fn active_label(ui: &Ui) -> String {
 
 const DESKTOP_LABEL: &str = "Norbanner";
 
+fn title_padding(t: &crate::tokens::Tokens) -> f32 {
+    if t.material {
+        2.0 * t.padding.medium
+    } else {
+        0.0
+    }
+}
+
+// At either end of the bar the slot can include a flexible spacer.
+fn title_pill(slot: Rect, along: Along, length: f32) -> Rect {
+    match along {
+        Along::Horizontal => slot.centered(length, slot.h),
+        Along::Vertical => slot.centered(slot.w, length),
+    }
+}
+
 fn title_length(mode: ActiveWindowOverflow, natural: f32, room: f32) -> f32 {
     if room < 20. || (mode == ActiveWindowOverflow::Hide && natural > room) {
         0.
@@ -1265,42 +1307,41 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     // Just the app's name, reading along the bar in the accent gradient.
     let label = active_label(ui);
     let style = TextStyle::new(t.font.normal).weight(600.0);
-    let (text_w, _) = ui.p.measure(&label, style);
-    let padding = if t.material { 24.0 } else { 0.0 };
-    let shown = (text_w + 6.0).min(along.span(rect).1 - padding);
+    let shown = if t.material {
+        along.span(rect).1 - title_padding(&t)
+    } else {
+        (ui.p.measure(&label, style).0 + 6.0).min(along.span(rect).1)
+    };
     if shown < 20.0 {
         return;
     }
-    let line = t.font.normal * 1.5;
+    if let Some(active) = active {
+        if t.material {
+            ui.button(
+                rect,
+                t.full,
+                ui.pal.on_surface,
+                Action::FocusWindow(active.hwnd),
+            );
+        } else {
+            ui.click(
+                title_pill(rect, along, shown),
+                Action::FocusWindow(active.hwnd),
+            );
+        }
+    }
+    let text_rect = rect.centered(shown, t.font.normal * 1.5);
+    let (cx, cy) = rect.center();
+    let draw = |p: &mut crate::render::paint::Painter| {
+        if t.material {
+            p.text(&label, text_rect, style.center(), a);
+        } else {
+            p.text_gradient(&label, text_rect, style, a, b);
+        }
+    };
     match along {
-        Along::Vertical => {
-            let (cx, _) = rect.center();
-            if let Some(active) = active {
-                ui.click(
-                    Rect::new(rect.x, rect.center().1 - shown / 2.0, rect.w, shown),
-                    Action::FocusWindow(active.hwnd),
-                );
-            }
-            // In the middle of its room (which is the name's own length,
-            // or a whole gap at an end of the bar).
-            let cy = rect.center().1;
-            let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
-            ui.p.rotated(90.0, cx, cy, |p| {
-                p.text_gradient(&label, text_rect, style, a, b);
-            });
-        }
-        Along::Horizontal => {
-            let (_, cy) = rect.center();
-            if let Some(active) = active {
-                ui.click(
-                    Rect::new(rect.center().0 - shown / 2.0, rect.y, shown, rect.h),
-                    Action::FocusWindow(active.hwnd),
-                );
-            }
-            let cx = rect.center().0;
-            let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
-            ui.p.text_gradient(&label, text_rect, style, a, b);
-        }
+        Along::Vertical => ui.p.rotated(90., cx, cy, draw),
+        Along::Horizontal => draw(ui.p),
     }
 }
 
@@ -1321,6 +1362,18 @@ fn tray(ui: &mut Ui, rect: Rect) {
 
 fn digit_line(t: &crate::tokens::Tokens) -> f32 {
     t.font.large * 1.12
+}
+
+// Reserve equal width for each pair of digits so the clock doesn't
+// move nearby buttons when the minute changes.
+fn horizontal_clock_width(ui: &Ui) -> f32 {
+    let t = ui.t;
+    let c = &ui.config.bar.clock;
+    let extra = usize::from(c.show_date) + usize::from(c.show_seconds);
+    2. * t.padding.medium
+        + 2. * t.font.large * 1.58
+        + t.spacing.extra_small
+        + extra as f32 * (t.font.normal * 1.6 + t.spacing.small)
 }
 
 fn clock_height(ui: &Ui, fit: Fit) -> f32 {
@@ -1347,11 +1400,17 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
     let clock = ui.state.clock;
     ui.button(
         rect,
-        t.rounding.large,
+        if t.material { t.full } else { t.rounding.large },
         pal.on_surface,
         Action::ToggleDashboard,
     );
-    let mut pos = along.span(rect).0 + t.padding.small;
+    let compact = t.material && matches!(along, Along::Horizontal);
+    let mut pos = along.span(rect).0
+        + if compact {
+            t.padding.medium
+        } else {
+            t.padding.small
+        };
     // A piece of the clock, `len` long along the bar.
     let segment = |pos: &mut f32, len: f32| -> Rect {
         let r = match along {
@@ -1366,6 +1425,7 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
     // bottom one.
     let fit_len = |measured: f32, line: f32| match along {
         Along::Vertical => line,
+        Along::Horizontal if compact => t.font.large * 1.58,
         Along::Horizontal => measured.max(line) + 8.0,
     };
     // Weekday, date and seconds only on a side bar: a horizontal one shows
@@ -1394,10 +1454,20 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
         let (tw, _) = ui.p.measure(&date, style);
         ui.p.text(
             &date,
-            segment(&mut pos, fit_len(tw, h)),
+            segment(
+                &mut pos,
+                if compact {
+                    t.font.normal * 1.6
+                } else {
+                    fit_len(tw, h)
+                },
+            ),
             style,
             pal.on_surface_variant,
         );
+        if compact {
+            pos += t.spacing.small;
+        }
     }
     // Big gradient hours over light minutes, with two dots between.
     let line = digit_line(&t);
@@ -1437,12 +1507,22 @@ fn clock(ui: &mut Ui, rect: Rect, fit: Fit, along: Along) {
         pal.on_surface,
     );
     if c.show_seconds {
+        if compact {
+            pos += t.spacing.small;
+        }
         let seconds = format!("{:02}", clock.second);
         let style = TextStyle::new(t.font.normal).center().clock(t.material);
         let (tw, _) = ui.p.measure(&seconds, style);
         ui.p.text(
             &seconds,
-            segment(&mut pos, fit_len(tw, t.font.normal * 1.2)),
+            segment(
+                &mut pos,
+                if compact {
+                    t.font.normal * 1.6
+                } else {
+                    fit_len(tw, t.font.normal * 1.2)
+                },
+            ),
             style,
             pal.on_surface_variant,
         );
@@ -1662,13 +1742,14 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 rect.center().1,
             ),
         };
+        let (cx, cy) = if t.material { cell.center() } else { (cx, cy) };
         let hover = if t.material && !matches!(status, Status::Battery) {
             let hover = ui.material_value(
                 Slot::Status(index),
                 ui.hovered(cell),
                 Curve::ExpressiveFastEffects,
             );
-            if hover > 0.0 && !matches!(status, Status::Notifications) {
+            if hover > 0.0 {
                 let radius = t.icon.small * 0.62;
                 ui.p.circle(cx, cy, radius, pal.on_surface.with_alpha(0.08 * hover));
             }
@@ -1964,6 +2045,21 @@ mod tests {
             assert!(desktop_metrics(&t, 2, c.bar.show_add_desktop).4);
             assert!(!desktop_metrics(&t, 20, true).4);
             assert!(!desktop_metrics(&t, 2, false).4);
+        }
+    }
+
+    #[test]
+    fn title_pill_stays_centered_when_a_spacer_is_absorbed() {
+        for (axis, slot) in [
+            (Along::Horizontal, Rect::new(44., 6., 400., 70.)),
+            (Along::Vertical, Rect::new(6., 44., 70., 400.)),
+        ] {
+            for length in [60., 155., 400.] {
+                let pill = title_pill(slot, axis, length);
+                assert_eq!(axis.span(pill).1, length);
+                assert_eq!(pill.center(), slot.center());
+                assert_eq!(axis.cross(pill), axis.cross(slot));
+            }
         }
     }
 

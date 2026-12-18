@@ -140,7 +140,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
     for &hwnd in app.windows.iter().take(MAX_ROWS) {
         let row = Rect::new(area.x, y, area.w, row_h - 2.0);
         let is_front = front == Some(hwnd);
-        if is_front {
+        if t.material {
+            ui.choice_row(row, is_front);
+        } else if is_front {
             ui.p.rect(row, t.rounding.medium, a.with_alpha(0.12));
             ui.p.rect_gradient(
                 Rect::new(row.x + 4.0, row.y + row.h * 0.25, 3.0, row.h * 0.5),
@@ -149,12 +151,17 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>) {
                 b,
             );
         }
-        let hovered = ui.button(
-            row,
-            t.rounding.medium,
-            pal.on_surface,
-            Action::FocusWindow(hwnd),
-        );
+        let hovered = if t.material {
+            ui.click(row, Action::FocusWindow(hwnd));
+            ui.hovered(row)
+        } else {
+            ui.button(
+                row,
+                t.rounding.medium,
+                pal.on_surface,
+                Action::FocusWindow(hwnd),
+            )
+        };
         // Close button at the row's end, pushed after the row so it wins
         // the click.
         let close_side = t.panel_base * 0.6;

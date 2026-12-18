@@ -308,16 +308,7 @@ fn device_row(ui: &mut Ui, row: Rect, device: &Device, open: bool) {
     let pal = *ui.pal;
     let over = ui.hovered(row);
     if t.material {
-        ui.p.rect(
-            row.inset(t.spacing.extra_small * 0.35),
-            t.rounding.medium,
-            if open {
-                pal.secondary_container
-            } else {
-                ui.layer
-            },
-        );
-        ui.state_layer(row, t.rounding.medium, pal.on_surface);
+        ui.choice_row(row, open);
     } else if open || over {
         ui.p.rect(
             row,

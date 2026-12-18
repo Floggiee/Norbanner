@@ -188,16 +188,17 @@ fn header(ui: &mut Ui, head: Rect) {
     let pal = *ui.pal;
     let side = head.h * 0.78;
     let badge = Rect::new(head.x, head.y + (head.h - side) / 2.0, side, side);
-    ui.p.rect_gradient(
-        badge,
-        side * 0.34,
-        pal.primary,
-        if ui.t.material {
-            pal.primary
-        } else {
-            pal.tertiary
-        },
-    );
+    if t.material {
+        ui.mark(
+            super::material::Slot::Mixer,
+            super::material::Shape::Cookie9,
+            badge,
+            pal.primary,
+            0.,
+        );
+    } else {
+        ui.p.rect_gradient(badge, side * 0.34, pal.primary, pal.tertiary);
+    }
     let (bx, by) = badge.center();
     tune_glyph(ui, bx, by, side * 0.46, pal.on_primary);
 
@@ -247,7 +248,12 @@ fn header(ui: &mut Ui, head: Rect) {
     ui.p.text(
         &subtitle,
         Rect::new(text_x, head.y + head.h * 0.56, text_w, head.h * 0.36),
-        TextStyle::new(t.font.smaller * 0.72).weight(540.0),
+        TextStyle::new(if t.material {
+            t.font.small * 0.9
+        } else {
+            t.font.smaller * 0.72
+        })
+        .weight(540.0),
         pal.on_surface_variant,
     );
 }
@@ -256,6 +262,20 @@ fn header(ui: &mut Ui, head: Rect) {
 fn section(ui: &mut Ui, r: Rect, title: &str) {
     let t = *ui.t;
     let pal = *ui.pal;
+    if t.material {
+        let mut letters = title.chars();
+        let label = letters
+            .next()
+            .map(|first| first.to_uppercase().collect::<String>() + letters.as_str())
+            .unwrap_or_default();
+        ui.p.text(
+            &label,
+            r,
+            TextStyle::new(t.font.small).weight(650.),
+            pal.primary,
+        );
+        return;
+    }
     let style = TextStyle::new(t.font.smaller * 0.68).weight(800.0);
     let label = title.to_uppercase();
     let (tw, _) = ui.p.measure(&label, style);
@@ -309,7 +329,12 @@ fn empty_card(ui: &mut Ui, card: Rect) {
     if !t.material {
         ui.p.outline(card, radius, 1.0, pal.outline_variant.with_alpha(0.18));
     }
-    let style = TextStyle::new(t.font.smaller * 0.80).weight(540.0);
+    let style = TextStyle::new(if t.material {
+        t.font.small
+    } else {
+        t.font.smaller * 0.80
+    })
+    .weight(540.0);
     let text = word("mixer_empty");
     let (tw, _) = ui.p.measure(text, style);
     let icon_side = t.icon.small * 0.95;
@@ -431,11 +456,12 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
     ui.p.text(
         &app.name,
         Rect::new(name_x, top - 1.0, name_w, icon_side + 2.0),
-        TextStyle::new(t.font.smaller * 0.82).weight(if app.active && !muted {
-            680.0
+        TextStyle::new(if t.material {
+            t.font.small
         } else {
-            600.0
-        }),
+            t.font.smaller * 0.82
+        })
+        .weight(if app.active && !muted { 680.0 } else { 600.0 }),
         if muted {
             pal.on_surface_variant
         } else {
@@ -481,7 +507,13 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
         },
     );
 
-    let pstyle = TextStyle::new(t.font.smaller * 0.72).weight(720.0).center();
+    let pstyle = TextStyle::new(if t.material {
+        t.font.small * 0.9
+    } else {
+        t.font.smaller * 0.72
+    })
+    .weight(720.0)
+    .center();
     let (pct_w, _) = ui.p.measure("100%", pstyle);
     let pct = format!("{}%", (app.level * 100.0).round() as u32);
     let pct_rect = Rect::new(right - pct_w, row_y, pct_w, control_side);
@@ -499,30 +531,53 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
     let track_x = mute.right() + gap;
     let track_right = pct_rect.x - gap;
     let track_w = (track_right - track_x).max(20.0);
-    let thick = t.panel_unit * 0.36;
+    let thick = t.panel_unit * if t.material { 0.58 } else { 0.36 };
     let (_, cy) = pct_rect.center();
     let track = Rect::new(track_x, cy - thick / 2.0, track_w, thick);
-    ui.p.rect(track, thick / 2.0, pal.on_surface.with_alpha(0.11));
-
-    let level = app.level.clamp(0.0, 1.0);
-    let knob = thick * if hovered { 1.50 } else { 1.35 };
-    let usable = (track.w - knob * 2.0).max(0.0);
-    let kx = track.x + knob + usable * level;
+    let level = app.level.clamp(0., 1.);
     let fill_color = if muted { pal.outline } else { pal.primary };
-    let fill_w = (kx - track.x).max(thick).min(track.w);
-    ui.p.rect(
-        Rect::new(track.x, track.y, fill_w, thick),
-        thick / 2.0,
-        fill_color,
-    );
-    // The knob is a small ring: a soft halo, the surface, then the accent.
-    ui.p.circle(kx, cy, knob + 1.2, fill_color.with_alpha(0.20));
-    ui.p.circle(kx, cy, knob, pal.surface);
-    ui.p.circle(kx, cy, knob * 0.62, fill_color);
+    if t.material {
+        let x = track.x + level * track.w;
+        let gap = thick * 0.65;
+        for (start, end, color) in [
+            (track.x, x - gap, fill_color),
+            (x + gap, track.right(), pal.surface_container_highest),
+        ] {
+            if end > start {
+                ui.p.rect(Rect::new(start, track.y, end - start, thick), t.full, color);
+            }
+        }
+        let h = thick * if hovered { 2.65 } else { 2.25 };
+        ui.p.rect(
+            Rect::new(x - thick * 0.25, cy - h / 2., thick * 0.5, h),
+            t.full,
+            fill_color,
+        );
+    } else {
+        ui.p.rect(track, thick / 2.0, pal.on_surface.with_alpha(0.11));
 
+        let knob = thick * if hovered { 1.50 } else { 1.35 };
+        let usable = (track.w - knob * 2.0).max(0.0);
+        let kx = track.x + knob + usable * level;
+
+        let fill_w = (kx - track.x).max(thick).min(track.w);
+        ui.p.rect(
+            Rect::new(track.x, track.y, fill_w, thick),
+            thick / 2.0,
+            fill_color,
+        );
+        // The knob is a small ring: a soft halo, the surface, then the accent.
+        ui.p.circle(kx, cy, knob + 1.2, fill_color.with_alpha(0.20));
+        ui.p.circle(kx, cy, knob, pal.surface);
+        ui.p.circle(kx, cy, knob * 0.62, fill_color);
+    }
     // Grab anywhere along the fader's height.
     ui.hslider(
-        Rect::new(track.x - 4.0, row_y, track.w + 8.0, control_side.max(24.0)),
+        if t.material {
+            Rect::new(track.x, row_y, track.w, control_side.max(24.0))
+        } else {
+            Rect::new(track.x - 4.0, row_y, track.w + 8.0, control_side.max(24.0))
+        },
         Slider::App(app.id),
     );
 }
@@ -591,8 +646,15 @@ fn device_line(ui: &mut Ui, line: Rect, device: &Device, glyph: char) {
     ui.p.text(
         &device.name,
         Rect::new(text_x, line.y, name_w, dh),
-        TextStyle::new(t.font.smaller * 0.80).weight(if device.default { 660.0 } else { 520.0 }),
-        if device.default || hovered {
+        TextStyle::new(if t.material {
+            t.font.small
+        } else {
+            t.font.smaller * 0.80
+        })
+        .weight(if device.default { 660.0 } else { 520.0 }),
+        if t.material && device.default {
+            pal.on_secondary_container
+        } else if device.default || hovered {
             pal.on_surface
         } else {
             pal.on_surface_variant
@@ -679,7 +741,12 @@ fn link_line(ui: &mut Ui, line: Rect, glyph: char, label: &str, action: Action) 
             line.right() - text_x - ext - t.spacing.small,
             dh,
         ),
-        TextStyle::new(t.font.smaller * 0.78).weight(560.0),
+        TextStyle::new(if t.material {
+            t.font.small
+        } else {
+            t.font.smaller * 0.78
+        })
+        .weight(560.0),
         if hovered {
             pal.on_surface
         } else {
@@ -710,7 +777,12 @@ fn mic_test(ui: &mut Ui, line: Rect) {
     let on = level.is_some();
     let idle = word("mic_test");
     let live = word("mic_testing");
-    let style = TextStyle::new(t.font.smaller * 0.76).weight(680.0);
+    let style = TextStyle::new(if t.material {
+        t.font.small
+    } else {
+        t.font.smaller * 0.76
+    })
+    .weight(680.0);
     let (idle_w, _) = ui.p.measure(idle, style);
     let (live_w, _) = ui.p.measure(live, style);
     let icon = t.icon.small * 0.9;

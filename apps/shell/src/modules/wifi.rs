@@ -320,16 +320,7 @@ fn network_row(ui: &mut Ui, row: Rect, network: &Network, open: bool) {
     let pal = *ui.pal;
     let over = ui.hovered(row);
     if t.material {
-        ui.p.rect(
-            row.inset(t.spacing.extra_small * 0.35),
-            t.rounding.medium,
-            if open {
-                pal.secondary_container
-            } else {
-                ui.layer
-            },
-        );
-        ui.state_layer(row, t.rounding.medium, pal.on_surface);
+        ui.choice_row(row, open);
     } else if open || over {
         ui.p.rect(row, t.rounding.medium, ui.layer);
     }
@@ -340,6 +331,8 @@ fn network_row(ui: &mut Ui, row: Rect, network: &Network, open: bool) {
     let well = t.icon.small * 1.5;
     if network.connected {
         ui.p.circle(ix, cy, well / 2.0, pal.primary);
+    } else if t.material {
+        ui.p.circle(ix, cy, well / 2.0, pal.surface_container_highest);
     }
     ui.p.icon(
         bars_icon(network.bars),

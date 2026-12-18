@@ -48,14 +48,18 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         let radius = tile.w * 0.3;
         let over = ui.hovered(tile);
         // A soft tile, lit and glowing under the pointer.
-        if over {
-            ui.p.glow(tile, radius, pal.primary.with_alpha(0.25), 6.0);
+        if t.material {
+            ui.drawer_tile(super::material::Slot::Tray(i), tile, over);
+        } else {
+            if over {
+                ui.p.glow(tile, radius, pal.primary.with_alpha(0.25), 6.0);
+            }
+            ui.p.rect(
+                tile,
+                radius,
+                pal.on_surface.with_alpha(if over { 0.14 } else { 0.06 }),
+            );
         }
-        ui.p.rect(
-            tile,
-            radius,
-            pal.on_surface.with_alpha(if over { 0.14 } else { 0.06 }),
-        );
         ui.click(tile, Action::OpenTrayApp(app.path.clone()));
         let side = tile.w * if over { 0.64 } else { 0.58 };
         let (cx, cy) = tile.center();

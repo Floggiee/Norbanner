@@ -133,14 +133,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
         let place = Rect::new(area.x + col * cw, top + row * ch, cw, ch);
         let tile = Rect::new(place.x + (cw - side) / 2.0, place.y, side, side);
         let over = ui.hovered(place);
-        if over {
-            ui.p.glow(tile, radius, pal.primary.with_alpha(0.3), 8.0);
+        if t.material {
+            ui.drawer_tile(super::material::Slot::Folder(k), tile, over);
+        } else {
+            if over {
+                ui.p.glow(tile, radius, pal.primary.with_alpha(0.3), 8.0);
+            }
+            ui.p.rect(
+                tile,
+                radius,
+                pal.on_surface.with_alpha(if over { 0.15 } else { 0.07 }),
+            );
         }
-        ui.p.rect(
-            tile,
-            radius,
-            pal.on_surface.with_alpha(if over { 0.15 } else { 0.07 }),
-        );
         // The name is part of the app: it opens it too.
         ui.click(place, Action::Launch(id.clone()));
         let (cx, cy) = tile.center();

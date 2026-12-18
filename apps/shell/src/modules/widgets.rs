@@ -2488,7 +2488,9 @@ fn transport(
     // Play in the middle.
     let play = Rect::new(cx - size / 2.0, cy - size / 2.0, size, size);
     if track.is_some_and(|t| t.toggle) {
-        ui.p.glow(play, size / 2.0, main.with_alpha(0.45), 10.0);
+        if !ui.t.material {
+            ui.p.glow(play, size / 2.0, main.with_alpha(0.45), 10.0);
+        }
         ui.icon_button(
             play,
             if playing {
@@ -4203,9 +4205,13 @@ fn inspector(ui: &mut Ui, bounds: Rect, safe: Rect, index: usize, widget: &Widge
         let y0 = if pass == 0 { -10_000.0 } else { top };
         if pass == 1 {
             let panel = Rect::new(x, top, width, height);
-            ui.p.glow(panel, 26.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 18.0);
-            liquid_glass(ui, panel, 26.0, bounds);
-            ui.p.rect(panel, 26.0, p.surface_container.with_alpha(0.72));
+            if ui.t.material {
+                ui.p.rect(panel, ui.t.rounding.extra_large, p.surface_container);
+            } else {
+                ui.p.glow(panel, 26.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 18.0);
+                liquid_glass(ui, panel, 26.0, bounds);
+                ui.p.rect(panel, 26.0, p.surface_container.with_alpha(0.72));
+            }
             // A press on the panel keeps the widget chosen.
             ui.click(panel, Action::Desk(Desk::Select(Some(index))));
         }
@@ -4463,9 +4469,13 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
         total,
         chip_h + 20.0,
     );
-    ui.p.glow(bar, bar.h / 2.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 16.0);
-    liquid_glass(ui, bar, bar.h / 2.0, bounds);
-    ui.p.rect(bar, bar.h / 2.0, p.surface_container.with_alpha(0.6));
+    if ui.t.material {
+        ui.p.rect(bar, ui.t.rounding.extra_large, p.surface_container);
+    } else {
+        ui.p.glow(bar, bar.h / 2.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 16.0);
+        liquid_glass(ui, bar, bar.h / 2.0, bounds);
+        ui.p.rect(bar, bar.h / 2.0, p.surface_container.with_alpha(0.6));
+    }
     let mut x = bar.x + 10.0;
     for (i, (name, glyph)) in kinds.iter().enumerate() {
         let chip = Rect::new(x, bar.y + 10.0, widths[i], chip_h);
@@ -4493,7 +4503,9 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
         x += widths[i] + gap;
     }
     let done = Rect::new(x, bar.y + 10.0, widths[kinds.len()], chip_h);
-    ui.p.glow(done, chip_h / 2.0, p.primary.with_alpha(0.4), 8.0);
+    if !ui.t.material {
+        ui.p.glow(done, chip_h / 2.0, p.primary.with_alpha(0.4), 8.0);
+    }
     ui.p.rect(done, chip_h / 2.0, p.primary);
     ui.button(
         done,

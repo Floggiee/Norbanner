@@ -419,6 +419,19 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
     } else {
         ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
     }
+    let style = TextStyle::new(t.font.normal).weight(600.).center();
+    let size = t.icon.small * 0.85;
+    // Drop the icons together when a translated label needs the space.
+    let mut widths = [0.; Page::ALL.len()];
+    let show_icons = t.material
+        && Page::ALL
+            .iter()
+            .take(count)
+            .enumerate()
+            .all(|(index, page)| {
+                widths[index] = ui.p.measure(word(page.label()), style).0 + 6.;
+                size + t.spacing.extra_small + widths[index] + t.padding.small <= width
+            });
     for (index, page) in Page::ALL.into_iter().take(count).enumerate() {
         let pill = cell(index as f32);
         if dash.page != page {
@@ -429,19 +442,38 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
                 Action::DashboardPage(page),
             );
         }
-        ui.p.text(
-            word(page.label()),
-            pill,
-            TextStyle::new(t.font.normal).weight(600.0).center(),
-            pal.on_surface_variant.mix(
-                if t.material {
-                    pal.primary
-                } else {
-                    pal.on_secondary_container
-                },
-                (1.0 - (active - index as f32).abs()).max(0.0),
-            ),
+        let label = word(page.label());
+        let strength = (1.0 - (active - index as f32).abs()).max(0.0);
+        let ink = pal.on_surface_variant.mix(
+            if t.material {
+                pal.primary
+            } else {
+                pal.on_secondary_container
+            },
+            strength,
         );
+        let mut text_rect = pill;
+        if show_icons {
+            let glyph = match page {
+                Page::Dashboard => icons::APPS,
+                Page::Weather => icons::LIGHT_MODE,
+                Page::Workspaces => icons::WORK,
+                Page::Notifications => icons::NOTIFICATIONS,
+            };
+            let label_w = widths[index];
+            let group_w = size + t.spacing.extra_small + label_w;
+            let group = pill.centered(group_w, pill.h);
+            ui.p.icon(
+                glyph,
+                group.x + size / 2.,
+                group.center().1,
+                size,
+                strength,
+                ink,
+            );
+            text_rect = Rect::new(group.right() - label_w, group.y, label_w, group.h);
+        }
+        ui.p.text(label, text_rect, style, ink);
     }
 }
 
