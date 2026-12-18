@@ -3120,13 +3120,9 @@ impl App {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
-                if !screen.dashboard.wanted {
-                    screen.dash_state.select(
-                        crate::modules::dashboard::Page::Dashboard,
-                        scale,
-                        now,
-                    );
-                }
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
                 screen.set_activatable(false);
             }
         }
@@ -3138,6 +3134,13 @@ impl App {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+            // The dashboard hangs from the top; on short screens the two
+            // would meet in the middle, so only one shows.
+            screen.dashboard.set(false, scale, now);
+            screen.dashboard_pinned = false;
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
@@ -3195,11 +3198,9 @@ impl App {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
-            if !screen.dashboard.wanted {
-                screen
-                    .dash_state
-                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
-            }
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -3741,6 +3742,11 @@ impl App {
         let screen = &mut self.screens[i];
         let open = !screen.dashboard.wanted;
         let notification_open = screen.notifications.wanted;
+        let launcher_open = screen.launcher.wanted;
+        if open && launcher_open {
+            // Hand off in one frame so the two drawers never overlap.
+            screen.launcher.close_now();
+        }
         screen.dashboard.set(open, scale, now);
         screen.dashboard_pinned = open;
         screen.dirty = true;
@@ -3752,7 +3758,7 @@ impl App {
                 crate::modules::dashboard::Page::Notifications => self.state.notifications.viewed(),
                 _ => {}
             }
-            if notification_open {
+            if launcher_open || notification_open {
                 self.return_focus();
                 self.close_keyboard_drawers();
             }
@@ -3793,8 +3799,13 @@ impl App {
                 return;
             }
         }
-        if self.screens[i].notifications.wanted {
+        // Never both: the dashboard asks the launcher to make way (which
+        // also puts the weather page away, so this comes first).
+        let notification_open = self.screens[i].notifications.wanted;
+        if notification_open {
             self.return_focus();
+        }
+        if self.screens[i].launcher.wanted || notification_open {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
@@ -6424,10 +6435,12 @@ impl App {
                 } else {
                     0.0
                 };
-                // The dashboard may overlap the launcher, even on short screens.
+                // Not over an open launcher: the two would collide. Only the
+                // top edge knows whether another monitor shares it.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
-                let reachable =
-                    (screen.dashboard.wanted || !shared) && !screen.notifications.wanted;
+                let reachable = (screen.dashboard.wanted || !shared)
+                    && !screen.launcher.wanted
+                    && !screen.notifications.wanted;
                 let over_notch = p
                     .dashboard_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));

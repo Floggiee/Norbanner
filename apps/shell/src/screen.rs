@@ -619,7 +619,7 @@ impl Screen {
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
         // The intro or the Game Over covers the whole screen.
-        self.covered || self.scene.contains(x, y) || self.hit_at(x, y, |_| true).is_some()
+        self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
     }
 
     /// Lets the mouse through everywhere except where the shell is.
@@ -844,7 +844,10 @@ impl Screen {
             } else {
                 1.0
             };
-            (1.0 - fs) * (1.0 - self.dashboard.progress(now) * 2.5).clamp(0.0, 1.0) * lyrics_fade
+            (1.0 - fs)
+                * (1.0 - self.dashboard.progress(now) * 2.5).clamp(0.0, 1.0)
+                * (1.0 - self.launcher.progress(now) * 2.5).clamp(0.0, 1.0)
+                * lyrics_fade
         } else {
             0.0
         };
@@ -1402,12 +1405,6 @@ impl Screen {
                 ui.p.rect(lit, radius, palette.primary.with_alpha(0.14));
             }
             drawer(&mut ui, &placements.lyrics, lyrics::draw);
-            draw_launcher(
-                &mut ui,
-                placements.launcher,
-                placements.dashboard,
-                launcher_state,
-            );
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.
                 let mut dash = Ui {
@@ -1424,6 +1421,12 @@ impl Screen {
                     layer: ui.layer,
                 };
                 dashboard::draw(&mut dash, r, dash_state);
+            });
+            if let Some(blob) = placements.launcher.blob {
+                launcher::backdrop(&mut ui, blob, placements.launcher.content);
+            }
+            drawer(&mut ui, &placements.launcher, |ui, r| {
+                launcher::draw(ui, r, launcher_state)
             });
             drawer(&mut ui, &placements.session, |ui, r| {
                 session::draw(ui, r, session_state)
@@ -1547,58 +1550,10 @@ impl Screen {
 
     /// The topmost hit region under the pointer.
     pub fn hit_at(&self, x: f32, y: f32, want: impl Fn(&HitKind) -> bool) -> Option<&Hit> {
-        top_hit(&self.hits, x, y, want)
-    }
-}
-
-fn top_hit(hits: &[Hit], x: f32, y: f32, want: impl Fn(&HitKind) -> bool) -> Option<&Hit> {
-    for hit in hits.iter().rev().filter(|h| h.rect.contains(x, y)) {
-        if let HitKind::Occlude(blob) = hit.kind {
-            if covers(blob, x, y) {
-                return None;
-            }
-        } else if want(&hit.kind) {
-            return Some(hit);
-        }
-    }
-    None
-}
-
-fn covers(blob: Blob, x: f32, y: f32) -> bool {
-    norbanner_core::sdf::rounded_box(x, y, &blob.rect, blob.radius) <= 0.0
-}
-
-fn draw_launcher(ui: &mut Ui, menu: Placement, dashboard: Placement, state: &LauncherState) {
-    let Some(blob) = menu.blob else { return };
-    let bounds = menu.clip;
-    let cover = dashboard.blob.filter(|d| {
-        bounds.x < d.rect.right()
-            && d.rect.x < bounds.right()
-            && bounds.y < d.rect.bottom()
-            && d.rect.y < bounds.bottom()
-    });
-    let pointer = ui.pointer;
-    let masked = cover.is_some_and(|d| {
-        ui.pointer = pointer.filter(|&(x, y)| !covers(d, x, y));
-        ui.p.begin_cutout(bounds, d.rect, d.radius).is_ok()
-    });
-    launcher::backdrop(ui, blob, menu.content);
-    drawer(ui, &menu, |ui, r| launcher::draw(ui, r, state));
-    ui.pointer = pointer;
-    if let Some(d) = cover {
-        if masked {
-            ui.p.end_cutout();
-        } else {
-            ui.p.clip(bounds);
-            ui.p.rect(d.rect, d.radius, ui.pal.surface);
-            ui.p.unclip();
-        }
-        // Include blank dashboard areas so the launcher cannot receive a
-        // click or scroll through the spaces between dashboard controls.
-        ui.hits.push(Hit {
-            rect: bounds,
-            kind: HitKind::Occlude(d),
-        });
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(x, y) && want(&h.kind))
     }
 }
 
@@ -1870,7 +1825,6 @@ pub fn monitor_key(monitor: HMONITOR) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::Action;
 
     fn devices(n: usize) -> crate::state::SystemState {
         use norbanner_shell::{audio_devices, bluetooth, wifi};
@@ -1955,39 +1909,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn dashboard_blocks_launcher_clicks_and_scrolling_only_under_its_shape() {
-        let menu = Rect::new(0.0, 60.0, 120.0, 180.0);
-        let hits = [
-            Hit {
-                rect: menu,
-                kind: HitKind::Click(Action::LauncherRun(0)),
-            },
-            Hit {
-                rect: menu,
-                kind: HitKind::Scroll(Action::LauncherListScroll(0)),
-            },
-            Hit {
-                rect: menu,
-                kind: HitKind::Occlude(Blob {
-                    rect: Rect::new(0.0, -200.0, 120.0, 300.0),
-                    radius: 16.0,
-                }),
-            },
-            Hit {
-                rect: Rect::new(45.0, 65.0, 30.0, 20.0),
-                kind: HitKind::Click(Action::OpenWeather),
-            },
-        ];
-        let click = |k: &HitKind| matches!(k, HitKind::Click(_));
-        let scroll = |k: &HitKind| matches!(k, HitKind::Scroll(_));
-        assert_eq!(top_hit(&hits, 60.0, 75.0, click), Some(&hits[3]));
-        assert_eq!(top_hit(&hits, 60.0, 75.0, scroll), None);
-        assert_eq!(top_hit(&hits, 60.0, 94.0, click), None);
-        assert_eq!(top_hit(&hits, 60.0, 110.0, scroll), Some(&hits[1]));
-        assert_eq!(top_hit(&hits, 1.0, 99.0, click), Some(&hits[0]));
     }
 
     #[test]
