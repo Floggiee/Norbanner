@@ -391,6 +391,11 @@ export function App() {
     { section: "bar", label: t.barSide, target: "bar-position", keywords: "bar side position izquierda derecha arriba abajo" },
     { section: "bar", label: t.barThickness, target: "bar-position", keywords: "bar thickness width left bar thicker grosor ancho barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
+    { section: "bar", label: t.logoSize, target: "bar-logo", keywords: "custom launcher image size" },
+    { section: "bar", label: t.logoRounding, target: "bar-logo", keywords: "custom launcher image round circle radius" },
+    { section: "bar", label: t.showAddFolder, target: "bar-workspaces", keywords: "plus folder add taskbar" },
+    { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
+    { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
@@ -628,8 +633,15 @@ export function App() {
       </Card>
       <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
-          <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
-            src={config.bar.logo ? customLogo ?? norbannerLogo : norbannerLogo} alt="" />
+          {config.bar.logo && customLogo ? (
+            <div className="logo-preview custom-logo-preview">
+              <img src={customLogo} alt="" style={{
+                width: Math.round((config.bar.logoSize ?? 0.82) * 100) + "%",
+                borderRadius: (config.bar.logoRounding ?? 0) * 100 + "%",
+                objectFit: config.bar.logoRounding ? "cover" : "contain",
+              }} />
+            </div>
+          ) : <img className="logo-preview brand-logo" src={norbannerLogo} alt="" />}
           <div className="logo-text">
             <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
             <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
@@ -644,8 +656,27 @@ export function App() {
             </button>
           </div>
         </div>
+        <SubRow open={!!config.bar.logo} label={t.logoSize}>
+          <Slider label={t.logoSize} unit="%" min={40} max={100}
+            value={Math.round((config.bar.logoSize ?? 0.82) * 100)}
+            onChange={(size) => change({ bar: { logoSize: size / 100 } })} />
+        </SubRow>
+        <SubRow open={!!config.bar.logo} label={t.logoRounding}>
+          <Slider label={t.logoRounding} unit="%" min={0} max={100}
+            value={Math.round((config.bar.logoRounding ?? 0) * 200)}
+            onChange={(amount) => change({ bar: { logoRounding: amount / 200 } })} />
+        </SubRow>
       </Card>
       <Card id="bar-elements" title={t.barEntries}>
+        <Row label={t.activeWindowOverflow} hint={t.activeWindowOverflowHint}>
+          <Segmented label={t.activeWindowOverflow} value={config.bar.activeWindowOverflow ?? "truncate"}
+            options={[
+              { value: "reserve", label: t.keepTitle },
+              { value: "truncate", label: t.shortenTitle },
+              { value: "hide", label: t.hideTitle },
+            ]}
+            onChange={(activeWindowOverflow) => change({ bar: { activeWindowOverflow } })} />
+        </Row>
         {config.bar.entries.some((e) => e.id === "workspaces") && config.bar.entries.some((e) => e.id === "activeWindow") ? (
           <Row label={t.swapAppsName} hint={t.swapAppsNameHint}>
             <button type="button" className="tonal-button" onClick={() => {
@@ -685,6 +716,10 @@ export function App() {
         )}
       </Card>
       <Card id="bar-workspaces" title={t.workspaces}>
+        <Row label={t.showAddFolder}>
+          <Toggle label={t.showAddFolder} checked={config.bar.showAddFolder ?? true}
+            onChange={(showAddFolder) => change({ bar: { showAddFolder } })} />
+        </Row>
         <SubRow open={config.bar.workspaces.showWindows} label={t.taskbarIconSize}>
           <Slider label={t.taskbarIconSize} unit="%" min={75} max={150}
             value={Math.round(config.bar.workspaces.appIconScale * 100)}
@@ -703,6 +738,10 @@ export function App() {
             }}
           />
         </Row>
+        <SubRow open={config.bar.entries.some((e) => e.id === "desktops" && e.enabled)} label={t.showAddDesktop}>
+          <Toggle label={t.showAddDesktop} checked={config.bar.showAddDesktop ?? true}
+            onChange={(showAddDesktop) => change({ bar: { showAddDesktop } })} />
+        </SubRow>
         <Row label={t.workspaceSwitchAnimation} hint={t.workspaceSwitchAnimationHint}>
           <Toggle label={t.workspaceSwitchAnimation}
             checked={config.bar.workspaces.switchAnimation}

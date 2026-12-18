@@ -145,6 +145,18 @@ pub enum Side {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum ActiveWindowOverflow {
+    /// Keep a nominal space for the label even if apps must be dropped.
+    Reserve,
+    /// Use the remaining space and let DirectWrite add the ellipsis.
+    #[default]
+    Truncate,
+    /// Remove the label if it cannot be displayed in full.
+    Hide,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum WorkspaceAppDisplay {
     /// Running apps remain grouped by desktop.
     #[default]
@@ -330,6 +342,12 @@ section!(
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
+        /// Fractions of the bar thickness and rendered image size, respectively.
+        logo_size: f32 = 0.82,
+        logo_rounding: f32 = 0.0,
+        show_add_folder: bool = true,
+        show_add_desktop: bool = true,
+        active_window_overflow: ActiveWindowOverflow = ActiveWindowOverflow::default(),
         show_on_hover: bool = true,
         drag_threshold: f32 = 20.0,
         entries: Vec<Entry> = entries(&[
@@ -947,12 +965,19 @@ impl Config {
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
-        if !self.bar.status_icons.iter().any(|e| e.id == "notifications") {
+        if !self
+            .bar
+            .status_icons
+            .iter()
+            .any(|e| e.id == "notifications")
+        {
             self.bar.status_icons.push(Entry {
                 id: "notifications".into(),
                 enabled: true,
             });
         }
+        self.bar.logo_size = self.bar.logo_size.clamp(0.4, 1.0);
+        self.bar.logo_rounding = self.bar.logo_rounding.clamp(0.0, 0.5);
         self.bar.workspaces.app_icon_scale = self.bar.workspaces.app_icon_scale.clamp(0.75, 1.5);
         // Lists saved before an item existed lack it: it joins, switched off,
         // after workspaces (or logo), so Settings offers it.
@@ -1278,6 +1303,13 @@ mod tests {
             WorkspaceIndicatorScope::Current
         );
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
+        assert_eq!(
+            config.bar.active_window_overflow,
+            ActiveWindowOverflow::Truncate
+        );
+        assert!(config.bar.show_add_desktop && config.bar.show_add_folder);
+        assert_eq!(config.bar.logo_size, 0.82);
+        assert_eq!(config.bar.logo_rounding, 0.0);
         assert_eq!(config.bar.entries.len(), 12);
         assert_eq!(config.dashboard.sections.len(), 5);
         assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
@@ -1402,6 +1434,8 @@ mod tests {
         assert_eq!(zero.border.thickness, 0.0);
         config.border.thickness = 500.0;
         config.bar.thickness = 10.0;
+        config.bar.logo_size = 1.5;
+        config.bar.logo_rounding = 1.0;
         config.bar.workspaces.app_icon_scale = 9.0;
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
@@ -1414,6 +1448,8 @@ mod tests {
         let config = config.sanitized();
         assert_eq!(config.border.thickness, 60.0);
         assert_eq!(config.bar.thickness, 32.0);
+        assert_eq!(config.bar.logo_size, 1.0);
+        assert_eq!(config.bar.logo_rounding, 0.5);
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.5);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);

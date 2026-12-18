@@ -79,6 +79,11 @@ export interface Config {
     persistent: boolean;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;
+    logoSize?: number;
+    logoRounding?: number;
+    showAddFolder?: boolean;
+    showAddDesktop?: boolean;
+    activeWindowOverflow?: "reserve" | "truncate" | "hide";
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];

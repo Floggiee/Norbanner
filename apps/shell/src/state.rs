@@ -200,6 +200,12 @@ impl KeyboardView {
     }
 }
 
+pub struct LauncherLogo {
+    pub image: IconImage,
+    pub key: u64,
+    pub custom: bool,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -252,7 +258,7 @@ pub struct SystemState {
     pub usage: Usage,
     pub user_name: String,
     pub avatar: Option<Arc<IconImage>>,
-    pub logo: Option<Arc<IconImage>>,
+    pub logo: Option<LauncherLogo>,
     /// The wallpaper, small and blurred, for frosted panels; the number
     /// changes with each new one (the image cache key).
     pub backdrop: Option<(u32, Arc<IconImage>)>,

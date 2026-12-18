@@ -9,6 +9,7 @@
 
 use std::time::Instant;
 
+use norbanner_config::ActiveWindowOverflow;
 use norbanner_core::{
     anim::{Anim, Curve},
     geom::Rect,
@@ -277,9 +278,9 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             .collect()
     };
     let fixed_for = |heights: &[Option<f32>]| layout::needed(&items_for(heights, 0.0), spacing);
-    // The app's name counts when choosing what to leave out (up to a
-    // reasonable length), so it is not the first thing squeezed.
-    let wanted_name = if has_active {
+    // Only the legacy mode reserves title space before fitting the apps.
+    let overflow = ui.config.bar.active_window_overflow;
+    let wanted_name = if has_active && overflow == ActiveWindowOverflow::Reserve {
         active_natural.min(t.bar_inner * 4.0) + spacing
     } else {
         0.0
@@ -297,11 +298,20 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         });
     let fixed = fixed_for(&heights);
     let left = (available - fixed).max(0.0);
-    let active_h = if has_active {
-        active_natural.min(left)
+    // A fixed label adds a gap. A label replacing a spacer already
+    // participates in the layout and shares free space with other spacers.
+    let room = if absorbed.is_some() {
+        let shares = items_for(&heights, 0.)
+            .iter()
+            .map(|item| item.grow)
+            .sum::<f32>();
+        left / shares.max(1.)
+    } else if fixed > 0. {
+        (left - spacing).max(0.)
     } else {
-        0.0
+        left
     };
+    let active_h = title_length(overflow, active_natural, room);
     let items = items_for(&heights, active_h);
     let slots = layout::flex(
         &items,
@@ -363,7 +373,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::Workspaces => workspaces(ui, rect, state, fit, along, desktop_switched),
             Entry::Desktops => desktops(ui, rect, state, along),
             Entry::Spacer => {}
-            Entry::ActiveWindow => active_window(ui, rect, along),
+            Entry::ActiveWindow => {
+                if active_h > 0. {
+                    active_window(ui, rect, along);
+                }
+            }
             Entry::Tray => {
                 state.tray = Some(rect);
                 tray(ui, rect);
@@ -604,10 +618,25 @@ static EQ_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 fn logo(ui: &mut Ui, rect: Rect) {
     let hovered = ui.hovered(rect);
     ui.click(rect, Action::ToggleLauncher);
-    let side = rect.w.min(rect.h) * if hovered { 0.92 } else { 0.82 };
+    let custom = ui.state.logo.as_ref().is_some_and(|logo| logo.custom);
+    let scale = if custom {
+        ui.config.bar.logo_size
+    } else {
+        0.82
+    };
+    let side = rect.w.min(rect.h) * (scale + if hovered { 0.1 } else { 0. }).min(1.);
     let image = rect.centered(side, side);
-    if let Some(logo) = ui.state.logo.clone() {
-        ui.p.image_fit(image_key(&format!("logo:{}", logo.width)), &logo, image);
+    if let Some(logo) = &ui.state.logo {
+        if custom && ui.config.bar.logo_rounding > 0. {
+            ui.p.image(
+                logo.key,
+                &logo.image,
+                image,
+                side * ui.config.bar.logo_rounding,
+            );
+        } else {
+            ui.p.image_fit(logo.key, &logo.image, image);
+        }
     } else {
         let (cx, cy) = rect.center();
         let colour = ui.pal.primary;
@@ -713,7 +742,7 @@ fn taskbar_sections_from(
 fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
     let t = ui.t;
     let sections = taskbar_sections(ui, fit);
-    let groups: Vec<f32> = sections
+    let mut groups: Vec<f32> = sections
         .iter()
         .map(|apps| {
             let side = app_cell(t, ui.config.bar.workspaces.app_icon_scale);
@@ -721,28 +750,30 @@ fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
         })
         .filter(|&h| h > 0.0)
         .collect();
-    let folders = folders_length(ui);
-    if groups.is_empty() {
-        return folders + t.padding.small * 2.0;
+    let n = folder_slots(&ui.config.bar);
+    if n > 0 {
+        groups.push(n as f32 * (app_cell(t, ui.config.bar.workspaces.app_icon_scale) + 2.) - 2.);
     }
-    groups.iter().sum::<f32>()
-        + group_gap(t) * groups.len() as f32
-        + folders
-        + t.padding.small * 2.0
+    if groups.is_empty() {
+        return 0.;
+    }
+    groups.iter().sum::<f32>() + group_gap(t) * (groups.len() - 1) as f32 + t.padding.small * 2.
 }
 
-/// The length the app folders and the + take along the bar.
-fn folders_length(ui: &Ui) -> f32 {
-    let n = ui.config.bar.folders.len() + 1;
-    n as f32 * (app_cell(ui.t, ui.config.bar.workspaces.app_icon_scale) + 2.0) - 2.0
+fn folder_slots(bar: &norbanner_config::Bar) -> usize {
+    bar.folders.len() + usize::from(bar.show_add_folder)
 }
 
 /// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
-fn desktop_metrics(t: &crate::tokens::Tokens, count: usize) -> (f32, f32, f32, f32, bool) {
+fn desktop_metrics(
+    t: &crate::tokens::Tokens,
+    count: usize,
+    add: bool,
+) -> (f32, f32, f32, f32, bool) {
     let dot = (t.icon.small * 0.42).clamp(6.0, 10.0);
     let active_len = dot * 2.8;
     let gap = t.spacing.extra_small.max(4.0);
-    let show_add = count < 20;
+    let show_add = add && count < 20;
     let add_len = dot * 1.4;
     (dot, active_len, gap, add_len, show_add)
 }
@@ -750,7 +781,8 @@ fn desktop_metrics(t: &crate::tokens::Tokens, count: usize) -> (f32, f32, f32, f
 fn desktops_height(ui: &Ui) -> f32 {
     let t = ui.t;
     let count = ui.state.desktops.list.len().max(1);
-    let (_, active_len, gap, _, show_add) = desktop_metrics(t, count);
+    let (_, active_len, gap, _, show_add) =
+        desktop_metrics(t, count, ui.config.bar.show_add_desktop);
     let slots = count + usize::from(show_add);
     t.padding.small * 2.0 + slots as f32 * desktop_hit_length(active_len, gap)
 }
@@ -784,7 +816,8 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         .desktop_position(current, scale, ui.now)
         .clamp(0.0, (count - 1) as f32);
 
-    let (dot, active_len, gap, add_len, show_add) = desktop_metrics(&t, count);
+    let (dot, active_len, gap, add_len, show_add) =
+        desktop_metrics(&t, count, ui.config.bar.show_add_desktop);
     let hit_len = desktop_hit_length(active_len, gap);
     let (cross_start, cross_len) = along.cross(rect);
     let cross_mid = cross_start + cross_len / 2.0;
@@ -935,7 +968,8 @@ fn workspaces(
     }
     // The app folders and the +, after a divider.
     let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
-    {
+    let slots = folder_slots(&ui.config.bar);
+    if slots > 0 {
         if !first {
             let gap = group_gap(&t);
             let divider = match along {
@@ -949,7 +983,7 @@ fn workspaces(
             ui.p.rect(divider, 0.75, pal.outline_variant);
             pos += gap;
         }
-        for k in 0..=ui.config.bar.folders.len() {
+        for k in 0..slots {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
@@ -1163,6 +1197,14 @@ fn active_label(ui: &Ui) -> String {
 }
 
 const DESKTOP_LABEL: &str = "Norbanner";
+
+fn title_length(mode: ActiveWindowOverflow, natural: f32, room: f32) -> f32 {
+    if room < 20. || (mode == ActiveWindowOverflow::Hide && natural > room) {
+        0.
+    } else {
+        natural.min(room)
+    }
+}
 
 fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     let active = ui.state.active.clone();
@@ -1795,6 +1837,32 @@ mod tests {
         assert!(matches!(Along::of(wide), Along::Horizontal));
         assert_eq!(Along::Vertical.span(tall), (0.0, 800.0));
         assert_eq!(Along::Horizontal.span(wide), (0.0, 800.0));
+    }
+
+    #[test]
+    fn plus_buttons_release_their_slots_independently() {
+        let mut c = norbanner_config::Config::default();
+        let t = crate::tokens::Tokens::new(&c);
+        assert_eq!(folder_slots(&c.bar), 1);
+        c.bar.show_add_folder = false;
+        assert_eq!(folder_slots(&c.bar), 0);
+        c.bar.folders.push(Default::default());
+        assert_eq!(folder_slots(&c.bar), 1);
+        assert!(desktop_metrics(&t, 2, c.bar.show_add_desktop).4);
+        assert!(!desktop_metrics(&t, 20, true).4);
+        assert!(!desktop_metrics(&t, 2, false).4);
+    }
+
+    #[test]
+    fn title_reappears_only_when_the_selected_policy_fits() {
+        use ActiveWindowOverflow::{Hide, Truncate};
+        for mode in [Truncate, Hide] {
+            assert_eq!(title_length(mode, 120., 10.), 0.);
+            assert_eq!(title_length(mode, 120., 120.), 120.);
+            assert_eq!(title_length(mode, 120., 250.), 120.);
+        }
+        assert_eq!(title_length(Truncate, 120., 70.), 70.);
+        assert_eq!(title_length(Hide, 120., 70.), 0.);
     }
 
     #[test]

@@ -525,6 +525,8 @@ dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1
   background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 38%, transparent);
 }
+.custom-logo-preview { display: grid; place-items: center; padding: 0; }
+.custom-logo-preview img { aspect-ratio: 1; height: auto; }
 .logo-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
 .logo-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logo-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
