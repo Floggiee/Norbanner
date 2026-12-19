@@ -203,7 +203,7 @@ fn header(ui: &mut Ui, head: Rect) {
     if close_hovered {
         ui.p.rect(close, close_side / 2.0, pal.on_surface.with_alpha(0.08));
     }
-    ui.click(close, Action::ToggleMixer);
+    ui.click(close, Action::CloseMixer);
     let (cx, cy) = close.center();
     ui.p.icon(
         icons::CLOSE,

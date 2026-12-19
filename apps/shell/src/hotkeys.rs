@@ -309,6 +309,22 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     result
 }
 
+/// A missed Win release after switching layouts must not turn a typed
+/// letter into Win+N or Win+A. Only the live keys authorize a shortcut.
+fn win_modifier(vk: VIRTUAL_KEY, physical_press: bool, held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    let down = held(VK_LWIN) || held(VK_RWIN);
+    if physical_press
+        && !down
+        && !matches!(vk, VK_LWIN | VK_RWIN)
+        && WIN_DOWN.load(Ordering::Relaxed)
+    {
+        WIN_DOWN.store(false, Ordering::Relaxed);
+        WIN_ALONE.store(false, Ordering::Relaxed);
+        PENDING_WORKSPACE.store(0, Ordering::Relaxed);
+    }
+    down
+}
+
 unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT, bool) {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
@@ -318,11 +334,9 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
         let message = wparam.0 as u32;
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
-        let win_down = WIN_DOWN.load(Ordering::Relaxed)
-            // Recover if another low-level hook consumed the Win key-up before
-            // our hook saw it; otherwise Win+Arrow handling becomes stateful.
-            || unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0 }
-            || unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0 };
+        // SAFETY: Read-only queries for the current asynchronous key state.
+        let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+        let win_down = win_modifier(vk, !injected && down, held);
         if !injected {
             let chord = match vk {
                 VK_LEFT => Some((1, Event::WorkspaceStep(-1))),
@@ -337,7 +351,6 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 if up && HANDLED_CHORDS.fetch_and(!flag, Ordering::Relaxed) & flag != 0 {
                     return (LRESULT(1), true);
                 }
-                let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
                 let enabled = match event {
                     Event::Notifications => {
                         NOTIFICATIONS_KEY.load(Ordering::Relaxed) && !held(VK_CONTROL)
@@ -382,7 +395,6 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
         // Space. Route our own focused windows before their local key handlers.
         let mut plain_action = false;
         if !injected && matches!(vk, VK_SPACE | VK_RETURN) {
-            let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
             let (alt, ctrl, shift) = (held(VK_MENU), held(VK_CONTROL), held(VK_SHIFT));
             plain_action = !alt && !ctrl && !shift && !win_down;
             if vk == VK_SPACE {
@@ -453,14 +465,9 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
             } else if down {
                 WIN_ALONE.store(false, Ordering::Relaxed);
                 if vk == VK_SPACE && LANGUAGE_KEY.load(Ordering::Relaxed) {
-                    // The key's real state, not what the hook remembers: a
-                    // release it missed must not eat the spaces typed later.
-                    // SAFETY: Reads key states.
-                    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
-                    let win = held(VK_LWIN) || held(VK_RWIN);
                     let repeat = SWALLOWED.load(Ordering::Relaxed) == vk.0;
                     // Held down it repeats: one step per press.
-                    if win && !repeat {
+                    if win_down && !repeat {
                         SWALLOWED.store(vk.0, Ordering::Relaxed);
                         // Explorer never sees the space: without another key
                         // it would open Start on the release.
@@ -468,7 +475,7 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                         let step = if held(VK_SHIFT) { -1 } else { 1 };
                         events::push(Event::LanguageKey(step));
                     }
-                    if win || repeat {
+                    if win_down || repeat {
                         return (LRESULT(1), true);
                     }
                 }
@@ -659,6 +666,18 @@ mod tests {
         };
         assert!(!is_windows_navigation(plain.0, plain.1));
     }
+    #[test]
+    fn typing_after_a_missed_win_release_does_not_trigger_notifications() {
+        for letter in [VK_N, VK_A] {
+            WIN_DOWN.store(true, Ordering::Relaxed);
+            assert!(win_modifier(VK_SPACE, true, |key| key == VK_LWIN));
+            // No Win-up event was delivered, but neither key is held now.
+            assert!(!win_modifier(letter, true, |_| false));
+            assert!(!WIN_DOWN.load(Ordering::Relaxed));
+            assert!(win_modifier(letter, true, |key| key == VK_RWIN));
+        }
+    }
+
     #[test]
     fn launcher_space_requires_exact_modifiers() {
         assert_eq!(space_modifier(true, false, false, false), 1);

@@ -3905,7 +3905,7 @@ impl App {
     fn show_osd_unless_bar_mixer(&mut self) {
         if self
             .pointer_screen()
-            .is_some_and(|i| self.screens[i].mixer.wanted && self.screens[i].mixer_pinned)
+            .is_some_and(|i| self.screens[i].mixer_from_bar)
         {
             return;
         }
@@ -4510,6 +4510,18 @@ impl App {
                     );
                 }
             }
+            Action::CloseMixer => {
+                if let Some(i) = self.pointer_screen() {
+                    if self.screens[i].mixer_pinned {
+                        self.close_keyboard_drawers();
+                    } else {
+                        self.screens[i]
+                            .mixer
+                            .set(false, self.config.appearance.anim(), now);
+                        self.screens[i].dirty = true;
+                    }
+                }
+            }
             Action::ToggleMixer => {
                 if self.screens.iter().any(|s| s.mixer_pinned) {
                     self.close_keyboard_drawers();
@@ -4851,7 +4863,7 @@ impl App {
             }
         }
         if let Some(i) = self.pointer_screen()
-            && !self.screens[i].mixer_pinned
+            && !self.screens[i].mixer_from_bar
         {
             let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
             self.screens[i].osd_state.until = Some(Instant::now() + delay);
@@ -5724,7 +5736,7 @@ impl App {
                 self.state.volume = self.audio.as_mut().and_then(AudioWatch::volume);
                 let dragging = self.screens.iter().any(|s| s.drag.is_some());
                 if level_changed(before, self.state.volume) && !dragging {
-                    self.show_osd();
+                    self.show_osd_unless_bar_mixer();
                 }
                 // Brightness keys bypass the audio callback. Confirm changes
                 // on the worker since reading a monitor can be slow.
@@ -6465,7 +6477,7 @@ impl App {
                     screen.osd_dwell = None;
                 }
                 let timed = screen.osd_state.until.is_some_and(|until| now < until);
-                let dragging = screen.drag.is_some();
+                let dragging = screen.drag.is_some() && !screen.mixer_from_bar;
                 let want = hovered || timed || dragging;
                 if want != screen.osd.wanted {
                     screen.osd.set(want, scale, now);
