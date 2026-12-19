@@ -18,6 +18,7 @@ use crate::{
 /// What dragging or scrolling a region controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slider {
+    LauncherPins,
     Volume,
     Brightness(isize),
     /// Playback position, as a fraction of the active track. Nothing draws

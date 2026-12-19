@@ -24,7 +24,7 @@ use crate::{
     render::paint::TextStyle,
     state,
     strings::{text, word},
-    ui::{Ctx, Ui},
+    ui::{Ctx, Slider, Ui},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +58,8 @@ pub struct LauncherState {
     /// Nothing typed: the home view (greeting, shortcuts, frequent apps
     /// as a grid) instead of a result list.
     pub home: bool,
+    /// Visible rows on the Windows-style home grid. Lists use the measured fit.
+    grid_rows: Option<usize>,
     /// What the home view shows below the pinned apps.
     pub view: View,
     /// The apps by category, the categories in display order, empty ones
@@ -286,31 +288,36 @@ impl LauncherState {
         self.follow_selection();
     }
 
-    /// A page up (−1) or down (1).
-    pub fn page(&mut self, delta: i32) {
-        let page = if self.in_gallery() {
-            gallery::COLUMNS * gallery::ROWS
-        } else {
-            self.shown()
-        };
-        self.move_selection(delta * page as i32);
-    }
-
-    /// Scrolls just enough for the selection to show: by whole rows of
-    /// cards in the gallery, by rows of results elsewhere.
-    fn follow_selection(&mut self) {
-        let (columns, rows) = if self.in_gallery() {
+    fn dimensions(&self) -> (usize, usize) {
+        if self.in_gallery() {
             (gallery::COLUMNS, gallery::ROWS)
+        } else if let Some(rows) = self.grid_rows {
+            (GRID_COLUMNS, rows)
         } else {
             (1, self.shown())
-        };
+        }
+    }
+
+    pub fn page(&mut self, delta: i32) {
+        let (columns, rows) = self.dimensions();
+        self.move_selection(delta * (columns * rows) as i32);
+    }
+
+    /// Keep the selection visible and the first item aligned to a row.
+    fn follow_selection(&mut self) {
+        let (columns, rows) = self.dimensions();
         let row = self.selected / columns;
-        let first = self.first / columns;
-        let first = first.clamp((row + 1).saturating_sub(rows), row);
-        self.first = first * columns;
+        let last = self.items.len().div_ceil(columns).saturating_sub(rows);
+        let first = (self.first / columns).clamp((row + 1).saturating_sub(rows), row);
+        self.first = first.min(last) * columns;
         if let Some(gallery) = &mut self.gallery {
             gallery.touched();
         }
+    }
+
+    pub fn select(&mut self, index: usize) {
+        self.selected = index.min(self.items.len().saturating_sub(1));
+        self.follow_selection();
     }
 
     /// Whether the wallpaper cards show instead of rows.
@@ -325,13 +332,47 @@ impl LauncherState {
             self.move_selection(delta * gallery::COLUMNS as i32);
             return;
         }
-        let shown = self.shown();
-        let max_first = self.items.len().saturating_sub(shown) as i32;
-        self.first = (self.first as i32 + delta).clamp(0, max_first) as usize;
+        let (columns, _) = self.dimensions();
+        self.scroll_to_row((self.first / columns).saturating_add_signed(delta as isize));
+    }
+
+    fn scroll_to_row(&mut self, row: usize) {
+        let (columns, rows) = self.dimensions();
+        let last = self.items.len().div_ceil(columns).saturating_sub(rows);
+        self.first = row.min(last) * columns;
         self.selected = self
             .selected
-            .clamp(self.first, self.first + shown.saturating_sub(1))
+            .clamp(self.first, self.first + columns * rows - 1)
             .min(self.items.len().saturating_sub(1));
+    }
+
+    /// Keep a grabbed thumb under the pointer. Clicking the track centres it.
+    pub fn pin_drag_range(&self, track: Rect, y: f32) -> Option<Rect> {
+        let (columns, rows) = self.dimensions();
+        let total = self.items.len().div_ceil(columns);
+        if !self.home || total <= rows || track.h <= 18.0 {
+            return None;
+        }
+        let thumb = scroll_thumb(track, self.first / columns, rows, total);
+        let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
+            y - thumb.y
+        } else {
+            thumb.h / 2.0
+        };
+        Some(Rect::new(
+            track.x,
+            track.y + grab,
+            track.w,
+            track.h - thumb.h,
+        ))
+    }
+
+    pub fn scroll_pins(&mut self, fraction: f32) {
+        if self.home {
+            let (columns, rows) = self.dimensions();
+            let last = self.items.len().div_ceil(columns).saturating_sub(rows);
+            self.scroll_to_row((fraction.clamp(0.0, 1.0) * last as f32).round() as usize);
+        }
     }
 
     /// Counts a launch of `id`, so it rises among the frequent apps.
@@ -403,14 +444,12 @@ impl LauncherState {
             .filter(|a| !is_pin(a))
             .take(MOST_USED)
             .collect();
-        // The grid: the taskbar's pins, then what is used most, then well
+        // The grid: launcher and taskbar pins, then what is used most, then well
         // known apps, then the rest; never help files or uninstallers.
         let capacity = home_grid_capacity(config.launcher.show_categories);
-        let mut pinned: Vec<&App> = start_pins.iter().copied().take(capacity).collect();
+        // Only suggested apps are limited to the first page.
+        let mut pinned = start_pins.clone();
         for app in taskbar_pins {
-            if pinned.len() >= capacity {
-                break;
-            }
             if !pinned.iter().any(|p| p.id == app.id) {
                 pinned.push(app);
             }
@@ -498,12 +537,7 @@ impl LauncherState {
 
     /// Moves the selection on the home grid.
     pub fn move_grid(&mut self, dx: i32, dy: i32) {
-        if self.items.is_empty() {
-            return;
-        }
-        let last = self.items.len() as i32 - 1;
-        let next = self.selected as i32 + dx + dy * GRID_COLUMNS as i32;
-        self.selected = next.clamp(0, last) as usize;
+        self.move_selection(dx + dy * GRID_COLUMNS as i32);
     }
 
     /// Rebuilds the rows for the current query.
@@ -511,6 +545,8 @@ impl LauncherState {
         let prefix = config.launcher.action_prefix.as_str();
         let query = self.query.clone();
         self.home = query.trim().is_empty();
+        self.grid_rows = (self.home && config.launcher.design == LauncherDesign::Windows)
+            .then(|| home_grid_rows(config.launcher.show_categories));
         if self.home {
             self.gallery = None;
             self.build_home(apps, config);
@@ -519,8 +555,7 @@ impl LauncherState {
             } else {
                 self.pinned.clone()
             };
-            self.selected = self.selected.min(self.items.len().saturating_sub(1));
-            self.first = 0;
+            self.select(self.selected);
             return;
         }
         self.items =
@@ -1351,12 +1386,21 @@ fn pinned(
     if show_list_button {
         list_button(ui, head, m);
     }
-    let top = area.y + m.title;
-    let cell_w = area.w / GRID_COLUMNS as f32;
-    for (index, item) in launcher.pinned.iter().take(GRID_COLUMNS * rows).enumerate() {
+    let top = head.bottom();
+    let grid = Rect::new(area.x, top, area.w, rows as f32 * m.cell_h);
+    let grid = pin_scrollbar(ui, grid, launcher, m.d);
+    let cell_w = grid.w / GRID_COLUMNS as f32;
+    for (slot, item) in launcher
+        .pinned
+        .iter()
+        .skip(launcher.first)
+        .take(GRID_COLUMNS * rows)
+        .enumerate()
+    {
+        let index = launcher.first + slot;
         let cell = Rect::new(
-            area.x + (index % GRID_COLUMNS) as f32 * cell_w,
-            top + (index / GRID_COLUMNS) as f32 * m.cell_h,
+            grid.x + (slot % GRID_COLUMNS) as f32 * cell_w,
+            top + (slot / GRID_COLUMNS) as f32 * m.cell_h,
             cell_w,
             m.cell_h,
         )
@@ -1591,13 +1635,19 @@ fn typebar_home(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) 
 }
 
 fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
-    launcher.fit.set(((area.h / m.row).floor() as usize).max(1));
-    ui.scroll(area, Action::LauncherSelect(usize::MAX));
+    let fit = (((area.h + 0.01) / m.row).floor() as usize).max(1);
+    launcher.fit.set(fit);
+    let area = if launcher.home {
+        pin_scrollbar(ui, area, launcher, m.d)
+    } else {
+        ui.scroll(area, Action::LauncherSelect(usize::MAX));
+        area
+    };
     ui.p.clip(area);
     let mut y = area.y;
     let mut index = launcher.first.min(launcher.items.len());
     while let Some(item) = launcher.items.get(index) {
-        if y + m.row > area.bottom() {
+        if y + m.row > area.bottom() + 0.01 {
             break;
         }
         typebar_row(
@@ -1847,6 +1897,35 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     }
 }
 
+/// Reserve a hit target beside the last tile or star only when pins overflow.
+fn pin_scrollbar(ui: &mut Ui, area: Rect, launcher: &LauncherState, scale: f32) -> Rect {
+    let (columns, rows) = launcher.dimensions();
+    let total = launcher.items.len().div_ceil(columns);
+    if total <= rows {
+        return area;
+    }
+    let width = (14.0 * scale).max(10.0).min(area.w);
+    let track = Rect::new(area.right() - width, area.y, width, area.h);
+    ui.scroll(area, Action::LauncherSelect(usize::MAX));
+    ui.slider(track, Slider::LauncherPins);
+    scroll_mark(
+        ui,
+        track.centered(3.0, track.h),
+        launcher.first / columns,
+        rows,
+        total,
+    );
+    Rect::new(area.x, area.y, area.w - width, area.h)
+}
+
+fn scroll_thumb(track: Rect, first: usize, shown: usize, total: usize) -> Rect {
+    let h = (track.h * shown as f32 / total as f32)
+        .max(18.0)
+        .min(track.h);
+    let at = (first as f32 / (total - shown) as f32).min(1.0);
+    Rect::new(track.x, track.y + (track.h - h) * at, track.w, h)
+}
+
 /// Where the rows shown are among all of them: a thin mark on the right
 /// edge of `area`. Nothing when they all fit.
 pub fn scroll_mark(ui: &mut Ui, area: Rect, first: usize, shown: usize, total: usize) {
@@ -1856,11 +1935,9 @@ pub fn scroll_mark(ui: &mut Ui, area: Rect, first: usize, shown: usize, total: u
     let pal = *ui.pal;
     let w = 3.0;
     let track = Rect::new(area.right() - w, area.y, w, area.h);
-    let h = (track.h * shown as f32 / total as f32).max(18.0);
-    let at = first as f32 / (total - shown) as f32;
     ui.p.rect(track, w / 2.0, pal.on_surface.with_alpha(0.06));
     ui.p.rect(
-        Rect::new(track.x, track.y + (track.h - h) * at.min(1.0), w, h),
+        scroll_thumb(track, first, shown, total),
         w / 2.0,
         pal.primary.with_alpha(0.6),
     );
@@ -2045,6 +2122,90 @@ mod tests {
         launcher.refresh(&[], &config);
         assert!(launcher.home && launcher.gallery.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn grid_scrolls_to_all_pins_in_whole_rows() {
+        let apps: Vec<App> = (0..40)
+            .map(|i| App {
+                id: format!("app-{i}"),
+                name: format!("App {i}"),
+                search: format!("app {i}"),
+            })
+            .collect();
+        let mut config = Config::default();
+        for categories in [true, false] {
+            config.launcher.show_categories = categories;
+            let capacity = home_grid_capacity(categories);
+            config.launcher.pins = apps
+                .iter()
+                .take(capacity + GRID_COLUMNS)
+                .map(|a| a.id.clone())
+                .collect();
+            let mut launcher = LauncherState {
+                usage_loaded: true,
+                taskbar: vec![apps[0].id.clone(), apps[39].id.clone()],
+                ..Default::default()
+            };
+            launcher.refresh(&apps, &config);
+            let last = capacity + GRID_COLUMNS;
+            assert_eq!(launcher.items.len(), last + 1);
+            assert!(matches!(&launcher.items[last].kind,Kind::App(id) if id == "app-39"));
+            launcher.scroll(1);
+            assert_eq!(launcher.first, GRID_COLUMNS);
+            launcher.scroll(100);
+            assert_eq!(launcher.first, 2 * GRID_COLUMNS);
+            launcher.scroll(-100);
+            assert_eq!(launcher.first, 0);
+            assert!(launcher.selected < capacity);
+            launcher.select(0);
+            launcher.page(1);
+            assert_eq!(
+                (launcher.selected, launcher.first),
+                (capacity, GRID_COLUMNS)
+            );
+            launcher.move_grid(0, 1);
+            assert_eq!(
+                (launcher.selected, launcher.first),
+                (last, 2 * GRID_COLUMNS)
+            );
+            launcher.scroll_pins(0.0);
+            assert!(launcher.selected < capacity);
+            launcher.scroll_pins(1.0);
+            assert_eq!(launcher.first, 2 * GRID_COLUMNS);
+            launcher.taskbar.clear();
+            config.launcher.pins.truncate(capacity);
+            launcher.refresh(&apps, &config);
+            assert_eq!(launcher.first, 0);
+            assert!(
+                launcher
+                    .pin_drag_range(Rect::new(0., 0., 12., 200.), 50.)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn typebar_thumb_keeps_its_grab_point_and_reaches_both_ends() {
+        let mut launcher = rows(15);
+        launcher.home = true;
+        let track = Rect::new(100., 20., 12., 300.);
+        launcher.scroll_pins(0.5);
+        assert_eq!(launcher.first, 5);
+        let thumb = scroll_thumb(track, 5, 5, 15);
+        let y = thumb.y + 8.0;
+        let Some(range) = launcher.pin_drag_range(track, y) else {
+            panic!("expected scrollable pins")
+        };
+        assert_eq!((y - range.y) / range.h, 0.5);
+        assert_eq!(range.y, track.y + 8.0);
+        assert_eq!(range.bottom(), track.bottom() - thumb.h + 8.0);
+        launcher.scroll_pins(1.0);
+        assert_eq!(launcher.first, 10);
+        launcher.scroll_pins(0.0);
+        assert_eq!(launcher.first, 0);
+        launcher.fit.set(15);
+        assert!(launcher.pin_drag_range(track, y).is_none());
     }
 
     #[test]

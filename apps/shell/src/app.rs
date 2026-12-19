@@ -2775,13 +2775,8 @@ impl App {
         if let Some(index) = self.launcher.items.iter().position(|item| {
             matches!(&item.kind, crate::modules::launcher::Kind::App(id) if id.eq_ignore_ascii_case(app_id))
         }) {
-            self.launcher.selected = index;
-            let shown = (self.config.launcher.max_shown as usize).max(1);
-            if index < self.launcher.first {
-                self.launcher.first = index;
-            } else if index >= self.launcher.first + shown {
-                self.launcher.first = index + 1 - shown;
-            }
+            self.launcher.select(index);
+            self.request_visible_icons();
         }
         self.mark_all_dirty();
     }
@@ -4711,7 +4706,7 @@ impl App {
                 shell_launcher::open_detached(&path.display().to_string());
             }
             Action::LauncherSelect(index) => {
-                self.launcher.selected = index.min(self.launcher.items.len().saturating_sub(1));
+                self.launcher.select(index);
                 self.mark_all_dirty();
             }
             Action::Session(action) => {
@@ -5520,6 +5515,15 @@ impl App {
         }
         .clamp(0.0, 1.0);
         match drag.slider {
+            Slider::LauncherPins => {
+                let before = self.launcher.first;
+                self.launcher.scroll_pins(1.0 - value);
+                if before != self.launcher.first {
+                    self.request_visible_icons();
+                    self.mark_all_dirty();
+                }
+                return;
+            }
             Slider::Volume => {
                 if let Some(audio) = &mut self.audio {
                     let max = self.config.services.max_volume;
@@ -5755,6 +5759,14 @@ impl App {
                 match hit.map(|h| (h.rect, h.kind)) {
                     Some((_, HitKind::Click(action))) => screen.pressed = Some(action),
                     Some((rect, HitKind::VSlider(slider))) => {
+                        let rect = if slider == Slider::LauncherPins {
+                            let Some(range) = self.launcher.pin_drag_range(rect, ly) else {
+                                return;
+                            };
+                            range
+                        } else {
+                            rect
+                        };
                         let drag = Drag {
                             rect,
                             slider,
