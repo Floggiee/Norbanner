@@ -587,7 +587,10 @@ fn condition(ui: &mut Ui, rect: Rect, kind: crate::weather::Kind, is_day: bool) 
     let pal = *ui.pal;
     let (cx, cy) = rect.center();
     let size = rect.w.min(rect.h);
-    let phase = weather_phase(ui.now);
+    let phase = weather_phase(
+        ui.now,
+        ui.config.appearance.weather_animations && ui.config.appearance.anim() > 0.0,
+    );
     match kind {
         crate::weather::Kind::Clear => {
             let radius = size * 0.22;
@@ -686,7 +689,10 @@ fn cloud(ui: &mut Ui, cx: f32, cy: f32, radius: f32, colour: norbanner_theme::Co
     );
 }
 
-fn weather_phase(now: Instant) -> f32 {
+fn weather_phase(now: Instant, animate: bool) -> f32 {
+    if !animate {
+        return 0.0;
+    }
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = *START.get_or_init(|| now);
     now.saturating_duration_since(start).as_secs_f32()
@@ -695,6 +701,14 @@ fn weather_phase(now: Instant) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_icons_stay_still_when_disabled() {
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_secs(3);
+        assert_eq!(weather_phase(now, false), weather_phase(later, false));
+        assert!(weather_phase(now, true) < weather_phase(later, true));
+    }
 
     #[test]
     fn clock_text_follows_the_clock_style() {

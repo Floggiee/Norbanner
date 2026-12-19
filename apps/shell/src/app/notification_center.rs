@@ -78,43 +78,6 @@ impl App {
             return;
         }
         match action {
-            Action::ToggleNotifications => {
-                if self
-                    .screens
-                    .iter()
-                    .any(|screen| screen.notifications_pinned)
-                {
-                    self.return_focus();
-                    self.close_keyboard_drawers();
-                    for screen in &mut self.screens {
-                        screen.notifications_dismissed = true;
-                    }
-                } else if let Some(i) = self
-                    .pointer_screen()
-                    .filter(|&i| !self.screens[i].is_fullscreen)
-                {
-                    let was_open = self.screens[i].notifications.wanted;
-                    self.close_keyboard_drawers();
-                    let now = Instant::now();
-                    let scale = self.config.appearance.anim();
-                    let front = tracker::foreground_window();
-                    if !self.screens.iter().any(|screen| screen.id() == front) {
-                        self.previous_front = front;
-                    }
-                    let screen = &mut self.screens[i];
-                    screen.dashboard.set(false, scale, now);
-                    screen.dashboard_pinned = false;
-                    screen.notifications.set(true, scale, now);
-                    screen.notifications_pinned = true;
-                    if !was_open {
-                        screen.notification_offset = 0;
-                    }
-                    self.state.notifications.viewed();
-                    screen.set_activatable(true);
-                    self.keyboard = Some(screen.id());
-                    take_focus(screen.hwnd);
-                }
-            }
             Action::NotificationPanel => return,
             Action::ToggleNotificationQuiet => self.state.notifications.toggle_quiet(),
             Action::ClearNotifications => self.state.notifications.clear(),

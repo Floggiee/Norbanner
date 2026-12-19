@@ -1347,6 +1347,19 @@ mod tests {
     }
 
     #[test]
+    fn every_tab_has_a_label() {
+        for page in [
+            Page::Dashboard,
+            Page::Weather,
+            Page::Workspaces,
+            Page::Notifications,
+        ] {
+            let key = page.label();
+            assert_ne!(crate::strings::word(key), key);
+        }
+    }
+
+    #[test]
     fn page_selection_animates_the_page_change() {
         let now = Instant::now();
         let mut dash = DashState::default();

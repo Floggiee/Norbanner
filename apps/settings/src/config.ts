@@ -43,6 +43,7 @@ export interface Config {
     padding: Scale;
     font: { family: { sans: string; mono: string; material: string }; size: Scale };
     animScale: number;
+    weatherAnimations: boolean;
     startupAnimation: boolean;
     shutdownAnimation: boolean;
     neonFrame?: boolean;
@@ -98,6 +99,7 @@ export interface Config {
     dragThreshold: number;
     entries: Entry[];
     pins?: string[] | null;
+    hoverPanels: boolean;
     statusIcons: Entry[];
     workspaces: {
       shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number;

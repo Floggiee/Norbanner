@@ -257,6 +257,7 @@ section!(
         font: FontConfig = FontConfig::default(),
         /// Multiplies every animation duration; 0 turns animations off.
         anim_scale: f32 = 1.0,
+        weather_animations: bool = true,
         /// Star Play, the arcade start screen, while the shell starts.
         startup_animation: bool = true,
         /// The "Game Over" screens before shutting down, restarting,
@@ -393,6 +394,8 @@ section!(
             // The user's picture: the control centre comes out of it.
             ("power", true),
         ]),
+        /// Hover opens a preview. Clicking the icon keeps the panel open.
+        hover_panels: bool = true,
         status_icons: Vec<Entry> = entries(&[
             // Only the battery: the rest is in the control centre.
             ("lockStatus", false),
@@ -1430,6 +1433,19 @@ mod tests {
         assert_eq!(saved["openIndicatorStyle"], "edge");
         assert_eq!(saved["themeActiveIndicator"], false);
         assert_eq!(saved["themeOpenIndicators"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn hover_and_weather_preferences_are_independent() -> Result<(), serde_json::Error> {
+        let defaults: Config = serde_json::from_str("{}")?;
+        assert!(defaults.bar.hover_panels && defaults.appearance.weather_animations);
+        let cfg: Config = serde_json::from_str(
+            r#"{"bar":{"hoverPanels":false},"appearance":{"weatherAnimations":false}}"#,
+        )?;
+        assert!(!cfg.bar.hover_panels && !cfg.appearance.weather_animations);
+        assert_eq!(cfg.bar.show_on_hover, defaults.bar.show_on_hover);
+        assert_eq!(cfg.appearance.anim_scale, defaults.appearance.anim_scale);
         Ok(())
     }
 

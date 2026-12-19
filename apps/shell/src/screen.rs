@@ -252,6 +252,65 @@ pub struct PinDrag {
     pub moving: bool,
 }
 
+/// Bar controls with a drawer. Only a click may transfer keyboard focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusPanel {
+    Audio,
+    Keyboard,
+    Wifi,
+    Bluetooth,
+    Battery,
+    Notifications,
+}
+
+impl StatusPanel {
+    pub fn button(self, bar: &BarState) -> Option<Rect> {
+        match self {
+            Self::Audio => bar.audio,
+            Self::Keyboard => bar.keyboard,
+            Self::Wifi => bar.network,
+            Self::Bluetooth => bar.bluetooth,
+            Self::Battery => bar.battery,
+            Self::Notifications => bar.notifications,
+        }
+    }
+
+    pub fn at(bar: &BarState, x: f32, y: f32) -> Option<Self> {
+        [
+            Self::Audio,
+            Self::Keyboard,
+            Self::Wifi,
+            Self::Bluetooth,
+            Self::Battery,
+            Self::Notifications,
+        ]
+        .into_iter()
+        .find(|panel| panel.button(bar).is_some_and(|r| r.contains(x, y)))
+    }
+
+    pub fn placement(self, p: &Placements) -> Placement {
+        match self {
+            Self::Audio => p.mixer,
+            Self::Keyboard => p.keyboard,
+            Self::Wifi => p.wifi,
+            Self::Bluetooth => p.bluetooth,
+            Self::Battery => p.battery,
+            Self::Notifications => p.notifications,
+        }
+    }
+
+    pub fn drawer(self, screen: &mut Screen) -> &mut Drawer {
+        match self {
+            Self::Audio => &mut screen.mixer,
+            Self::Keyboard => &mut screen.keyboard,
+            Self::Wifi => &mut screen.wifi,
+            Self::Bluetooth => &mut screen.bluetooth,
+            Self::Battery => &mut screen.battery,
+            Self::Notifications => &mut screen.notifications,
+        }
+    }
+}
+
 pub struct Screen {
     pub hwnd: HWND,
     pub monitor: isize,
@@ -305,7 +364,8 @@ pub struct Screen {
     /// when the pointer leaves it.
     pub session_pinned: bool,
     pub notifications_pinned: bool,
-    pub notifications_dismissed: bool,
+    pub status_preview: Option<StatusPanel>,
+    pub status_dismissed: Option<StatusPanel>,
     /// The volume mixer was opened from the bar's audio icon (pinned beside
     /// the bar instead of attached to the right-edge OSD).
     pub mixer_pinned: bool,
@@ -509,7 +569,8 @@ impl Screen {
             dashboard_pinned: false,
             session_pinned: false,
             notifications_pinned: false,
-            notifications_dismissed: false,
+            status_preview: None,
+            status_dismissed: None,
             mixer_pinned: false,
             mixer_from_bar: false,
             session_dismissed: false,
@@ -612,6 +673,8 @@ impl Screen {
             self.battery.set(false, anim_scale, now);
             self.notifications.set(false, anim_scale, now);
             self.notifications_pinned = false;
+            self.status_preview = None;
+            self.status_dismissed = None;
             self.session_pinned = false;
             self.keyboard.set(false, anim_scale, now);
             self.keyboard_until = None;
@@ -718,6 +781,7 @@ impl Screen {
         let full_bar = bar::width(t.bar_inner, config.border.thickness, t.padding.small);
         let bar_target = if config.bar.persistent
             || self.bar_hovered
+            || self.status_preview.is_some()
             || self.notifications.wanted
             || self.notifications.animating(now)
         {
@@ -2047,13 +2111,21 @@ fn melt_into_frame(mut placement: Placement, inner: Rect) -> Placement {
     placement
 }
 
+fn drawer_pointer(pointer: Option<(f32, f32)>, placement: &Placement) -> Option<(f32, f32)> {
+    pointer.filter(|&(x, y)| placement.clip.contains(x, y))
+}
+
 fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
     if placement.blob.is_none() || placement.clip.w < 1.0 || placement.clip.h < 1.0 {
         return;
     }
     ui.p.clip(placement.clip);
     let hits_before = ui.hits.len();
+    // A sliding control may pass under the pointer outside the visible drawer.
+    let pointer = ui.pointer;
+    ui.pointer = drawer_pointer(pointer, placement);
     f(ui, placement.content);
+    ui.pointer = pointer;
     // Only what shows can be clicked.
     crate::ui::clip_hits(&mut ui.hits[hits_before..], placement.clip);
     ui.p.unclip();
@@ -2083,6 +2155,25 @@ mod preview;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sliding_drawer_cannot_hover_through_the_bar() {
+        let inner = Rect::new(50.0, 50.0, 600.0, 600.0);
+        for (edge, point) in [
+            (Edge::Left, (25., 350.)),
+            (Edge::Right, (675., 350.)),
+            (Edge::Top, (350., 25.)),
+            (Edge::Bottom, (350., 675.)),
+        ] {
+            let p = place(inner, edge, 350., 200., 200., 0.5, 16., 8.);
+            assert!(p.content.contains(point.0, point.1));
+            assert_eq!(drawer_pointer(Some(point), &p), None);
+            assert_eq!(
+                drawer_pointer(Some(p.clip.center()), &p),
+                Some(p.clip.center())
+            );
+        }
+    }
 
     #[test]
     fn a_bubble_hugs_the_edges_of_its_axis() {
