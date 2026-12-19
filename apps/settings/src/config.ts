@@ -102,7 +102,7 @@ export interface Config {
     hoverPanels: boolean;
     statusIcons: Entry[];
     workspaces: {
-      shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean;
+      shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean; showWorkspaceButtons: boolean;
       appIconScale: number; appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
       windowsSwitchAnimation: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;

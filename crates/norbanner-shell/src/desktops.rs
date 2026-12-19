@@ -7,6 +7,7 @@
 //! System shortcuts cover builds where Explorer exposes a different service.
 
 mod switcher;
+pub use switcher::move_windows;
 
 use windows::{
     Win32::{

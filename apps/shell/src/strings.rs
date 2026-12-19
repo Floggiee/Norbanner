@@ -1194,6 +1194,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["More apps", "Más apps", "Plus d’apps", "Mais apps"],
     ),
     (
+        "move_to_workspace",
+        [
+            "Move to workspace {}",
+            "Mover al espacio {}",
+            "Déplacer vers l’espace {}",
+            "Mover para o espaço {}",
+        ],
+    ),
+    (
         "move_to_monitor",
         [
             "Move to monitor {}",

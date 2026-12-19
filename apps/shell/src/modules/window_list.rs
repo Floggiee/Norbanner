@@ -30,7 +30,21 @@ fn row_height(ui: &Ctx) -> f32 {
     thumb_size(ui).1 + ui.t.padding.small * 2.0
 }
 
-fn header_height(ui: &Ctx) -> f32 {
+fn header_height(ui: &Ctx, player: bool) -> f32 {
+    if player {
+        let count =
+            ui.state
+                .monitors
+                .len()
+                .max(if ui.config.bar.workspaces.show_workspace_buttons {
+                    ui.state.desktops.list.len()
+                } else {
+                    0
+                });
+        if count > 2 {
+            return ui.t.bar_inner * if count > 3 { 1.85 } else { 1.3 };
+        }
+    }
     ui.t.bar_inner * 0.85
 }
 
@@ -46,6 +60,159 @@ fn playing<'a>(state: &'a SystemState, app: &DesktopApp) -> Option<&'a Track> {
         .filter(|track| !track.app.is_empty() && crate::app::plays_from(&app.app_id, &track.app))
 }
 
+const MAX_DESTINATIONS: usize = 2;
+
+#[derive(Default)]
+pub struct DestinationScroll(std::collections::HashMap<(isize, bool), usize>);
+
+impl DestinationScroll {
+    pub fn scroll(&mut self, state: &SystemState, hwnd: isize, workspaces: bool, delta: i32) {
+        let count = if workspaces {
+            state.desktops.list.len()
+        } else {
+            state.monitors.len()
+        };
+        let last = count.saturating_sub(1 + MAX_DESTINATIONS);
+        let offset = self.0.entry((hwnd, workspaces)).or_default();
+        *offset = (*offset)
+            .min(last)
+            .saturating_add_signed(delta as isize)
+            .min(last);
+    }
+}
+
+fn destinations(count: usize, source: usize, offset: usize) -> impl Iterator<Item = usize> {
+    let count = count.saturating_sub(1);
+    let first = offset.min(count.saturating_sub(MAX_DESTINATIONS));
+    (first..count)
+        .take(MAX_DESTINATIONS)
+        .map(move |index| index + usize::from(index >= source))
+}
+
+fn column_slot(column: Rect, count: usize, index: usize) -> Rect {
+    let side = column.w;
+    Rect::new(
+        column.x,
+        column.center().1 + (index as f32 - count as f32 * 0.5) * side,
+        side,
+        side,
+    )
+}
+
+fn arrows(
+    ui: &mut Ui,
+    column: Rect,
+    hwnd: isize,
+    workspaces: bool,
+    offset: usize,
+    last: usize,
+    ink: Color,
+) {
+    let action = |delta| Action::ScrollDestinations {
+        hwnd,
+        workspaces,
+        delta,
+    };
+    ui.scroll(column, action(0));
+    let h = (column.h - column.w * MAX_DESTINATIONS as f32) / 2.0;
+    for (down, enabled) in [(false, offset > 0), (true, offset < last)] {
+        let y = if down { column.bottom() - h } else { column.y };
+        let r = Rect::new(column.x, y, column.w, h);
+        let dir = if down { 1 } else { -1 };
+        if enabled {
+            ui.button(r, h / 2.0, ink, action(dir));
+        } else {
+            // Consume clicks at the limit so they can't focus the window behind the arrow.
+            ui.click(r, action(0));
+        }
+        let (x, y) = r.center();
+        let dx = r.w * 0.15;
+        let dy = dx * 0.5 * dir as f32;
+        ui.p.polyline(
+            &[(x - dx, y - dy), (x, y + dy), (x + dx, y - dy)],
+            (r.w * 0.065).max(1.0),
+            if enabled { ink } else { ink.fade(0.3) },
+        );
+    }
+}
+
+/// From left to right: workspaces, monitors, close. Each column has its own offset.
+fn move_buttons(
+    ui: &mut Ui,
+    hwnd: isize,
+    monitor: isize,
+    close: Rect,
+    ink: Color,
+    scroll: &DestinationScroll,
+) -> f32 {
+    let state = ui.state;
+    let here = state.window_monitors.get(&hwnd).copied().unwrap_or(monitor);
+    let mut x = close.x;
+    for workspaces in [false, true] {
+        let (count, source) = if workspaces {
+            if !ui.config.bar.workspaces.show_workspace_buttons {
+                continue;
+            }
+            (state.desktops.list.len(), state.window_workspace(hwnd))
+        } else {
+            (
+                state.monitors.len(),
+                state.monitors.iter().position(|&(id, _)| id == here),
+            )
+        };
+        let Some(source) = source.filter(|&i| i < count && count > 1) else {
+            continue;
+        };
+        x -= close.w;
+        let column = Rect::new(x, close.y - close.h, close.w, close.h * 3.0);
+        let last = count.saturating_sub(1 + MAX_DESTINATIONS);
+        let offset = scroll
+            .0
+            .get(&(hwnd, workspaces))
+            .copied()
+            .unwrap_or(0)
+            .min(last);
+        if last > 0 {
+            arrows(ui, column, hwnd, workspaces, offset, last, ink);
+        }
+        for (index, i) in destinations(count, source, offset).enumerate() {
+            let r = column_slot(column, (count - 1).min(MAX_DESTINATIONS), index);
+            if workspaces {
+                ui.button(
+                    r,
+                    r.w / 2.0,
+                    ink,
+                    Action::MoveToDesktop {
+                        windows: vec![hwnd],
+                        target: state.desktops.list[i].id,
+                    },
+                );
+                let badge = r.inset(r.w * 0.19);
+                ui.p.outline(badge, badge.w * 0.28, 1.3, ink);
+                ui.p.text(
+                    &(i + 1).to_string(),
+                    badge,
+                    TextStyle::new(badge.h * 0.68).weight(700.0).center(),
+                    ink,
+                );
+            } else {
+                let (to, number) = state.monitors[i];
+                monitor_button(
+                    ui,
+                    r,
+                    number,
+                    ink,
+                    Action::MoveWindows {
+                        windows: vec![hwnd],
+                        monitor: to,
+                    },
+                );
+            }
+        }
+    }
+    x
+}
+
 pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
     let t = ui.t;
     // Narrower out of a top or bottom bar: it rises over the windows, and
@@ -55,14 +222,22 @@ pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
         norbanner_config::Side::Top | norbanner_config::Side::Bottom
     );
     let base = if horizontal { 310.0 } else { 380.0 };
-    let w = base * (t.bar_inner / 44.0) + t.padding.medium * 2.0;
+    // The original width already includes space for one destination.
+    let count = usize::from(ui.state.monitors.len() > 1)
+        + usize::from(
+            ui.config.bar.workspaces.show_workspace_buttons && ui.state.desktops.list.len() > 1,
+        );
+    let w = count.saturating_sub(1) as f32 * t.bar_inner * 0.6
+        + base * (t.bar_inner / 44.0)
+        + t.padding.medium * 2.0;
     // The playing app: its name and the player, no window pictures.
-    let body = if app.and_then(|a| playing(ui.state, a)).is_some() {
+    let player = app.and_then(|a| playing(ui.state, a)).is_some();
+    let body = if player {
         controls_height(ui) + t.spacing.small
     } else {
         app.map_or(1, |a| a.windows.len().clamp(1, MAX_ROWS)) as f32 * row_height(ui)
     };
-    let h = t.padding.medium * 2.0 + header_height(ui) + body;
+    let h = t.padding.medium * 2.0 + header_height(ui, player) + body;
     (w, h)
 }
 
@@ -80,20 +255,26 @@ fn monitor_button(ui: &mut Ui, r: Rect, number: u32, ink: Color, action: Action)
     ui.p.text(&number.to_string(), screen, text, ink);
 }
 
-pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
+pub fn draw(
+    ui: &mut Ui,
+    rect: Rect,
+    app: Option<&DesktopApp>,
+    monitor: isize,
+    scroll: &DestinationScroll,
+) {
     let Some(app) = app else { return };
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = (pal.primary, pal.tertiary);
     let ctx = ui.ctx();
-    let header_h = header_height(&ctx);
+    let header_h = header_height(&ctx, playing(ui.state, app).is_some());
     let row_h = row_height(&ctx);
     let (tw, th) = thumb_size(&ctx);
     let controls_h = controls_height(&ctx);
     let area = rect.inset(t.padding.medium);
 
     // Header: icon and the app's name.
-    let icon_side = header_h * 0.62;
+    let icon_side = t.bar_inner * 0.85 * 0.62;
     let icon = Rect::new(
         area.x + t.padding.small,
         area.y + (header_h - icon_side) / 2.0,
@@ -111,33 +292,38 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
             .to_string()
     });
     let name_x = icon.right() + t.spacing.medium;
+    let mut name_end = area.right();
+    let track = playing(ui.state, app);
+    if track.is_some()
+        && let Some(&hwnd) = app.windows.first()
+    {
+        let side = t.bar_inner * 0.6;
+        let close = Rect::new(
+            area.right() - side - t.padding.small,
+            area.y + (header_h - side) / 2.0,
+            side,
+            side,
+        );
+        ui.icon_button(
+            close,
+            icons::CLOSE,
+            side * 0.6,
+            0.0,
+            None,
+            pal.on_surface_variant,
+            Action::CloseWindow(hwnd),
+        );
+        name_end = move_buttons(ui, hwnd, monitor, close, pal.on_surface_variant, scroll)
+            - t.spacing.small;
+    }
     ui.p.text(
         &name,
-        Rect::new(name_x, area.y, area.right() - name_x, header_h),
+        Rect::new(name_x, area.y, (name_end - name_x).max(0.0), header_h),
         TextStyle::new(t.font.normal).weight(700.0),
         a,
     );
 
-    // The playing app: the ✕ beside its name and the player under it.
-    if let Some(track) = playing(ui.state, app) {
-        if let Some(&hwnd) = app.windows.first() {
-            let side = t.bar_inner * 0.6;
-            let close = Rect::new(
-                area.right() - side - t.padding.small,
-                area.y + (header_h - side) / 2.0,
-                side,
-                side,
-            );
-            ui.icon_button(
-                close,
-                icons::CLOSE,
-                side * 0.6,
-                0.0,
-                None,
-                pal.on_surface_variant,
-                Action::CloseWindow(hwnd),
-            );
-        }
+    if let Some(track) = track {
         let card = Rect::new(
             area.x,
             area.y + header_h + t.spacing.small,
@@ -172,7 +358,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
         );
         // Close button at the row's end, pushed after the row so it wins
         // the click.
-        let close_side = t.bar_inner * 0.6;
+        let close_side = (t.bar_inner * 0.6).min(row.h / 3.0);
         let close = Rect::new(
             row.right() - close_side - (row.h - close_side) / 2.0,
             row.y + (row.h - close_side) / 2.0,
@@ -192,29 +378,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
             },
             Action::CloseWindow(hwnd),
         );
-        // With several monitors: to the next one.
-        let mut free = close.x;
-        let next = ui.state.next_monitor(
-            ui.state
-                .window_monitors
-                .get(&hwnd)
-                .copied()
-                .unwrap_or(monitor),
-        );
-        if let Some((to, number)) = next {
-            let button = Rect::new(close.x - close_side, close.y, close_side, close_side);
-            let ink = if hovered || is_front {
-                pal.on_surface
-            } else {
-                pal.on_surface_variant.with_alpha(0.6)
-            };
-            let action = Action::MoveWindows {
-                windows: vec![hwnd],
-                monitor: to,
-            };
-            monitor_button(ui, button, number, ink, action);
-            free = button.x;
-        }
+        let ink = if hovered || is_front {
+            pal.on_surface
+        } else {
+            pal.on_surface_variant.with_alpha(0.6)
+        };
+        let free = move_buttons(ui, hwnd, monitor, close, ink, scroll);
         // The window's picture, or the app's icon until there is one (and
         // for minimized windows, which cannot draw themselves).
         let thumb = Rect::new(row.x + t.padding.medium, row.y + (row.h - th) / 2.0, tw, th);
@@ -250,7 +419,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
             Rect::new(
                 text_x,
                 row.y + t.padding.small,
-                free - text_x - t.spacing.small,
+                (free - text_x - t.spacing.small).max(0.0),
                 row.h - t.padding.small * 2.0,
             ),
             TextStyle::new(t.font.smaller)
@@ -263,5 +432,63 @@ pub fn draw(ui: &mut Ui, rect: Rect, app: Option<&DesktopApp>, monitor: isize) {
             },
         );
         y += row_h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_skip_the_source_and_reach_every_other_destination() {
+        for count in 1..10 {
+            for source in 0..count {
+                let mut seen = Vec::new();
+                for offset in 0..count {
+                    let page = destinations(count, source, offset).collect::<Vec<_>>();
+                    assert_eq!(page.len(), (count - 1).min(2));
+                    seen.extend(page);
+                }
+                seen.sort_unstable();
+                seen.dedup();
+                assert_eq!(
+                    seen,
+                    (0..count).filter(|&i| i != source).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scrolling_is_independent_for_each_column_and_window() {
+        let mut state = SystemState {
+            monitors: vec![(1, 1), (2, 2), (3, 3), (4, 4)],
+            ..Default::default()
+        };
+        state.desktops.list = (1..=5)
+            .map(|id| norbanner_shell::desktops::Desktop {
+                id: windows::core::GUID::from_u128(id),
+                name: None,
+            })
+            .collect();
+        let mut scroll = DestinationScroll::default();
+        scroll.scroll(&state, 11, false, 1);
+        scroll.scroll(&state, 11, true, 5);
+        scroll.scroll(&state, 22, true, -1);
+        assert_eq!(scroll.0[&(11, false)], 1);
+        assert_eq!(scroll.0[&(11, true)], 2);
+        assert_eq!(scroll.0[&(22, true)], 0);
+        state.desktops.list.pop();
+        scroll.scroll(&state, 11, true, -1);
+        assert_eq!(scroll.0[&(11, true)], 0);
+    }
+
+    #[test]
+    fn one_button_or_the_boundary_between_two_is_centered() {
+        let column = Rect::new(12., 20., 26., 78.);
+        let y = column.center().1;
+        assert_eq!(column_slot(column, 1, 0).center().1, y);
+        assert_eq!(column_slot(column, 2, 0).bottom(), y);
+        assert_eq!(column_slot(column, 2, 1).y, y);
     }
 }

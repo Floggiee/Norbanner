@@ -456,7 +456,7 @@ export function App() {
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
-    { section: "bar", label: t.workspacesPerMonitor, target: "bar-workspaces", keywords: "monitor display screens all apps" },
+    { section: "bar", label: t.workspaceButtons, target: "bar-workspaces", keywords: "move windows virtual desktop workspace buttons" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
     { section: "bar", label: t.windowsSwitchAnimation, target: "bar-workspaces", keywords: "workspace desktop animation slide" },
@@ -1120,6 +1120,10 @@ export function App() {
             ]}
             onChange={(appDisplay) => change({ bar: { workspaces: { appDisplay } } })}
           />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.workspaceButtons}>
+          <Toggle label={t.workspaceButtons} checked={config.bar.workspaces.showWorkspaceButtons}
+            onChange={(showWorkspaceButtons) => change({ bar: { workspaces: { showWorkspaceButtons } } })} />
         </SubRow>
         <SubRow open={config.bar.workspaces.showWindows} label={t.workspacesPerMonitor}>
           <Toggle label={t.workspacesPerMonitor} checked={config.bar.workspaces.perMonitor}

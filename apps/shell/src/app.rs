@@ -3304,6 +3304,44 @@ impl App {
                     .map(|(id, _, label)| Some((*id, label.as_str()))),
             );
         }
+        // Keep the GUID with the menu item, even if the desktop order changes
+        // while the menu is open. An off-monitor pin can still be moved.
+        let group = if windows.is_empty() {
+            &elsewhere
+        } else {
+            &windows
+        };
+        let source = group
+            .first()
+            .and_then(|hwnd| self.state.window_workspace(*hwnd));
+        let workspaces: Vec<_> = self
+            .state
+            .desktops
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| source.is_some_and(|from| from != *index))
+            .map(|(index, desktop)| {
+                let number = (index + 1).to_string();
+                let name = desktop
+                    .name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&number);
+                let label = strings::word("move_to_workspace").replace("{}", name);
+                (desktop.id, label)
+            })
+            .collect();
+        let folder_entries = self.folder_entries(&app_id);
+        let workspace_start = FOLDER_ITEMS + self.config.bar.folders.len() as u32;
+        if !workspaces.is_empty() {
+            items.push(None);
+            items.extend(
+                workspaces.iter().enumerate().map(|(index, (_, label))| {
+                    Some((workspace_start + index as u32, label.as_str()))
+                }),
+            );
+        }
         if !elsewhere.is_empty() {
             items.push(None);
             items.push(Some((BRING, strings::word("bring_here"))));
@@ -3320,7 +3358,6 @@ impl App {
             )));
             items.push(Some((END, strings::word("end_task"))));
         }
-        let folder_entries = self.folder_entries(&app_id);
         if !folder_entries.is_empty() {
             items.push(None);
             items.extend(
@@ -3333,6 +3370,14 @@ impl App {
         let chosen = crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items);
         match chosen {
             Some(PIN) => self.perform(Action::TogglePin(app_id)),
+            Some(n) if n >= workspace_start => {
+                if let Some((target, _)) = workspaces.get((n - workspace_start) as usize) {
+                    self.perform(Action::MoveToDesktop {
+                        windows: group.clone(),
+                        target: *target,
+                    });
+                }
+            }
             Some(n) if n >= FOLDER_ITEMS => {
                 self.toggle_in_folder((n - FOLDER_ITEMS) as usize, &app_id);
             }
@@ -5391,6 +5436,27 @@ impl App {
             Action::FocusWindow(hwnd) => shell_launcher::activate(&[hwnd]),
             Action::CloseWindow(hwnd) => shell_launcher::close(&[hwnd]),
             // The bars follow within a second (see `tick`).
+            Action::ScrollDestinations {
+                hwnd,
+                workspaces,
+                delta,
+            } => {
+                if let Some(i) = self.pointer_screen() {
+                    let screen = &mut self.screens[i];
+                    screen
+                        .destination_scroll
+                        .scroll(&self.state, hwnd, workspaces, delta);
+                    screen.dirty = true;
+                }
+            }
+            Action::MoveToDesktop { windows, target } => {
+                if let Err(error) = desktops::move_windows(&windows, target) {
+                    norbanner_shell::log::line(&format!(
+                        "Could not move windows to desktop: {error}"
+                    ));
+                }
+                self.reconcile_desktops();
+            }
             Action::MoveWindows { windows, monitor } => {
                 shell_launcher::move_to_monitor(&windows, monitor);
             }
@@ -5834,6 +5900,31 @@ impl App {
                         )
                     })
                     .cloned();
+                screen.dash_state.workspace_drag = match hit.as_ref().map(|h| &h.kind) {
+                    Some(HitKind::Click(Action::ActivateApp { desktop, windows }))
+                        if screen.dashboard.wanted
+                            && screen.dash_state.page
+                                == crate::modules::dashboard::Page::Workspaces
+                            && screen.placements.dashboard.clip.contains(lx, ly) =>
+                    {
+                        self.state.desktops.list.get(*desktop).and_then(|source| {
+                            let app = self
+                                .state
+                                .desktop_apps
+                                .get(*desktop)?
+                                .iter()
+                                .find(|app| &app.windows == windows)?;
+                            Some(crate::modules::dashboard::WorkspaceDrag {
+                                app_id: app.app_id.clone(),
+                                source: source.id,
+                                windows: windows.clone(),
+                                from: (lx, ly),
+                                moving: false,
+                            })
+                        })
+                    }
+                    _ => None,
+                };
                 // A pinned app in the bar may be dragged to a new place.
                 screen.pin_drag = screen
                     .bar_state
@@ -5920,6 +6011,20 @@ impl App {
                 screen.dirty = true;
                 screen.bar_drop = None;
                 screen.desk_ghost = None;
+                if let Some(mut drag) = screen.dash_state.workspace_drag.take() {
+                    drag.update((lx, ly));
+                    if drag.moving {
+                        if !right
+                            && screen.dashboard.wanted
+                            && screen.placements.dashboard.clip.contains(lx, ly)
+                            && let Some(action) =
+                                drag.release((lx, ly), &screen.hits, &self.state.desktops)
+                        {
+                            self.perform(action);
+                        }
+                        return;
+                    }
+                }
                 // An app from the launcher, or desktop items, let go: pinned
                 // when over the bar; a drag elsewhere does nothing.
                 let side = self.config.bar.side;
@@ -6024,6 +6129,15 @@ impl App {
                     Some(Action::BrightnessStep(m, _)) => {
                         self.perform(Action::BrightnessStep(m, step))
                     }
+                    Some(Action::ScrollDestinations {
+                        hwnd, workspaces, ..
+                    }) => {
+                        self.perform(Action::ScrollDestinations {
+                            hwnd,
+                            workspaces,
+                            delta: -step,
+                        });
+                    }
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
                     Some(Action::ScrollNotifications(view, _)) => {
                         self.perform(Action::ScrollNotifications(view, -step))
@@ -6044,6 +6158,15 @@ impl App {
                 }
             }
             // The pointer gone off the shell: what follows it closes at once.
+            Event::CaptureLost { hwnd } => {
+                if let Some(i) = self.screen_index(hwnd) {
+                    let screen = &mut self.screens[i];
+                    if screen.dash_state.workspace_drag.take().is_some() {
+                        screen.pressed = None;
+                        screen.dirty = true;
+                    }
+                }
+            }
             Event::MouseLeave { .. } => self.poll_pointer(),
             Event::Key {
                 vk,
@@ -7270,6 +7393,17 @@ impl App {
 
     fn pointer_moved(&mut self, index: usize, pointer: Option<(f32, f32)>) {
         let screen = &mut self.screens[index];
+        if let Some(drag) = &mut screen.dash_state.workspace_drag
+            && pointer != screen.pointer
+        {
+            if let Some(at) = pointer {
+                drag.update(at);
+            }
+            if drag.moving {
+                screen.pressed = None;
+                screen.dirty = true;
+            }
+        }
         let previous_hit = screen
             .pointer
             .and_then(|(x, y)| screen.hit_at(x, y, |_| true).map(|h| h.rect));
@@ -7365,7 +7499,9 @@ impl App {
                     if inside {
                         screen.dashboard_pinned = false;
                     }
-                } else if inside != screen.dashboard.wanted {
+                } else if inside != screen.dashboard.wanted
+                    && screen.dash_state.workspace_drag.is_none()
+                {
                     screen.dashboard.set(inside, scale, now);
                     if inside {
                         if screen.dash_state.page == crate::modules::dashboard::Page::Notifications
@@ -7664,6 +7800,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|(_, shown)| shown.app_id != app.app_id);
                     if changed {
+                        screen.destination_scroll = Default::default();
                         screen.window_app = Some((*rect, app.clone()));
                         screen.dirty = true;
                         wanted_previews = Some(app.windows.clone());
@@ -7671,6 +7808,9 @@ impl App {
                 }
                 let want = (tile.is_some() || over_panel) && !panel_open && !carrying;
                 if want != screen.windows.wanted {
+                    if want {
+                        screen.destination_scroll = Default::default();
+                    }
                     screen.windows.set(want, scale, now);
                     screen.dirty = true;
                     // Fresh pictures each time the panel opens.

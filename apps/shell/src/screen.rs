@@ -31,11 +31,11 @@ use windows::{
                 GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW,
                 MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
                 SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-                WS_POPUP,
+                WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -112,16 +112,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_LBUTTONUP | WM_RBUTTONUP => {
-            // SAFETY: Ends the capture begun on button down.
-            unsafe {
-                let _ = ReleaseCapture();
-            }
+            // ReleaseCapture sends WM_CAPTURECHANGED synchronously. Queue the
+            // drop first so the capture cleanup cannot cancel it.
             events::push(Event::MouseUp {
                 hwnd: id,
                 x: lo(lparam),
                 y: hi(lparam),
                 right: msg == WM_RBUTTONUP,
             });
+            // SAFETY: Ends the capture begun on button down.
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            events::push(Event::CaptureLost { hwnd: id });
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -355,6 +361,7 @@ pub struct Screen {
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
     pub window_app: Option<(Rect, crate::state::DesktopApp)>,
+    pub destination_scroll: window_list::DestinationScroll,
     /// The bubble of an app folder, beside its tile.
     pub folder: Drawer,
     /// The dashboard was opened by a shortcut or click, not hover: it stays
@@ -563,6 +570,7 @@ impl Screen {
             windows: Drawer::default(),
             folder: Drawer::default(),
             window_app: None,
+            destination_scroll: Default::default(),
             dashboard_pinned: false,
             session_pinned: false,
             notifications_pinned: false,
@@ -730,6 +738,7 @@ impl Screen {
     /// Lets the mouse through everywhere except where the shell is.
     pub fn update_transparency(&mut self, cursor: Option<(f32, f32)>) {
         let owned = self.drag.is_some()
+            || self.dash_state.workspace_drag.is_some()
             || self.pressed.is_some()
             || cursor.is_some_and(|(x, y)| self.owns(x, y));
         let transparent = !owned;
@@ -1510,6 +1519,7 @@ impl Screen {
         let monitor = self.monitor;
         let mixer_open = self.mixer.wanted;
         let window_app = self.window_app.clone();
+        let destination_scroll = &self.destination_scroll;
         let open_folder = bar_state
             .folder_open
             .and_then(|k| config.bar.folders.get(k).cloned());
@@ -1621,7 +1631,7 @@ impl Screen {
             );
             let window_app = window_app.as_ref().map(|(_, app)| app);
             drawer(&mut ui, &placements.windows, |ui, r| {
-                window_list::draw(ui, r, window_app, monitor);
+                window_list::draw(ui, r, window_app, monitor, destination_scroll);
             });
             // Subtle grabber pills inside the hover notches.
             for notch in [placements.dashboard_notch, placements.osd_notch]

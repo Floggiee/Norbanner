@@ -302,6 +302,7 @@
   "launcherPinsLoading": "Loading Start pins…",
   "launcherPinsError": "Could not load Start pins.",
   "launcherPinsEmpty": "No apps are pinned to Start.",
+  "workspaceButtons": "Show move-to-workspace buttons in window previews",
   "workspacesPerMonitor": "Each monitor shows its own apps",
   "wallpaperFromPc": "From my PC",
   "wallpaperFromPcLabel": "Choose a picture, GIF or video from this computer",

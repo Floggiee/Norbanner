@@ -160,30 +160,95 @@ impl Manager {
         }
     }
 
+    fn existing(&self, desktops: &IObjectArray, index: usize) -> Result<IUnknown> {
+        let mut desktop = ptr::null_mut();
+        // SAFETY: Explorer checks the index and returns the requested desktop IID.
+        unsafe {
+            (desktops.vtable().GetAt)(
+                desktops.as_raw(),
+                index as u32,
+                &self.layout.desktop_iid,
+                &mut desktop,
+            )
+            .ok()?;
+            if desktop.is_null() {
+                return Err(E_POINTER.into());
+            }
+            Ok(IUnknown::from_raw(desktop))
+        }
+    }
+
     fn destination(&self, desktops: &IObjectArray, index: usize) -> Result<IUnknown> {
         // SAFETY: The array comes from GetDesktops and contains this build's
         // desktop interfaces. IObjectArray::GetAt<T> hard-codes T's IID.
         let count = unsafe { desktops.GetCount()? } as usize;
         if index < count {
-            let mut desktop = ptr::null_mut();
-            unsafe {
-                (desktops.vtable().GetAt)(
-                    desktops.as_raw(),
-                    index as u32,
-                    &self.layout.desktop_iid,
-                    &mut desktop,
-                )
-                .ok()?;
-                if desktop.is_null() {
-                    return Err(E_POINTER.into());
-                }
-                return Ok(IUnknown::from_raw(desktop));
-            }
+            return self.existing(desktops, index);
         }
         for _ in count..index {
             self.output::<IUnknown>(self.layout.create)?;
         }
         self.output(self.layout.create)
+    }
+}
+
+/// Move the selected windows without switching or creating desktops. A closed
+/// window in a group does not prevent the remaining windows from moving.
+pub fn move_windows(windows: &[isize], target: GUID) -> Result<()> {
+    use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE};
+    let manager = Manager::open().ok_or(E_NOINTERFACE)?;
+    let desktops = manager.output::<IObjectArray>(7)?;
+    // SAFETY: The array and desktop interfaces come from the version-checked
+    // manager above. IVirtualDesktop::GetId follows IsViewVisible on each IID.
+    let desktop = unsafe {
+        let mut found = None;
+        for i in 0..desktops.GetCount()? {
+            let item = manager.existing(&desktops, i as usize)?;
+            let raw = item.as_raw();
+            let get_id: unsafe extern "system" fn(*mut c_void, *mut GUID) -> HRESULT =
+                transmute((*raw.cast::<*const *const c_void>()).add(4).read());
+            let mut id = GUID::default();
+            get_id(raw, &mut id).ok()?;
+            if id == target {
+                found = Some(item);
+                break;
+            }
+        }
+        found.ok_or(E_FAIL)?
+    };
+    const VIEWS: GUID = GUID::from_u128(0x1841c6d7_4f9d_42c0_af41_8747538f10e5);
+    // SAFETY: Query the exact IApplicationViewCollection IID. GetViewForHwnd
+    // follows the three GetViews methods. MoveViewToDesktop follows GetCount
+    // on every supported manager. Both arguments stay alive through the call.
+    unsafe {
+        let provider: IServiceProvider =
+            CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)?;
+        let mut raw = ptr::null_mut();
+        (provider.vtable().QueryService)(provider.as_raw(), &VIEWS, &VIEWS, &mut raw).ok()?;
+        if raw.is_null() {
+            return Err(E_POINTER.into());
+        }
+        let views = IUnknown::from_raw(raw);
+        let get_view: unsafe extern "system" fn(*mut c_void, isize, *mut *mut c_void) -> HRESULT =
+            transmute((*raw.cast::<*const *const c_void>()).add(6).read());
+        let this = manager.interface.as_raw();
+        let move_view: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT =
+            transmute((*this.cast::<*const *const c_void>()).add(4).read());
+        let mut result = Ok(());
+        for &hwnd in windows {
+            let mut view = ptr::null_mut();
+            if let Err(error) = get_view(views.as_raw(), hwnd, &mut view).ok() {
+                result = Err(error);
+            } else if view.is_null() {
+                result = Err(E_POINTER.into());
+            } else {
+                let view = IUnknown::from_raw(view);
+                if let Err(error) = move_view(this, view.as_raw(), desktop.as_raw()).ok() {
+                    result = Err(error);
+                }
+            }
+        }
+        result
     }
 }
 
@@ -210,6 +275,84 @@ pub(super) fn go_to(index: usize, animate: bool) -> Option<Result<()>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[ignore = "creates a temporary window and requires two existing Windows desktops"]
+    fn moves_only_the_fixture_to_another_workspace() -> windows::core::Result<()> {
+        use windows::{
+            Win32::{
+                Foundation::HWND,
+                System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+                UI::WindowsAndMessaging::*,
+            },
+            core::w,
+        };
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                // SAFETY: Balanced with the successful initialization below.
+                unsafe { CoUninitialize() };
+            }
+        }
+        struct Fixture(HWND);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                // SAFETY: Only our test window, created on this thread.
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+        // SAFETY: The apartment lives longer than all Explorer interfaces.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        let _apartment = Apartment;
+        let desktops = super::super::read();
+        let Some(target) = desktops
+            .list
+            .iter()
+            .enumerate()
+            .find(|(i, _)| *i != desktops.current)
+            .map(|(_, d)| d.id)
+        else {
+            return Err(windows::core::Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                "Two existing desktops required",
+            ));
+        };
+        let Some(manager) = super::super::WindowDesktops::new() else {
+            return Err(windows::Win32::Foundation::E_NOINTERFACE.into());
+        };
+        // SAFETY: A stock top-level window shown off screen without taking focus.
+        let window = unsafe {
+            let fixture = Fixture(CreateWindowExW(
+                WS_EX_APPWINDOW,
+                w!("STATIC"),
+                w!("Norbanner workspace test"),
+                WS_OVERLAPPEDWINDOW,
+                -30000,
+                -30000,
+                200,
+                120,
+                None,
+                None,
+                None,
+                None,
+            )?);
+            let _ = ShowWindow(fixture.0, SW_SHOWNOACTIVATE);
+            fixture
+        };
+        let hwnd = window.0.0 as isize;
+        let wait_for = |id| {
+            (0..50).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                manager.desktop_of(hwnd) == Some(id)
+            })
+        };
+        assert!(wait_for(desktops.list[desktops.current].id));
+        super::move_windows(&[hwnd], target)?;
+        assert!(wait_for(target));
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires the Windows Explorer desktop service in an interactive session"]
     fn opens_the_native_desktop_service() -> windows::core::Result<()> {
         use windows::Win32::System::Com::{
@@ -219,8 +362,15 @@ mod tests {
         // the probe's COM objects have been dropped.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
         let available = super::available();
+        // Resolve an existing GUID and the view collection without moving a window.
+        let desktops = super::super::read();
+        let probe = desktops
+            .list
+            .get(desktops.current)
+            .map(|d| super::move_windows(&[], d.id));
         unsafe { CoUninitialize() };
         assert!(available);
+        assert!(matches!(probe, Some(Ok(()))), "{probe:?}");
         Ok(())
     }
 }

@@ -74,6 +74,15 @@ pub enum Action {
     StepDesktop(i32),
     /// Switches directly to virtual desktop `index` (creating it if needed).
     GoToDesktop(usize),
+    ScrollDestinations {
+        hwnd: isize,
+        workspaces: bool,
+        delta: i32,
+    },
+    MoveToDesktop {
+        windows: Vec<isize>,
+        target: windows::core::GUID,
+    },
     Media(Control),
     /// Shows or hides the lyrics island.
     ToggleLyrics,

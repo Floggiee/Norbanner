@@ -302,6 +302,7 @@
   "launcherPinsLoading": "Start পিন লোড হচ্ছে…",
   "launcherPinsError": "Start পিন লোড করা যায়নি।",
   "launcherPinsEmpty": "Start-এ কোনো অ্যাপ পিন করা নেই।",
+  "workspaceButtons": "উইন্ডোর প্রিভিউতে অন্য ডেস্কটপে সরানোর বোতাম দেখান",
   "workspacesPerMonitor": "প্রতিটি মনিটর নিজের অ্যাপ দেখায়",
   "wallpaperFromPc": "আমার PC থেকে",
   "wallpaperFromPcLabel": "এই কম্পিউটার থেকে ছবি, GIF বা ভিডিও বেছে নিন",
