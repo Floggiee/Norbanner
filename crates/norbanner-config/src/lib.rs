@@ -347,6 +347,7 @@ section!(Workspaces {
     /// With several monitors, each bar shows the apps open on its own (and
     /// the pins); otherwise every bar shows them all.
     per_monitor: bool = true,
+    show_workspace_buttons: bool = true,
     app_icon_scale: f32 = 1.0,
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
 });

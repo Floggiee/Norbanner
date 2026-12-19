@@ -30,6 +30,9 @@ pub enum Event {
         y: i32,
         delta: i32,
     },
+    CaptureLost {
+        hwnd: isize,
+    },
     MouseLeave {
         hwnd: isize,
     },

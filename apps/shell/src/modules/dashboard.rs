@@ -93,8 +93,50 @@ mod theme {
     pub const PERFORMANCE_STORAGE_WARNING: f32 = 0.9;
 }
 
+pub struct WorkspaceDrag {
+    pub app_id: String,
+    pub windows: Vec<isize>,
+    pub source: windows::core::GUID,
+    pub from: (f32, f32),
+    pub moving: bool,
+}
+
+impl WorkspaceDrag {
+    pub fn update(&mut self, (x, y): (f32, f32)) {
+        self.moving |= (x - self.from.0).hypot(y - self.from.1) >= 5.0;
+    }
+
+    /// An icon can cover the destination card. Take the card hit even when
+    /// the icon would normally receive the click.
+    pub fn release(
+        self,
+        (x, y): (f32, f32),
+        hits: &[crate::ui::Hit],
+        desktops: &norbanner_shell::desktops::Desktops,
+    ) -> Option<Action> {
+        let index = hits.iter().rev().find_map(|hit| {
+            if let crate::ui::HitKind::Click(Action::GoToDesktop(index)) = hit.kind
+                && hit.rect.contains(x, y)
+            {
+                Some(index)
+            } else {
+                None
+            }
+        })?;
+        self.drop_on(desktops.list.get(index)?.id)
+    }
+
+    fn drop_on(self, target: windows::core::GUID) -> Option<Action> {
+        (self.moving && target != self.source).then_some(Action::MoveToDesktop {
+            windows: self.windows,
+            target,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct DashState {
+    pub workspace_drag: Option<WorkspaceDrag>,
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
     /// The view shown in the dashboard.
@@ -168,6 +210,7 @@ impl DashState {
         if page == self.page {
             return;
         }
+        self.workspace_drag = None;
         let indicator = self
             .tab_indicator
             .get_or_insert_with(|| Anim::new(self.page.index() as f32));
@@ -514,13 +557,14 @@ fn open_workspace_apps(
     desktop_apps
         .iter()
         .enumerate()
-        .filter_map(|(index, apps)| {
+        .map(|(index, apps)| {
             let apps: Vec<_> = apps
                 .iter()
                 .filter(|app| !app.windows.is_empty())
                 .cloned()
                 .collect();
-            (!apps.is_empty()).then_some((index, apps))
+            // Empty desktops are still drop targets.
+            (index, apps)
         })
         .collect()
 }
@@ -551,6 +595,7 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
     } else {
         0.0
     };
+    let drag = dash.workspace_drag.as_ref().filter(|drag| drag.moving);
     let mut emphasis = dash.workspace_emphasis.borrow_mut();
     emphasis.retain(|id, _| desktops_list.iter().any(|desktop| desktop.id == *id));
     for (slot, (index, apps)) in desktops.into_iter().enumerate() {
@@ -587,6 +632,19 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
             pal.surface_container_high
                 .mix(pal.secondary_container, selected),
         );
+        if let Some(drag) = drag
+            && desktops_list
+                .get(index)
+                .is_some_and(|desktop| desktop.id != drag.source)
+            && ui.hovered(card.inset(t.padding.medium))
+        {
+            ui.p.outline(
+                card.inset(t.padding.medium),
+                t.rounding.large,
+                2.0,
+                pal.primary,
+            );
+        }
         ui.button(
             card.inset(t.padding.medium),
             t.rounding.large,
@@ -629,6 +687,9 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
                 icon,
                 icon,
             );
+            if drag.is_some_and(|d| d.windows == app.windows) {
+                ui.p.opacity *= 0.35;
+            }
             ui.button(
                 tile,
                 t.rounding.medium,
@@ -648,8 +709,25 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
                 let (cx, cy) = tile.center();
                 ui.p.circle(cx, cy, icon * 0.18, pal.outline);
             }
+            ui.p.opacity = before * visibility;
         }
         ui.p.opacity = before;
+    }
+    if let Some(drag) = drag
+        && let Some((x, y)) = ui.pointer
+    {
+        let side = t.icon.large * 1.2;
+        let tile = Rect::new(x - side / 2., y - side / 2., side, side);
+        ui.p.rect(tile, t.rounding.medium, pal.primary_container);
+        if let Some(image) = ui.state.icons.get(&drag.app_id) {
+            ui.p.image_fit(
+                state::image_key(&drag.app_id),
+                &image,
+                tile.inset(t.padding.small),
+            );
+        } else {
+            ui.p.circle(x, y, side * 0.18, pal.primary);
+        }
     }
 }
 
@@ -1490,6 +1568,82 @@ mod tests {
     }
 
     #[test]
+    fn workspace_drag_requires_motion_and_a_different_destination() {
+        let source = windows::core::GUID::from_u128(1);
+        let target = windows::core::GUID::from_u128(2);
+        let make = || WorkspaceDrag {
+            app_id: "editor".into(),
+            windows: vec![4, 5],
+            source,
+            from: (10., 10.),
+            moving: false,
+        };
+        let mut click = make();
+        click.update((13., 12.));
+        assert_eq!(click.drop_on(target), None);
+        let mut drag = make();
+        drag.update((22., 10.));
+        drag.update((10., 10.));
+        assert!(drag.moving);
+        assert_eq!(drag.drop_on(source), None);
+        let mut drag = make();
+        drag.update((30., 10.));
+        assert_eq!(
+            drag.drop_on(target),
+            Some(Action::MoveToDesktop {
+                windows: vec![4, 5],
+                target
+            })
+        );
+    }
+
+    #[test]
+    fn dropping_on_an_icon_or_an_empty_part_of_its_card_moves_the_same_windows() {
+        use crate::ui::{Hit, HitKind};
+        use norbanner_shell::desktops::{Desktop, Desktops};
+        let desktops = Desktops {
+            list: (1..=2)
+                .map(|id| Desktop {
+                    id: windows::core::GUID::from_u128(id),
+                    name: None,
+                })
+                .collect(),
+            current: 0,
+        };
+        let hits = [
+            Hit {
+                rect: Rect::new(100., 0., 100., 200.),
+                kind: HitKind::Click(Action::GoToDesktop(1)),
+            },
+            Hit {
+                rect: Rect::new(120., 10., 30., 30.),
+                kind: HitKind::Click(Action::ActivateApp {
+                    desktop: 1,
+                    windows: vec![8],
+                }),
+            },
+        ];
+        let drop_at = |at| {
+            let mut drag = WorkspaceDrag {
+                app_id: "editor".into(),
+                windows: vec![4, 5],
+                source: desktops.list[0].id,
+                from: (10., 10.),
+                moving: false,
+            };
+            drag.update(at);
+            drag.release(at, &hits, &desktops)
+        };
+        let expected = Some(Action::MoveToDesktop {
+            windows: vec![4, 5],
+            target: desktops.list[1].id,
+        });
+        assert_eq!(drop_at((130., 20.)), expected);
+        assert_eq!(drop_at((180., 150.)), expected);
+        assert_eq!(drop_at((220., 50.)), None);
+    }
+
+    #[test]
     fn workspace_page_lists_open_programs_but_not_unlaunched_pins() {
         let desktop_apps = vec![
             vec![
@@ -1513,6 +1667,8 @@ mod tests {
                 ..Default::default()
             }],
         ];
+        let mut desktop_apps = desktop_apps;
+        desktop_apps.push(vec![]);
         let workspaces = open_workspace_apps(&desktop_apps);
         assert_eq!(
             workspaces
@@ -1524,7 +1680,7 @@ mod tests {
                         .collect::<Vec<_>>()
                 ))
                 .collect::<Vec<_>>(),
-            vec![(0, vec!["open-pinned"]), (1, vec!["open-app"])]
+            vec![(0, vec!["open-pinned"]), (1, vec!["open-app"]), (2, vec![])]
         );
     }
 

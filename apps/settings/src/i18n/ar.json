@@ -305,6 +305,7 @@
   "launcherPinsLoading": "جارٍ تحميل التطبيقات المثبتة في ابدأ…",
   "launcherPinsError": "تعذر تحميل التطبيقات المثبتة في ابدأ.",
   "launcherPinsEmpty": "لا توجد تطبيقات مثبتة في قائمة ابدأ.",
+  "workspaceButtons": "إظهار أزرار نقل النافذة إلى سطح مكتب آخر في المعاينات",
   "workspacesPerMonitor": "كل شاشة تعرض تطبيقاتها",
   "wallpaperFromPc": "من جهازي",
   "wallpaperFromPcLabel": "اختر صورة أو GIF أو فيديو من هذا الحاسوب",

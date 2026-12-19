@@ -305,6 +305,7 @@
   "launcherPinsLoading": "Carregando apps fixados no Início…",
   "launcherPinsError": "Não foi possível carregar os apps fixados no Início.",
   "launcherPinsEmpty": "Nenhum app fixado no Início.",
+  "workspaceButtons": "Mostrar botões para mover janelas para outras áreas de trabalho nas prévias",
   "workspacesPerMonitor": "Cada monitor mostra seus apps",
   "wallpaperFromPc": "Do meu PC",
   "wallpaperFromPcLabel": "Escolher uma imagem, um GIF ou um vídeo deste computador",

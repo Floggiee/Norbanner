@@ -622,18 +622,16 @@ impl SystemState {
         pins
     }
 
+    pub fn window_workspace(&self, hwnd: isize) -> Option<usize> {
+        self.desktop_apps
+            .iter()
+            .position(|apps| apps.iter().any(|app| app.windows.contains(&hwnd)))
+    }
+
     /// Whether each monitor's bar shows its own apps.
     #[must_use]
     pub fn bars_differ(&self, config: &norbanner_config::Config) -> bool {
         config.bar.workspaces.per_monitor && self.monitors.len() > 1
-    }
-
-    /// The monitor after `monitor` and its number, going around; `None`
-    /// with a single one.
-    #[must_use]
-    pub fn next_monitor(&self, monitor: isize) -> Option<(isize, u32)> {
-        let at = self.monitors.iter().position(|(m, _)| *m == monitor)?;
-        (self.monitors.len() > 1).then(|| self.monitors[(at + 1) % self.monitors.len()])
     }
 }
 
@@ -680,19 +678,6 @@ mod tests {
             ids(&second),
             ["pin", "both", "second", "pin-second", "unknown"]
         );
-    }
-
-    #[test]
-    fn the_next_monitor_goes_around() {
-        let mut state = SystemState {
-            monitors: vec![(10, 1)],
-            ..Default::default()
-        };
-        assert_eq!(state.next_monitor(10), None);
-        state.monitors.push((20, 2));
-        assert_eq!(state.next_monitor(10), Some((20, 2)));
-        assert_eq!(state.next_monitor(20), Some((10, 1)));
-        assert_eq!(state.next_monitor(99), None);
     }
 
     #[test]
