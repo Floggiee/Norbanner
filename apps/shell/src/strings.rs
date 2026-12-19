@@ -1771,6 +1771,14 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "weather_retry",
         ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
     ),
+    (
+        "tab_dashboard",
+        ["Dashboard", "Panel", "Tableau de bord", "Painel"],
+    ),
+    (
+        "tab_workspaces",
+        ["Workspaces", "Espacios", "Espaces", "Espaços"],
+    ),
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
     (

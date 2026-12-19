@@ -75,7 +75,7 @@ use crate::{
     media::{self, Control},
     modules::{Edge, launcher::LauncherState, session::SessionState},
     render::{Gpu, paint},
-    screen::{self, BarDrop, Drag, Screen},
+    screen::{self, BarDrop, Drag, Screen, StatusPanel},
     state::{ActiveWindow, Clock, DesktopApp, LyricsView, SystemState},
     strings,
     tokens::Tokens,
@@ -158,7 +158,7 @@ const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 /// How long that is: longer than crossing to the other monitor takes.
 const EDGE_DWELL: Duration = Duration::from_millis(280);
 /// How long the pointer rests at the sliders' edge before they come out.
-const OSD_DWELL: Duration = Duration::from_millis(400);
+const OSD_DWELL: Duration = Duration::from_millis(100);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -956,6 +956,31 @@ fn hover_panel(dismissed: &mut bool, over_button: bool, over_panel: bool, busy: 
     !busy && !*dismissed && (over_button || over_panel)
 }
 
+/// Schedule the wakeup for the edge actually being hovered. A timer that
+/// fires before this deadline must re-arm even if the pointer has stopped.
+fn osd_remaining(shared: bool, elapsed: Duration) -> Duration {
+    let delay = if shared { EDGE_DWELL } else { OSD_DWELL };
+    delay.saturating_sub(elapsed)
+}
+
+/// Dismissal belongs to one button, so moving straight to a neighbour
+/// can open it without reopening the drawer that was just closed.
+fn status_target(
+    enabled: bool,
+    previous: Option<StatusPanel>,
+    over: Option<StatusPanel>,
+    reached: bool,
+    dismissed: &mut Option<StatusPanel>,
+) -> Option<StatusPanel> {
+    if *dismissed != over {
+        *dismissed = None;
+    }
+    if !enabled || dismissed.is_some() {
+        return None;
+    }
+    over.or(previous.filter(|_| reached))
+}
+
 /// Whether the pointer is on `bubble` (hanging off `edge`) or on the way
 /// there from `button`, the bar icon it grows out of.
 fn bubble_reached(
@@ -991,7 +1016,8 @@ fn bubble_reached(
 enum BarSpot {
     Tray,
     Power,
-    Notifications,
+    Status(StatusPanel),
+    Other,
     App,
     Folder,
 }
@@ -3622,6 +3648,9 @@ impl App {
             screen.notifications.set(false, scale, now);
             screen.notifications_pinned = false;
             screen.session_pinned = false;
+            if let Some(panel) = screen.status_preview.take() {
+                panel.drawer(screen).close_now();
+            }
             if i != index {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
@@ -3701,6 +3730,9 @@ impl App {
             screen.battery.set(false, scale, now);
             screen.notifications.set(false, scale, now);
             screen.notifications_pinned = false;
+            if let Some(panel) = screen.status_preview.take() {
+                panel.drawer(screen).close_now();
+            }
             if screen.mixer_pinned {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
@@ -3720,6 +3752,9 @@ impl App {
         for screen in &mut self.screens {
             if screen.battery.wanted {
                 screen.battery.set(false, scale, now);
+                if screen.status_preview == Some(StatusPanel::Battery) {
+                    screen.status_preview = None;
+                }
                 screen.set_activatable(false);
                 screen.dirty = true;
             }
@@ -3727,25 +3762,67 @@ impl App {
         self.keyboard = None;
     }
 
-    /// Opens the Wi-Fi panel on the pointer's screen (it takes the keyboard,
-    /// for passwords), or closes it.
-    fn toggle_wifi(&mut self) {
-        if self.screens.iter().any(|s| s.wifi.wanted) {
-            self.close_keyboard_drawers();
-            return;
-        }
+    /// Hover previews never take focus. A click on a preview keeps its
+    /// position and contents, including any scroll or slider state.
+    fn toggle_status(&mut self, panel: StatusPanel) {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        let before = self.leave_control_centre(i);
-        let (scale, now) = (self.config.appearance.anim(), Instant::now());
-        self.state.wifi.problem = None;
-        self.state.wifi.asks_password = false;
+        if (panel == StatusPanel::Battery && self.state.battery.is_none())
+            || (panel == StatusPanel::Notifications
+                && (!self.config.notifications.enabled || self.screens[i].is_fullscreen))
+        {
+            return;
+        }
+        let preview = self.screens[i].status_preview == Some(panel);
+        if !preview
+            && self.screens.iter_mut().any(|s| {
+                s.status_preview != Some(panel)
+                    && (panel != StatusPanel::Audio || s.mixer_pinned)
+                    && panel.drawer(s).wanted
+            })
+        {
+            if panel == StatusPanel::Notifications {
+                self.return_focus();
+            }
+            self.close_keyboard_drawers();
+            self.screens[i].status_dismissed = Some(panel);
+            return;
+        }
+        if !preview {
+            let before = self.leave_control_centre(i);
+            let scale = self.config.appearance.anim();
+            let now = Instant::now();
+            let screen = &mut self.screens[i];
+            let drawer = panel.drawer(screen);
+            drawer.set(true, scale, now);
+            drawer.open_from(before, scale, now);
+            if panel == StatusPanel::Notifications {
+                screen.dashboard.set(false, scale, now);
+                screen.dashboard_pinned = false;
+                screen.notification_offset = 0;
+                self.state.notifications.viewed();
+            }
+        }
+        self.pin_status(i, panel);
+    }
+
+    fn pin_status(&mut self, i: usize, panel: StatusPanel) {
         let screen = &mut self.screens[i];
-        screen.wifi.set(true, scale, now);
-        screen.wifi.open_from(before, scale, now);
-        screen.set_activatable(true);
+        screen.status_preview = None;
+        screen.status_dismissed = None;
         screen.dirty = true;
+        if panel == StatusPanel::Keyboard {
+            // The chosen language applies to the foreground app.
+            self.show_keyboard_languages(KEYBOARD_SHOWN);
+            return;
+        }
+        if panel == StatusPanel::Audio {
+            screen.mixer_pinned = true;
+            screen.mixer_from_bar = true;
+        }
+        screen.notifications_pinned = panel == StatusPanel::Notifications;
+        screen.set_activatable(true);
         let (hwnd, id) = (screen.hwnd, screen.id());
         let front = tracker::foreground_window();
         if !self.screens.iter().any(|s| s.id() == front) {
@@ -3753,7 +3830,21 @@ impl App {
         }
         self.keyboard = Some(id);
         take_focus(hwnd);
-        self.wifi_work(|| None);
+        match panel {
+            StatusPanel::Wifi => {
+                self.state.wifi.problem = None;
+                self.state.wifi.asks_password = false;
+                self.refresh_wifi_if_stale(Duration::from_secs(2));
+            }
+            StatusPanel::Bluetooth if !self.state.bt_panel.searching => {
+                self.bluetooth_work(|| None, true)
+            }
+            StatusPanel::Audio => {
+                self.mixer_asked = None;
+                self.mixer_tick();
+            }
+            _ => {}
+        }
     }
 
     /// Gives the keyboard back to the app a panel of the shell took it from.
@@ -3810,8 +3901,17 @@ impl App {
     /// They never take the focus: the window in front is the one that
     /// changes language.
     fn toggle_keyboard(&mut self) {
+        if let Some(i) = self.pointer_screen()
+            && self.screens[i].status_preview == Some(StatusPanel::Keyboard)
+        {
+            self.pin_status(i, StatusPanel::Keyboard);
+            return;
+        }
         if self.screens.iter().any(|s| s.keyboard.wanted) {
             self.close_keyboard_languages();
+            if let Some(i) = self.pointer_screen() {
+                self.screens[i].status_dismissed = Some(StatusPanel::Keyboard);
+            }
             return;
         }
         self.close_keyboard_drawers();
@@ -3834,6 +3934,9 @@ impl App {
                 || screen.notifications_pinned
                 || screen.session_pinned;
             let show = n == i && !screen.is_fullscreen && !busy;
+            if screen.status_preview == Some(StatusPanel::Keyboard) {
+                screen.status_preview = None;
+            }
             screen.keyboard.set(show, scale, now);
             screen.keyboard_until = show.then_some(now + time);
             screen.dirty = true;
@@ -3845,6 +3948,9 @@ impl App {
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         for screen in &mut self.screens {
             if screen.keyboard.wanted {
+                if screen.status_preview == Some(StatusPanel::Keyboard) {
+                    screen.status_preview = None;
+                }
                 screen.keyboard.set(false, scale, now);
                 screen.keyboard_until = None;
                 screen.dirty = true;
@@ -3967,94 +4073,15 @@ impl App {
         }
     }
 
-    /// Opens the battery panel on the pointer's screen, or closes it.
-    fn toggle_battery(&mut self) {
-        if self.state.battery.is_none() {
-            return;
-        }
-        if self.screens.iter().any(|s| s.battery.wanted) {
-            self.close_keyboard_drawers();
-            return;
-        }
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        // It opens where the control centre was: never both, not even while
-        // one closes.
-        let before = self.leave_control_centre(i);
-        let (scale, now) = (self.config.appearance.anim(), Instant::now());
-        let screen = &mut self.screens[i];
-        screen.battery.set(true, scale, now);
-        screen.battery.open_from(before, scale, now);
-        screen.set_activatable(true);
-        screen.dirty = true;
-        let (hwnd, id) = (screen.hwnd, screen.id());
-        let front = tracker::foreground_window();
-        if !self.screens.iter().any(|s| s.id() == front) {
-            self.previous_front = front;
-        }
-        self.keyboard = Some(id);
-        take_focus(hwnd);
-    }
-
-    /// Opens the Bluetooth panel on the pointer's screen (it takes the
-    /// keyboard, for Esc), or closes it. Opening looks for devices nearby.
-    fn toggle_bluetooth(&mut self) {
-        if self.screens.iter().any(|s| s.bluetooth.wanted) {
-            self.close_keyboard_drawers();
-            return;
-        }
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        let before = self.leave_control_centre(i);
-        let (scale, now) = (self.config.appearance.anim(), Instant::now());
-        let screen = &mut self.screens[i];
-        screen.bluetooth.set(true, scale, now);
-        screen.bluetooth.open_from(before, scale, now);
-        screen.set_activatable(true);
-        screen.dirty = true;
-        let (hwnd, id) = (screen.hwnd, screen.id());
-        let front = tracker::foreground_window();
-        if !self.screens.iter().any(|s| s.id() == front) {
-            self.previous_front = front;
-        }
-        self.keyboard = Some(id);
-        take_focus(hwnd);
-        self.bluetooth_work(|| None, true);
-    }
-
-    /// Opens the volume mixer beside the bar's audio icon (pinned, takes Esc/focus),
-    /// or closes it.
-    fn toggle_bar_mixer(&mut self) {
-        if self
-            .screens
-            .iter()
-            .any(|s| s.mixer.wanted && s.mixer_pinned)
+    fn refresh_paired_devices(&mut self) {
+        if !self.state.bt_panel.searching
+            && self.state.bt_panel.busy.is_none()
+            && self
+                .bluetooth_looked
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
         {
-            self.close_keyboard_drawers();
-            return;
+            self.bluetooth_work(|| None, false);
         }
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        self.leave_control_centre(i);
-        let (scale, now) = (self.config.appearance.anim(), Instant::now());
-        let screen = &mut self.screens[i];
-        screen.mixer_pinned = true;
-        screen.mixer_from_bar = true;
-        screen.mixer.set(true, scale, now);
-        screen.set_activatable(true);
-        screen.dirty = true;
-        let (hwnd, id) = (screen.hwnd, screen.id());
-        let front = tracker::foreground_window();
-        if !self.screens.iter().any(|s| s.id() == front) {
-            self.previous_front = front;
-        }
-        self.keyboard = Some(id);
-        take_focus(hwnd);
-        self.mixer_asked = None;
-        self.mixer_tick();
     }
 
     /// Runs `job` (a Bluetooth change), then a quick look at the paired
@@ -4234,14 +4261,11 @@ impl App {
         }
     }
 
-    /// What the control centre shows of the Wi-Fi, looked at as it opens
-    /// unless it is recent.
-    fn control_centre_opened(&mut self) {
+    /// Share a recent scan between the control centre and the Wi-Fi drawer.
+    fn refresh_wifi_if_stale(&mut self, max_age: Duration) {
         if !self.state.wifi.scanning
             && self.state.wifi.joining.is_none()
-            && self
-                .wifi_scanned
-                .is_none_or(|at| at.elapsed() > Duration::from_secs(30))
+            && self.wifi_scanned.is_none_or(|at| at.elapsed() > max_age)
         {
             self.wifi_work(|| None);
         }
@@ -4256,6 +4280,7 @@ impl App {
         self.close_keyboard_drawers();
         self.screens[index].session.close_now();
         self.screens[index].notifications.close_now();
+        self.screens[index].tray.close_now();
         before
     }
 
@@ -4296,7 +4321,7 @@ impl App {
             }
         } else if let Some(i) = self.pointer_screen() {
             self.open_keyboard_drawer(i, false);
-            self.control_centre_opened();
+            self.refresh_wifi_if_stale(Duration::from_secs(30));
         }
     }
 
@@ -4557,8 +4582,8 @@ impl App {
     pub fn perform(&mut self, action: Action) {
         let now = Instant::now();
         match action {
-            Action::ToggleNotifications
-            | Action::NotificationPanel
+            Action::ToggleNotifications => self.toggle_status(StatusPanel::Notifications),
+            Action::NotificationPanel
             | Action::ToggleNotificationQuiet
             | Action::ScrollNotifications(_, _)
             | Action::DismissNotification(_)
@@ -5010,7 +5035,7 @@ impl App {
                 self.show_osd_unless_bar_mixer();
                 self.mark_mixer_dirty();
             }
-            Action::ToggleWifi => self.toggle_wifi(),
+            Action::ToggleWifi => self.toggle_status(StatusPanel::Wifi),
             Action::WifiRefresh => {
                 if !self.state.wifi.scanning {
                     self.wifi_work(|| None);
@@ -5084,8 +5109,8 @@ impl App {
                     self.mark_desks_dirty();
                 }
             }
-            Action::ToggleBluetooth => self.toggle_bluetooth(),
-            Action::ToggleBattery => self.toggle_battery(),
+            Action::ToggleBluetooth => self.toggle_status(StatusPanel::Bluetooth),
+            Action::ToggleBattery => self.toggle_status(StatusPanel::Battery),
             Action::ToggleKeyboard => self.toggle_keyboard(),
             Action::SetKeyboard(layout) => {
                 self.set_keyboard(layout);
@@ -5209,7 +5234,7 @@ impl App {
                     self.request_mixer_refresh(Instant::now());
                 }
             }
-            Action::ToggleBarMixer => self.toggle_bar_mixer(),
+            Action::ToggleBarMixer => self.toggle_status(StatusPanel::Audio),
             Action::OpenSettings => {
                 self.close_keyboard_drawers();
                 if !self.config.launcher.settings_seen {
@@ -5611,9 +5636,9 @@ impl App {
                         "launcher" => self.toggle_launcher(),
                         "session" => self.toggle_session(),
                         "dashboard" => self.toggle_dashboard(),
-                        "wifi" => self.toggle_wifi(),
-                        "bluetooth" => self.toggle_bluetooth(),
-                        "battery" => self.toggle_battery(),
+                        "wifi" => self.toggle_status(StatusPanel::Wifi),
+                        "bluetooth" => self.toggle_status(StatusPanel::Bluetooth),
+                        "battery" => self.toggle_status(StatusPanel::Battery),
                         _ => {}
                     }
                 }
@@ -5716,6 +5741,13 @@ impl App {
                     return;
                 };
                 let (lx, ly) = self.screens[i].to_logical(x, y);
+                let screen = &self.screens[i];
+                if !right
+                    && let Some(panel) = screen.status_preview
+                    && panel.placement(&screen.placements).clip.contains(lx, ly)
+                {
+                    self.pin_status(i, panel);
+                }
                 let screen = &mut self.screens[i];
                 screen.pointer = Some((lx, ly));
                 if right {
@@ -7066,25 +7098,13 @@ impl App {
         self.mixer_tick();
         // The open Wi-Fi panel looks again now and then.
         let wifi_open = self.screens.iter().any(|s| s.wifi.wanted);
-        if wifi_open
-            && !self.state.wifi.scanning
-            && self.state.wifi.joining.is_none()
-            && self
-                .wifi_scanned
-                .is_none_or(|at| at.elapsed() > Duration::from_secs(15))
-        {
-            self.wifi_work(|| None);
+        if wifi_open {
+            self.refresh_wifi_if_stale(Duration::from_secs(15));
         }
         // The open Bluetooth panel looks at the paired devices now and then.
         let bluetooth_open = self.screens.iter().any(|s| s.bluetooth.wanted);
-        if bluetooth_open
-            && !self.state.bt_panel.searching
-            && self.state.bt_panel.busy.is_none()
-            && self
-                .bluetooth_looked
-                .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
-        {
-            self.bluetooth_work(|| None, false);
+        if bluetooth_open {
+            self.refresh_paired_devices();
         }
         // The weather summary in the open dashboard, and the bar's weather
         // item, look the weather up on their own (the location lookup and
@@ -7229,7 +7249,10 @@ impl App {
         let mut wanted_previews: Option<Vec<isize>> = None;
         let mut wanted_tray = false;
         let mut wanted_session = false;
-        let mut wanted_dwell = false;
+        let mut refresh_audio = false;
+        let mut refresh_wifi = false;
+        let mut refresh_bluetooth = false;
+        let mut next_dwell: Option<Duration> = None;
         let mut wanted_keyboard = false;
         let mut dashboard_closed = false;
         // While something is carried over the bar only the folders open, to
@@ -7332,7 +7355,7 @@ impl App {
                 };
                 let depth = p.border.max(3.0) + shown;
                 let mix = p.mixer_open;
-                let mixing = screen.mixer.wanted && !screen.mixer_pinned;
+                let mixing = screen.mixer.wanted && !screen.mixer_from_bar;
                 let mut hovered = p
                     .osd_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
@@ -7352,13 +7375,13 @@ impl App {
                 if hovered && !screen.osd.wanted && mouse_button_held() {
                     hovered = false;
                 }
-                let dwell = if shared { EDGE_DWELL } else { OSD_DWELL };
                 if hovered && !screen.osd.wanted {
-                    let since = *screen.osd_dwell.get_or_insert_with(|| {
-                        wanted_dwell = true;
-                        now
-                    });
-                    hovered = now.duration_since(since) >= dwell;
+                    let since = *screen.osd_dwell.get_or_insert(now);
+                    let remaining = osd_remaining(shared, now.duration_since(since));
+                    hovered = remaining.is_zero();
+                    if !hovered {
+                        next_dwell = Some(next_dwell.map_or(remaining, |old| old.min(remaining)));
+                    }
                 } else {
                     screen.osd_dwell = None;
                 }
@@ -7391,8 +7414,10 @@ impl App {
                     Some(BarSpot::Tray)
                 } else if on(bar.power) {
                     Some(BarSpot::Power)
-                } else if on(bar.notifications) {
-                    Some(BarSpot::Notifications)
+                } else if let Some(panel) = StatusPanel::at(bar, x, y) {
+                    Some(BarSpot::Status(panel))
+                } else if on(bar.status_area) {
+                    Some(BarSpot::Other)
                 } else if bar
                     .app_tiles
                     .iter()
@@ -7412,7 +7437,7 @@ impl App {
                 screen.session.wanted && (screen.session_pinned || screen.drag.is_some());
             // The keyboard languages stay while the pointer is over them (or
             // their indicator), and a moment longer.
-            if screen.keyboard.wanted {
+            if screen.keyboard.wanted && screen.status_preview != Some(StatusPanel::Keyboard) {
                 let button = screen.bar_state.keyboard;
                 let over = pointer.is_some_and(|(x, y)| {
                     p.keyboard.content.contains(x, y) || button.is_some_and(|r| r.contains(x, y))
@@ -7430,35 +7455,70 @@ impl App {
                 }
             }
 
-            // The bell follows the same hover, pin and dismiss rules as the avatar.
-            if config.notifications.enabled && !screen.notifications_pinned {
-                let button = screen.bar_state.notifications;
-                let over_button = spot == Some(BarSpot::Notifications);
-                let reached = screen.notifications.wanted
-                    && free_for(BarSpot::Notifications)
-                    && bubble_reached(pointer, p.notifications.content, button, bar_edge);
-                let busy = screen.wifi.wanted
-                    || screen.bluetooth.wanted
-                    || screen.battery.wanted
-                    || screen.mixer.wanted
-                    || screen.keyboard.wanted
-                    || screen.launcher.wanted
-                    || screen.dashboard.wanted
-                    || centre_stays
-                    || carrying;
-                let want = hover_panel(
-                    &mut screen.notifications_dismissed,
-                    over_button,
-                    reached,
-                    busy,
-                );
-                if want != screen.notifications.wanted {
-                    if want {
-                        screen.notification_offset = 0;
-                        self.state.notifications.viewed();
+            // The six status drawers share one hover preview. Pinned panels
+            // and the keyboard shortcut's timed popup take priority.
+            let previous = screen.status_preview;
+            let busy = centre_stays
+                || carrying
+                || screen.launcher.wanted
+                || screen.dashboard.wanted
+                || (screen.wifi.wanted && previous != Some(StatusPanel::Wifi))
+                || (screen.bluetooth.wanted && previous != Some(StatusPanel::Bluetooth))
+                || (screen.battery.wanted && previous != Some(StatusPanel::Battery))
+                || (screen.mixer.wanted && previous != Some(StatusPanel::Audio))
+                || (screen.keyboard.wanted && previous != Some(StatusPanel::Keyboard))
+                || screen.notifications_pinned;
+            let over = match spot {
+                Some(BarSpot::Status(panel)) => Some(panel),
+                _ => None,
+            };
+            let reached = previous.is_some_and(|panel| {
+                free_for(BarSpot::Status(panel))
+                    && bubble_reached(
+                        pointer,
+                        panel.placement(&p).content,
+                        panel.button(&screen.bar_state),
+                        bar_edge,
+                    )
+            });
+            let next = status_target(
+                config.bar.hover_panels && !busy,
+                previous,
+                over,
+                reached,
+                &mut screen.status_dismissed,
+            );
+            if previous != next {
+                if let Some(panel) = previous {
+                    if spot.is_some() || busy {
+                        panel.drawer(screen).close_now();
+                    } else {
+                        panel.drawer(screen).set(false, scale, now);
                     }
-                    screen.notifications.set(want, scale, now);
-                    screen.dirty = true;
+                }
+                screen.status_preview = next;
+                screen.dirty = true;
+                if let Some(panel) = next {
+                    // Switching buttons should not stack two moving panels.
+                    screen.session.close_now();
+                    screen.tray.close_now();
+                    screen.windows.close_now();
+                    screen.folder.close_now();
+                    panel.drawer(screen).set(true, scale, now);
+                    match panel {
+                        StatusPanel::Audio => {
+                            screen.mixer_from_bar = true;
+                            refresh_audio = true;
+                        }
+                        StatusPanel::Wifi => refresh_wifi = true,
+                        StatusPanel::Bluetooth => refresh_bluetooth = true,
+                        StatusPanel::Notifications => {
+                            screen.notification_offset = 0;
+                            self.state.notifications.viewed();
+                        }
+                        StatusPanel::Keyboard => screen.keyboard_until = None,
+                        StatusPanel::Battery => {}
+                    }
                 }
             }
             // Background apps bubble: over the tray button or the bubble.
@@ -7477,11 +7537,14 @@ impl App {
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
                     || screen.notifications.wanted
-                    || (screen.mixer.wanted && screen.mixer_pinned)
+                    || (screen.mixer.wanted && screen.mixer_from_bar)
                     || screen.keyboard.wanted
                     || screen.launcher.wanted
                     || centre_stays;
-                let want = (over_button || over_bubble) && !panel_open && !carrying;
+                let want = ((config.bar.hover_panels || screen.tray.wanted) && over_button
+                    || over_bubble)
+                    && !panel_open
+                    && !carrying;
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
                     screen.dirty = true;
@@ -7505,6 +7568,8 @@ impl App {
                 // the launcher): the two would draw over each other.
                 let busy = screen.wifi.wanted
                     || screen.bluetooth.wanted
+                    || !config.bar.hover_panels
+                    || screen.battery.wanted
                     || screen.notifications.wanted
                     || screen.mixer.wanted
                     || screen.keyboard.wanted
@@ -7528,6 +7593,7 @@ impl App {
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
                 || screen.notifications.wanted
+                || (screen.mixer.wanted && screen.mixer_from_bar)
                 || screen.keyboard.wanted
                 || centre_stays;
             // Windows panel: over an app tile (which one it lists follows
@@ -7655,13 +7721,13 @@ impl App {
         if wanted_keyboard {
             self.keyboard_timer(KEYBOARD_LEFT);
         }
-        if wanted_dwell {
+        if let Some(remaining) = next_dwell {
             // SAFETY: One-shot timer on our window.
             unsafe {
                 SetTimer(
                     Some(self.control),
                     TIMER_DWELL,
-                    EDGE_DWELL.as_millis() as u32 + 20,
+                    remaining.as_millis() as u32 + 1,
                     None,
                 );
             }
@@ -7672,9 +7738,17 @@ impl App {
         if wanted_tray {
             self.request_tray();
         }
+        if refresh_audio {
+            self.mixer_tick();
+        }
+        if refresh_bluetooth {
+            self.refresh_paired_devices();
+        }
         if wanted_session {
             self.session.focused = None;
-            self.control_centre_opened();
+        }
+        if wanted_session || refresh_wifi {
+            self.refresh_wifi_if_stale(Duration::from_secs(30));
         }
     }
 
@@ -7892,12 +7966,11 @@ impl App {
             || self.state.bt_panel.searching
             || self.state.bt_panel.busy.is_some()
             || launcher
-            // The control centre that the pointer opened: it closes as soon
-            // as the pointer leaves, however it leaves.
+            // Track pointer exits even when the cursor leaves the shell window.
             || self
                 .screens
                 .iter()
-                .any(|s| (s.session.wanted && !s.session_pinned) || (s.notifications.wanted && !s.notifications_pinned))
+                .any(|s| (s.session.wanted && !s.session_pinned) || s.status_preview.is_some() || s.tray.wanted)
             || self
                 .screens
                 .iter()
@@ -8054,6 +8127,51 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_edge_wakes_on_its_own_deadline() {
+        let early = Duration::from_millis(40);
+        assert_eq!(osd_remaining(false, early), OSD_DWELL - early);
+        assert!(osd_remaining(false, OSD_DWELL).is_zero());
+        assert_eq!(osd_remaining(true, OSD_DWELL), EDGE_DWELL - OSD_DWELL);
+        assert!(osd_remaining(true, EDGE_DWELL).is_zero());
+    }
+
+    #[test]
+    fn status_hover_follows_the_button_and_stays_dismissed_until_exit() {
+        use StatusPanel::*;
+        let mut dismissed = None;
+        for panel in [Audio, Keyboard, Wifi, Bluetooth, Battery, Notifications] {
+            let button = Some(panel);
+            assert_eq!(
+                status_target(false, None, button, false, &mut dismissed),
+                None
+            );
+            assert_eq!(
+                status_target(true, None, button, false, &mut dismissed),
+                button
+            );
+            assert_eq!(
+                status_target(true, button, None, true, &mut dismissed),
+                button
+            );
+            assert_eq!(
+                status_target(true, button, None, false, &mut dismissed),
+                None
+            );
+            dismissed = button;
+            assert_eq!(
+                status_target(true, None, button, false, &mut dismissed),
+                None
+            );
+            let neighbour = Some(if panel == Wifi { Audio } else { Wifi });
+            assert_eq!(
+                status_target(true, button, neighbour, true, &mut dismissed),
+                neighbour
+            );
+            assert_eq!(dismissed, None);
+        }
+    }
 
     #[test]
     fn hover_panels_stay_dismissed_until_the_pointer_leaves() {

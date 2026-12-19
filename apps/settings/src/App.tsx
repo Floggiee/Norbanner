@@ -511,6 +511,7 @@ export function App() {
     { section: "bar", label: t.themeOpenIndicators, target: "bar-workspaces", keywords: "taskbar open app dots theme accent color monochrome" },
     { section: "bar", label: t.openIndicatorScope, target: "bar-workspaces", keywords: "taskbar open app dot marker current all desktop workspace" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
+    { section: "bar", label: t.hoverPanels, hint: t.hoverPanelsHint, target: "bar-status", keywords: "hover click tray wifi audio battery bluetooth keyboard notifications" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
     { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
     { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
@@ -574,6 +575,7 @@ export function App() {
     { section: "performance", label: t.performanceMax, target: "performance-profile", keywords: "maximum max maximo rendimiento" },
     { section: "performance", label: t.performanceBalanced, target: "performance-profile", keywords: "balanced equilibrado" },
     { section: "performance", label: t.performanceVisual, target: "performance-profile", keywords: "visual visual" },
+    { section: "look", label: t.weatherAnimations, target: "animations", keywords: "weather icon animations" },
     { section: "look", label: t.animations, target: "animations", keywords: "animations animaciones animacion" },
     { section: "look", label: t.startupAnimation, target: "animations", keywords: "startup inicio animacion" },
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
@@ -867,6 +869,10 @@ export function App() {
         </> : null}
       </Card>}
       <Card id="animations" title={t.animations} hint={t.animationsHint}>
+        <Row label={t.weatherAnimations}>
+          <Toggle label={t.weatherAnimations} checked={config.appearance.weatherAnimations}
+            onChange={(weatherAnimations) => change({ appearance: { weatherAnimations } })} />
+        </Row>
         <Row label={t.animations}>
           <Slider label={t.animations} min={0} max={300} value={Math.round(config.appearance.animScale * 100)}
             format={(v) => (v === 0 ? "—" : `${(v / 100).toFixed(1)}×`)}
@@ -1071,6 +1077,10 @@ export function App() {
         )}
       </Card>
       <Card id="bar-status" title={t.statusIcons}>
+        <Row label={t.hoverPanels} hint={t.hoverPanelsHint}>
+          <Toggle label={t.hoverPanels} checked={config.bar.hoverPanels}
+            onChange={(hoverPanels) => change({ bar: { hoverPanels } })} />
+        </Row>
         <Row label={t.keyboardLanguage} hint={t.keyboardLanguageHint}>
           <Toggle label={t.keyboardLanguage}
             checked={config.bar.statusIcons.some((e) => e.id === "kbLayout" && e.enabled)}

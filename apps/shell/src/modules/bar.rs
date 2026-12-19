@@ -55,6 +55,7 @@ pub struct BarState {
     pub battery: Option<Rect>,
     /// The bell last frame, for the notification drawer.
     pub notifications: Option<Rect>,
+    pub status_area: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
@@ -84,6 +85,7 @@ impl Default for BarState {
             keyboard: None,
             battery: None,
             notifications: None,
+            status_area: None,
             power: None,
             power_room: 0.0,
             folder_tiles: Vec::new(),
@@ -376,6 +378,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.keyboard = None;
     state.battery = None;
     state.notifications = None;
+    state.status_area = None;
     state.power = None;
     // The items sit in the frame itself, whole or gathered in the middle:
     // the bar is one with it, with no pane, edge or island of its own.
@@ -1870,21 +1873,11 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let (a, _) = accents(ui);
     ui.p.rect(rect, t.full, ui.layer);
     let mut pos = along.span(rect).0 + t.padding.medium;
+    state.status_area = Some(rect);
     for (index, status) in statuses(ui).into_iter().enumerate() {
         let len = status_row(&t, status, along);
-        let (cell, cx, cy) = match along {
-            Along::Vertical => (
-                Rect::new(rect.x, pos, rect.w, len),
-                rect.center().0,
-                pos + t.icon.small / 2.0,
-            ),
-            Along::Horizontal => (
-                Rect::new(pos, rect.y, len, rect.h),
-                pos + t.icon.small / 2.0,
-                rect.center().1,
-            ),
-        };
-        let (cx, cy) = if t.material { cell.center() } else { (cx, cy) };
+        let cell = along.rect((pos, len), along.cross(rect));
+        let (cx, cy) = cell.center();
         let hover = if t.material && !matches!(status, Status::Battery) {
             let hover = ui.material_value(
                 Slot::Status(index),
@@ -1897,6 +1890,10 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             }
             hover
         } else {
+            // The standard bell draws its own state layer.
+            if !matches!(status, Status::Notifications) {
+                ui.state_layer(cell, t.full, pal.primary);
+            }
             0.0
         };
         if hover > 0.0 {
