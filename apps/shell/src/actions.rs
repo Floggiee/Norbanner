@@ -76,6 +76,8 @@ pub enum Action {
     MixerMute(u64),
     /// Opens or closes the volume mixer beside the volume slider.
     ToggleMixer,
+    /// Dismiss the mixer without changing which edge it is attached to.
+    CloseMixer,
     /// Opens or closes the volume mixer beside the bar's audio icon.
     ToggleBarMixer,
     /// Makes this sound device (an endpoint id) Windows' default.
