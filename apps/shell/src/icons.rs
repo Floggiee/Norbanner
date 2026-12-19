@@ -58,6 +58,7 @@ pub const SETTINGS: char = '\u{e8b8}'; // settings
 pub const CLOSE: char = '\u{e5cd}'; // close
 pub const NOTIFICATIONS: char = '\u{e7f5}'; // notifications
 pub const NOTIFICATIONS_OFF: char = '\u{e7f6}'; // notifications_off
+pub const STAR: char = '\u{f09a}'; // star
 pub const ADD: char = '\u{e145}'; // add
 pub const RESTART_ALT: char = '\u{f053}'; // restart_alt
 pub const ACCOUNT_CIRCLE: char = '\u{f20b}'; // account_circle

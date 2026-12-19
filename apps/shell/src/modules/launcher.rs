@@ -12,7 +12,6 @@ use std::{
 use norbanner_config::{Config, LauncherDesign};
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
 use norbanner_shell::{apps::App, session, wallpaper::Folder};
-use norbanner_theme::Color;
 
 use super::{
     categories::{self, Category},
@@ -1664,27 +1663,6 @@ fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) 
     ui.p.unclip();
 }
 
-fn star_button(ui: &mut Ui, rect: Rect, scale: f32, filled: bool, color: Color, action: Action) {
-    ui.button(rect, rect.w.min(rect.h) / 2.0, color, action);
-    let (cx, cy) = rect.center();
-    let outer_radius = 8.5 * scale;
-    let points: [(f32, f32); 11] = std::array::from_fn(|index| {
-        let point = index % 10;
-        let angle = -std::f32::consts::FRAC_PI_2 + point as f32 * std::f32::consts::PI / 5.0;
-        let radius = if point % 2 == 0 {
-            outer_radius
-        } else {
-            outer_radius * 0.45
-        };
-        (cx + radius * angle.cos(), cy + radius * angle.sin())
-    });
-    if filled {
-        ui.p.shape(&points[..10], color, color, None);
-    } else {
-        ui.p.polyline(&points, 1.7 * scale, color);
-    }
-}
-
 fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, selected: bool) {
     let Kind::App(id) = &item.kind else {
         app_row(ui, row, m, item, Action::LauncherRun(index), selected);
@@ -1706,11 +1684,12 @@ fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, s
         .pins
         .iter()
         .any(|pin| pin.eq_ignore_ascii_case(id));
-    star_button(
-        ui,
+    ui.icon_button(
         star_rect,
-        m.d,
-        starred,
+        icons::STAR,
+        ui.t.icon.small.min(button_side * 0.68),
+        if starred { 1.0 } else { 0.0 },
+        None,
         if starred {
             palette.primary
         } else {
