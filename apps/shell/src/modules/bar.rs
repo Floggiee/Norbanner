@@ -25,7 +25,7 @@ use crate::{
     icons,
     layout::{self, Item, Justify},
     render::paint::TextStyle,
-    state::image_key,
+    state::{DesktopApp, image_key},
     ui::Ui,
 };
 
@@ -40,7 +40,7 @@ pub struct BarState {
     desktop_pill_init: bool,
     last_desktop: Option<usize>,
     /// The current workspace's app tiles last frame, for the windows panel.
-    pub app_tiles: Vec<(Rect, crate::state::DesktopApp)>,
+    pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
     pub tray: Option<Rect>,
     /// The audio icon last frame, for the bar-opened volume mixer.
@@ -59,15 +59,23 @@ pub struct BarState {
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
-    /// How much room there is around it, to the items beside it.
-    pub power_room: f32,
     /// The app folders' tiles last frame (with each folder's place), and
     /// the + that makes one.
     pub folder_tiles: Vec<(Rect, usize)>,
     pub add_folder: Option<Rect>,
-    /// The folder whose bubble is open (or closing).
+    /// The folder whose bubble is open (or closing), or [`MORE`].
     pub folder_open: Option<usize>,
+    /// The apps there was no room for, each with its desktop: the [`MORE`]
+    /// bubble shows them.
+    pub hidden: Vec<(usize, DesktopApp)>,
 }
+
+/// The place, among the app folders', of the button that shows the apps the
+/// bar has no room for.
+pub const MORE: usize = usize::MAX;
+
+/// The sections shown on this bar, with the desktop each tile activates.
+type Apps = [Vec<(usize, DesktopApp)>];
 
 impl Default for BarState {
     fn default() -> Self {
@@ -87,10 +95,10 @@ impl Default for BarState {
             notifications: None,
             status_area: None,
             power: None,
-            power_room: 0.0,
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
+            hidden: Vec::new(),
         }
     }
 }
@@ -198,11 +206,6 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     let t = *ui.t;
     let inner = t.bar_inner;
     let along = Along::of(bar);
-    let current_desktop = ui.state.desktops.current;
-    let desktop_switched = state
-        .last_desktop
-        .is_some_and(|last| last != current_desktop);
-    state.last_desktop = Some(current_desktop);
     let (cross_start, cross_len) = along.cross(bar);
     let cross = cross_start + (cross_len - inner) / 2.0;
     let entries: Vec<Entry> = ui
@@ -242,6 +245,13 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         t.padding.large
     };
     let centered = ui.config.bar.centered;
+    let apps = taskbar_sections_from(
+        &ui.state.bar_apps(ui.config, monitor),
+        &ui.state.bar_pins(ui.config, monitor),
+        ui.state.desktops.current,
+        ui.config.bar.workspaces.app_display,
+        ui.config.bar.workspaces.show_windows,
+    );
     let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
         music_length(ui, vertical)
     } else {
@@ -256,7 +266,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Spacer | Entry::ActiveWindow => None,
                 Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
-                Entry::Workspaces => Some(workspaces_height(ui, fit)),
+                Entry::Workspaces => Some(workspaces_height(ui, &apps, fit)),
                 Entry::Desktops => Some(desktops_height(ui)),
                 Entry::Tray => Some(if t.material { inner } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
@@ -370,6 +380,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
 
     state.app_tiles.clear();
     state.folder_tiles.clear();
+    state.hidden.clear();
     state.add_folder = None;
     state.tray = None;
     state.audio = None;
@@ -390,7 +401,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         }
         match entry {
             Entry::Logo => logo(ui, rect),
-            Entry::Workspaces => workspaces(ui, rect, state, fit, along, desktop_switched),
+            Entry::Workspaces => workspaces(ui, rect, state, &apps, fit, along, monitor),
             Entry::Desktops => desktops(ui, rect, state, along),
             Entry::Spacer => {}
             Entry::ActiveWindow => {
@@ -414,7 +425,6 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::StatusIcons => status_icons(ui, rect, state, along),
             Entry::Power => {
                 state.power = Some(rect);
-                state.power_room = spacing;
                 power_button(ui, rect);
             }
             Entry::Music => music(ui, rect, along),
@@ -672,17 +682,6 @@ fn app_cell(t: &crate::tokens::Tokens, icon_scale: f32) -> f32 {
     (t.bar_inner * 0.72 * icon_scale).round()
 }
 
-fn taskbar_sections(ui: &Ui, fit: Fit) -> Vec<Vec<(usize, crate::state::DesktopApp)>> {
-    taskbar_sections_from(
-        &ui.state.desktop_apps,
-        &ui.state.pinned_apps,
-        ui.state.desktops.current,
-        ui.config.bar.workspaces.app_display,
-        fit.max_tiles,
-        ui.config.bar.workspaces.show_windows,
-    )
-}
-
 /// Win+digit follows the visible order of the numbered tiles. Other
 /// desktops only contribute their pins, even in grouped mode.
 pub(crate) fn numbered_app(
@@ -696,7 +695,6 @@ pub(crate) fn numbered_app(
         pins,
         current,
         norbanner_config::WorkspaceAppDisplay::Current,
-        9,
         true,
     )
     .into_iter()
@@ -709,7 +707,6 @@ fn taskbar_sections_from(
     pinned_apps: &[crate::state::PinnedApp],
     current: usize,
     mode: norbanner_config::WorkspaceAppDisplay,
-    max_tiles: usize,
     show_windows: bool,
 ) -> Vec<Vec<(usize, crate::state::DesktopApp)>> {
     if !show_windows {
@@ -717,7 +714,6 @@ fn taskbar_sections_from(
     }
     let pins: Vec<_> = pinned_apps
         .iter()
-        .take(max_tiles)
         .map(|pin| {
             (
                 pin.desktop,
@@ -725,6 +721,7 @@ fn taskbar_sections_from(
                     app_id: pin.id.clone(),
                     windows: pin.windows.clone(),
                     pinned: true,
+                    elsewhere: pin.elsewhere.clone(),
                 },
             )
         })
@@ -749,14 +746,14 @@ fn taskbar_sections_from(
                 if !desktop.iter().any(|app| !app.pinned) {
                     continue;
                 }
-                let apps: Vec<_> = running_apps(index).into_iter().take(max_tiles).collect();
+                let apps = running_apps(index);
                 if !apps.is_empty() {
                     sections.push(apps);
                 }
             }
         }
         norbanner_config::WorkspaceAppDisplay::Current => {
-            let apps: Vec<_> = running_apps(current).into_iter().take(max_tiles).collect();
+            let apps = running_apps(current);
             if !apps.is_empty() {
                 sections.push(apps);
             }
@@ -770,11 +767,7 @@ fn taskbar_sections_from(
             if let Some(position) = indexes.iter().position(|&index| index == current) {
                 indexes.swap(0, position);
             }
-            let apps: Vec<_> = indexes
-                .into_iter()
-                .flat_map(running_apps)
-                .take(max_tiles)
-                .collect();
+            let apps: Vec<_> = indexes.into_iter().flat_map(running_apps).collect();
             if !apps.is_empty() {
                 sections.push(apps);
             }
@@ -783,18 +776,25 @@ fn taskbar_sections_from(
     sections
 }
 
-fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
+fn apps_hidden(apps: &Apps, fit: Fit) -> Vec<(usize, DesktopApp)> {
+    apps.iter()
+        .flat_map(|group| group.iter().skip(fit.max_tiles))
+        .cloned()
+        .collect()
+}
+
+fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
     let t = ui.t;
-    let sections = taskbar_sections(ui, fit);
-    let mut groups: Vec<f32> = sections
+    let mut groups: Vec<f32> = apps
         .iter()
         .map(|apps| {
             let side = app_cell(t, ui.config.bar.workspaces.app_icon_scale);
-            (apps.len() as f32 * (side + 2.0) - 2.0).max(0.0)
+            (apps.len().min(fit.max_tiles) as f32 * (side + 2.0) - 2.0).max(0.0)
         })
         .filter(|&h| h > 0.0)
         .collect();
-    let n = folder_slots(&ui.config.bar);
+    let more = apps.iter().any(|group| group.len() > fit.max_tiles);
+    let n = folder_slots(&ui.config.bar) + usize::from(more);
     if n > 0 {
         groups.push(n as f32 * (app_cell(t, ui.config.bar.workspaces.app_icon_scale) + 2.) - 2.);
     }
@@ -1010,9 +1010,10 @@ fn workspaces(
     ui: &mut Ui,
     rect: Rect,
     state: &mut BarState,
+    apps: &Apps,
     fit: Fit,
     along: Along,
-    desktop_switched: bool,
+    monitor: isize,
 ) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -1032,6 +1033,10 @@ fn workspaces(
         ui.scroll(rect, Action::StepDesktop(0));
     }
     let current = ui.state.desktops.current;
+    let desktop_switched = state
+        .last_desktop
+        .replace(current)
+        .is_some_and(|last| last != current);
     let front = ui.state.active.as_ref().map(|w| w.hwnd);
     let side = app_cell(&t, ui.config.bar.workspaces.app_icon_scale);
     let (cx, cy) = rect.center();
@@ -1041,36 +1046,10 @@ fn workspaces(
     let mut tiles: Vec<(usize, Rect, crate::state::DesktopApp)> = Vec::new();
     let mut pos = start + t.padding.small;
     let mut first = true;
-    let sections = taskbar_sections(ui, fit);
-    for (section_index, apps) in sections.iter().enumerate() {
-        if section_index > 0 {
-            let gap = group_gap(&t);
-            let divider = match along {
-                Along::Vertical => {
-                    Rect::new(cx - side * 0.3, pos + gap / 2.0 - 0.75, side * 0.6, 1.5)
-                }
-                Along::Horizontal => {
-                    Rect::new(pos + gap / 2.0 - 0.75, cy - side * 0.3, 1.5, side * 0.6)
-                }
-            };
-            ui.p.rect(divider, 0.75, pal.outline_variant);
-            pos += gap;
+    for group in apps {
+        if fit.max_tiles == 0 {
+            break;
         }
-        first = false;
-        for (desktop, app) in apps {
-            let tile = match along {
-                Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
-                Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
-            };
-            tiles.push((*desktop, tile, app.clone()));
-            pos += side + 2.0;
-        }
-        pos -= 2.0;
-    }
-    // The app folders and the +, after a divider.
-    let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
-    let slots = folder_slots(&ui.config.bar);
-    if slots > 0 {
         if !first {
             let gap = group_gap(&t);
             let divider = match along {
@@ -1084,7 +1063,37 @@ fn workspaces(
             ui.p.rect(divider, 0.75, pal.outline_variant);
             pos += gap;
         }
-        for k in 0..slots {
+        first = false;
+        for (desktop, app) in group.iter().take(fit.max_tiles) {
+            let tile = match along {
+                Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
+                Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
+            };
+            tiles.push((*desktop, tile, app.clone()));
+            pos += side + 2.0;
+        }
+        pos -= 2.0;
+    }
+    state.hidden = apps_hidden(apps, fit);
+    let more = (!state.hidden.is_empty()).then_some(MORE);
+    // The app folders and the +, after a divider, then the hidden apps'.
+    let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
+    let slots = folder_slots(&ui.config.bar);
+    if slots > 0 || more.is_some() {
+        if !first {
+            let gap = group_gap(&t);
+            let divider = match along {
+                Along::Vertical => {
+                    Rect::new(cx - side * 0.3, pos + gap / 2.0 - 0.75, side * 0.6, 1.5)
+                }
+                Along::Horizontal => {
+                    Rect::new(pos + gap / 2.0 - 0.75, cy - side * 0.3, 1.5, side * 0.6)
+                }
+            };
+            ui.p.rect(divider, 0.75, pal.outline_variant);
+            pos += gap;
+        }
+        for k in (0..slots).chain(more) {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
@@ -1112,7 +1121,14 @@ fn workspaces(
     let target = tiles
         .iter()
         .find(|(_, _, app)| front.is_some_and(|hwnd| app.windows.contains(&hwnd)))
-        .map(|(_, tile, _)| match along {
+        .map(|(_, tile, _)| *tile)
+        .or_else(|| {
+            // It is one of those with no room: their button.
+            let hidden = |hwnd| state.hidden.iter().any(|(_, a)| a.windows.contains(&hwnd));
+            let more = folder_tiles.last().filter(|(k, _)| *k == MORE)?;
+            front.is_some_and(hidden).then_some(more.1)
+        })
+        .map(|tile| match along {
             Along::Vertical => tile.y - rect.y,
             Along::Horizontal => tile.x - rect.x,
         });
@@ -1149,6 +1165,8 @@ fn workspaces(
         ui.p.rect_gradient(accent, APP_MARKER_THICKNESS / 2.0, bar_start, bar_end);
     }
 
+    // The numbers show on the bar whose apps the keys open.
+    let numbers = ui.state.app_numbers && ui.state.numbers_on.is_none_or(|shown| shown == monitor);
     let mut number = 0;
     for (i, tile, app) in tiles {
         let here = i == current;
@@ -1157,14 +1175,7 @@ fn workspaces(
             state.app_tiles.push((tile, app.clone()));
         }
         // A pinned app with no window opens it.
-        let action = if app.windows.is_empty() {
-            Action::Launch(app.app_id.clone())
-        } else {
-            Action::ActivateApp {
-                desktop: i,
-                windows: app.windows.clone(),
-            }
-        };
+        let action = app.action(i);
         let open = !app.windows.is_empty();
         // An open app stands on a tile of its own; a pinned one does not.
         if open && !is_front && here {
@@ -1197,7 +1208,7 @@ fn workspaces(
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
-        let count_badge = app.windows.len() > 1 && !ui.state.app_numbers;
+        let count_badge = app.windows.len() > 1 && !numbers;
         match open_app_dot(settings, &app, current, i, is_front) {
             Some(OpenIndicatorStyle::Corner) if count_badge => {}
             Some(OpenIndicatorStyle::Corner) => {
@@ -1219,27 +1230,25 @@ fn workspaces(
         }
         // How many windows it has, unless the numbers of the keys show.
         if count_badge {
-            let text = count_label(app.windows.len());
-            ui.p.faded(if here { 1.0 } else { 0.6 }, |p| {
-                corner_badge(
-                    p,
-                    tile,
-                    Corner::Bottom,
-                    &text,
-                    (pal.primary, pal.on_primary),
-                );
-            });
+            let before = ui.p.opacity;
+            ui.p.opacity = before * if here { 1.0 } else { 0.6 };
+            windows_badge(ui, tile, app.windows.len());
+            ui.p.opacity = before;
         }
         // The Windows key is held: the number that opens it.
         if app.pinned || here {
+            // Pins in the overflow menu still own their Win+digit shortcuts.
+            if !app.pinned {
+                number = number.max(ui.state.pinned_apps.len());
+            }
             number += 1;
-            if ui.state.app_numbers && number <= 9 {
+            if numbers && number <= 9 {
                 let ink = (pal.inverse_surface, pal.inverse_on_surface);
                 corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
             }
         }
     }
-    folders(ui, state, &folder_tiles, side, a);
+    folders(ui, state, &folder_tiles, side, a, along);
 }
 
 /// What the badge of an app with `windows` windows says.
@@ -1249,6 +1258,12 @@ fn count_label(windows: usize) -> String {
     } else {
         windows.to_string()
     }
+}
+
+/// How many windows an app has, on its tile's lower corner.
+pub(super) fn windows_badge(ui: &mut Ui, tile: Rect, windows: usize) {
+    let ink = (ui.pal.primary, ui.pal.on_primary);
+    corner_badge(ui.p, tile, Corner::Bottom, &count_label(windows), ink);
 }
 
 /// Which of a tile's right corners a badge sits on.
@@ -1284,9 +1299,43 @@ fn corner_badge(
     p.text(text, badge, style, ink);
 }
 
+/// The button of the apps there is no room for: an arrow to where their
+/// bubble comes out, and how many they are.
+fn more_button(ui: &mut Ui, tile: Rect, side: f32, hidden: usize, along: Along) {
+    let pal = *ui.pal;
+    ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(MORE));
+    ui.p.rect(
+        tile.inset(side * 0.1),
+        side * 0.22,
+        pal.surface_container_highest.fade(0.85),
+    );
+    // Down is the arrow up turned: the font has only that one.
+    let (glyph, turn) = match (along, ui.config.bar.side) {
+        (Along::Vertical, norbanner_config::Side::Right) => (icons::CHEVRON_LEFT, false),
+        (Along::Vertical, _) => (icons::CHEVRON_RIGHT, false),
+        (Along::Horizontal, side) => (
+            icons::EXPAND_LESS,
+            matches!(side, norbanner_config::Side::Top),
+        ),
+    };
+    let (x, y) = tile.center();
+    let size = side * 0.62;
+    ui.p.rotated(if turn { 180.0 } else { 0.0 }, x, y, |p| {
+        p.icon(glyph, x, y, size, 0.0, pal.on_surface);
+    });
+    windows_badge(ui, tile, hidden);
+}
+
 /// The app folders' tiles (up to four of their apps' icons in a square)
 /// and the + that makes one.
-fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32, a: Color) {
+fn folders(
+    ui: &mut Ui,
+    state: &mut BarState,
+    tiles: &[(usize, Rect)],
+    side: f32,
+    a: Color,
+    along: Along,
+) {
     let pal = *ui.pal;
     let count = ui.config.bar.folders.len();
     for &(k, tile) in tiles {
@@ -1319,6 +1368,10 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             continue;
         }
         state.folder_tiles.push((tile, k));
+        if k == MORE {
+            more_button(ui, tile, side, state.hidden.len(), along);
+            continue;
+        }
         let open = state.folder_open == Some(k) && ui.hovered(tile);
         ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(k));
         let square = tile.inset(side * 0.1);
@@ -1969,32 +2022,8 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     }
 }
 
-/// Seconds since the first frame, for the ring's light.
-pub(crate) fn avatar_time() -> f32 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f32()
-}
-
-/// Seconds from one heartbeat to the next.
-pub(crate) const HEARTBEAT: f32 = 3.5;
-/// When, in each heartbeat, the beats and the ripple are over.
-pub(crate) const HEARTBEAT_STILL: f32 = 0.85;
-
-/// A heartbeat: two quick beats ("lub-dub"), then rest. 0 at rest, about
-/// 1 at the top of the first beat.
-pub fn heartbeat() -> f32 {
-    let phase = avatar_time() % HEARTBEAT;
-    let beat = |at: f32, width: f32| (-((phase - at) / width).powi(2)).exp();
-    beat(0.12, 0.07) + 0.6 * beat(0.36, 0.07)
-}
-
-/// The user's picture in a gradient ring that beats like a heart: the
-/// ring and the picture swell a little with each beat, the glow brightens,
-/// and a ripple leaves the ring on the strong beat.
-pub fn pulsing_avatar(
+/// The user's picture in a gradient ring, brighter under the pointer.
+pub fn avatar(
     ui: &mut Ui,
     shape: Rect,
     picture: &norbanner_shell::icons::IconImage,
@@ -2002,7 +2031,6 @@ pub fn pulsing_avatar(
     hovered: bool,
 ) {
     let side = shape.w;
-    let (cx, cy) = shape.center();
     if ui.t.material {
         ui.p.image(
             crate::state::image_key("avatar"),
@@ -2013,41 +2041,23 @@ pub fn pulsing_avatar(
         ui.state_layer(shape, side / 2.0, ui.pal.on_surface);
         return;
     }
-    let beat = heartbeat();
-    // The ripple of the strong beat, growing out of the ring and fading.
-    let phase = avatar_time() % HEARTBEAT;
-    let ripple = ((phase - 0.1) / 0.6).clamp(0.0, 1.0);
-    if ripple > 0.0 && ripple < 1.0 {
-        ui.p.arc(
-            cx,
-            cy,
-            side / 2.0 + side * 0.16 * ripple,
-            0.0,
-            std::f32::consts::TAU,
-            1.6 * (1.0 - ripple) + 0.4,
-            a.with_alpha(0.55 * (1.0 - ripple)),
-        );
-    }
     ui.p.glow(
         shape,
         side / 2.0,
-        a.with_alpha(if hovered { 0.75 } else { 0.2 + 0.45 * beat }),
-        if hovered { 12.0 } else { 5.0 + 5.0 * beat },
+        a.with_alpha(if hovered { 0.75 } else { 0.2 }),
+        if hovered { 12.0 } else { 5.0 },
     );
-    let scale = 1.0 + 0.06 * beat;
-    ui.p.scaled(scale, cx, cy, |p| {
-        p.rect_gradient(shape, side / 2.0, a, b);
-        let inner = shape.inset((side * 0.07).max(2.0));
-        p.image(
-            crate::state::image_key("avatar"),
-            picture,
-            inner,
-            inner.w / 2.0,
-        );
-    });
+    ui.p.rect_gradient(shape, side / 2.0, a, b);
+    let inner = shape.inset((side * 0.07).max(2.0));
+    ui.p.image(
+        crate::state::image_key("avatar"),
+        picture,
+        inner,
+        inner.w / 2.0,
+    );
 }
 
-/// The power button: the user's picture in a ring that beats, or, without
+/// The power button: the user's picture in a ring, or, without
 /// one, a dark well with the power symbol drawn in. The pointer over it
 /// opens the control centre beside it; a click keeps it open.
 pub fn power_button(ui: &mut Ui, rect: Rect) {
@@ -2059,7 +2069,7 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     let shape = rect.centered(side, side);
     let (cx, cy) = shape.center();
     if let Some(picture) = ui.state.avatar.clone() {
-        pulsing_avatar(ui, shape, &picture, (a, b), hovered);
+        avatar(ui, shape, &picture, (a, b), hovered);
         return;
     }
     if ui.t.material {
@@ -2114,6 +2124,7 @@ mod tests {
             app_id: id.into(),
             windows: vec![1],
             pinned,
+            ..Default::default()
         }
     }
 
@@ -2130,6 +2141,7 @@ mod tests {
                 id: "pinned".into(),
                 desktop: 0,
                 windows: vec![1],
+                ..Default::default()
             }],
         )
     }
@@ -2316,6 +2328,66 @@ mod tests {
     }
 
     #[test]
+    fn monitor_filter_keeps_pins_and_shortcuts_in_sync_with_overflow() {
+        let mut config = norbanner_config::Config::default();
+        let mut local = app("local", false);
+        local.windows = vec![2];
+        let state = crate::state::SystemState {
+            monitors: vec![(10, 1), (20, 2)],
+            window_monitors: [(1, 20), (2, 10)].into(),
+            pinned_apps: vec![crate::state::PinnedApp {
+                id: "pin".into(),
+                desktop: 1,
+                windows: vec![1],
+                ..Default::default()
+            }],
+            desktop_apps: vec![vec![local, app("remote", false)], vec![app("pin", true)]],
+            ..Default::default()
+        };
+        for separate in [true, false] {
+            config.bar.workspaces.per_monitor = separate;
+            let pins = state.bar_pins(&config, 10);
+            let apps = state.bar_apps(&config, 10);
+            let (desktop, pin) =
+                numbered_app(&pins, &apps, 0, 0).expect("first shortcut is the pin");
+            assert_eq!(pin.windows.is_empty(), separate);
+            assert_eq!(
+                pin.action(desktop),
+                Action::ActivateApp {
+                    desktop: 1,
+                    windows: vec![1]
+                }
+            );
+            assert_eq!(
+                numbered_app(&pins, &apps, 0, 1)
+                    .expect("second shortcut is the local app")
+                    .1
+                    .app_id,
+                "local"
+            );
+            let sections = taskbar_sections_from(
+                &apps,
+                &pins,
+                0,
+                norbanner_config::WorkspaceAppDisplay::Grouped,
+                true,
+            );
+            let hidden = apps_hidden(&sections, Fit::levels(1)[0]);
+            assert_eq!(
+                hidden,
+                numbered_app(&pins, &apps, 0, 2)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(hidden.len(), usize::from(!separate));
+            if !separate {
+                assert_eq!(apps, state.bar_apps(&config, 20));
+                assert_eq!(hidden[0].1.app_id, "remote");
+            }
+        }
+    }
+
+    #[test]
     fn shortcuts_follow_pins_then_current_apps_without_duplicates() {
         let (desktops, pins) = taskbar_fixture();
         for (current, name) in [(0, "first"), (1, "second")] {
@@ -2339,7 +2411,6 @@ mod tests {
             &pins,
             0,
             norbanner_config::WorkspaceAppDisplay::Grouped,
-            10,
             true,
         );
         let ids: Vec<Vec<_>> = sections
@@ -2357,7 +2428,6 @@ mod tests {
             &pins,
             1,
             norbanner_config::WorkspaceAppDisplay::Current,
-            10,
             true,
         );
         let ids: Vec<Vec<_>> = sections
@@ -2375,7 +2445,6 @@ mod tests {
             &pins,
             1,
             norbanner_config::WorkspaceAppDisplay::All,
-            10,
             true,
         );
         let ids: Vec<Vec<_>> = sections

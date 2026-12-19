@@ -305,6 +305,7 @@
   "launcherPinsLoading": "Cargando apps fijadas a Inicio…",
   "launcherPinsError": "No se pudieron cargar las apps fijadas a Inicio.",
   "launcherPinsEmpty": "No hay apps fijadas a Inicio.",
+  "workspacesPerMonitor": "Cada monitor muestra sus apps",
   "wallpaperFromPc": "Desde mi PC",
   "wallpaperFromPcLabel": "Elegir una imagen, un GIF o un vídeo de este equipo",
   "desktop": "Escritorio",

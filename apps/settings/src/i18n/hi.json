@@ -305,6 +305,7 @@
   "launcherPinsLoading": "Start पिन लोड हो रहे हैं…",
   "launcherPinsError": "Start पिन लोड नहीं हो सके।",
   "launcherPinsEmpty": "Start पर कोई ऐप पिन नहीं है।",
+  "workspacesPerMonitor": "हर मॉनिटर अपने ऐप्स दिखाए",
   "wallpaperFromPc": "मेरे PC से",
   "wallpaperFromPcLabel": "इस कंप्यूटर से चित्र, GIF या वीडियो चुनें",
   "desktop": "डेस्कटॉप",

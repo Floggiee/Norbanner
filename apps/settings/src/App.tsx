@@ -519,6 +519,7 @@ export function App() {
     { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
     { section: "bar", label: t.clockSeconds, target: "bar-clock", keywords: "clock seconds segundos reloj" },
     { section: "bar", label: t.workspacesApps, target: "bar-workspaces", keywords: "workspaces apps iconos espacios" },
+    { section: "bar", label: t.workspacesPerMonitor, target: "bar-workspaces", keywords: "monitor monitors pantalla screen display screens all apps" },
     { section: "bar", label: t.workspacesShowWindows, target: "bar-workspaces", keywords: "workspaces windows ventanas espacios" },
     { section: "bar", label: t.scrollWorkspaces, target: "bar-scroll", keywords: "scroll workspaces rueda espacios" },
     { section: "bar", label: t.scrollVolume, target: "bar-scroll", keywords: "scroll volume rueda volumen" },
@@ -1189,6 +1190,10 @@ export function App() {
             ]}
             onChange={(appDisplay) => change({ bar: { workspaces: { appDisplay } } })}
           />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.workspacesPerMonitor}>
+          <Toggle label={t.workspacesPerMonitor} checked={config.bar.workspaces.perMonitor}
+            onChange={(perMonitor) => change({ bar: { workspaces: { perMonitor } } })} />
         </SubRow>
       </Card>
       <Card id="bar-clock" title={t.clock}>
