@@ -5,8 +5,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
+import { BarMonitorList } from "./BarMonitors";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
@@ -425,6 +426,7 @@ export function App() {
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
+    { section: "bar", label: t.barMonitors, hint: t.barMonitorsHint, target: "bar-position", keywords: "bar monitors monitor pantalla screen principal primary selected elegir" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
@@ -892,6 +894,19 @@ export function App() {
         <SubRow open={config.bar.iconSize === "custom"} label={t.iconSizeCustom}>
           <Slider label={t.barIconSize} min={20} max={100} value={config.bar.customIconSize ?? 50} format={String}
             onChange={(customIconSize) => change({ bar: { customIconSize } })} />
+        </SubRow>
+        <Row label={t.barMonitors} hint={t.barMonitorsHint}>
+          <Select<BarMonitorMode> label={t.barMonitors} value={config.bar.monitors?.mode ?? "all"}
+            options={BAR_MONITOR_MODES.map((mode) => ({
+              value: mode,
+              label: mode === "primary" ? t.barMonitorsPrimary
+                : mode === "selected" ? t.barMonitorsSelected : t.barMonitorsAll,
+            }))}
+            onChange={(mode) => change({ bar: { monitors: { mode } } })} />
+        </Row>
+        <SubRow open={config.bar.monitors?.mode === "selected"} label={t.barMonitorsChoose}
+          hint={t.barMonitorsChooseHint} stacked>
+          <BarMonitorList t={t} config={config} change={change} />
         </SubRow>
         <Row label={t.replaceTaskbar} hint={t.replaceTaskbarHint}>
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}
