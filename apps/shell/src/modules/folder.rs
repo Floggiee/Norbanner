@@ -36,7 +36,7 @@ fn cell(ctx: &Ctx) -> (f32, f32) {
 }
 
 fn tile_side(ctx: &Ctx) -> f32 {
-    (ctx.t.bar_inner * 1.5).round()
+    (ctx.t.drawer_icon_base * 1.5).round()
 }
 
 fn label_height(ctx: &Ctx) -> f32 {

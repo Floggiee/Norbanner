@@ -75,6 +75,7 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     /** Inner thickness of the bar in logical pixels. */
     thickness?: number;
+    drawerIconScale?: number;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     persistent: boolean;

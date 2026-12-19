@@ -345,6 +345,8 @@ section!(
         side: Side = Side::Left,
         /// Inner thickness of the bar in logical pixels.
         thickness: f32 = 44.0,
+        /// Shared size of app tiles in the hidden-icons tray and folder drawers.
+        drawer_icon_scale: f32 = 1.0,
         /// Its items gathered in the middle on a soft glass island (as a
         /// dock) instead of spread along the edge.
         centered: bool = false,
@@ -973,6 +975,7 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
+        self.bar.drawer_icon_scale = self.bar.drawer_icon_scale.clamp(0.75, 1.5);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         if !self
             .bar
@@ -1333,6 +1336,7 @@ mod tests {
             WorkspaceIndicatorScope::Current
         );
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
+        assert_eq!(config.bar.drawer_icon_scale, 1.0);
         assert_eq!(
             config.bar.active_window_overflow,
             ActiveWindowOverflow::Truncate
@@ -1478,6 +1482,7 @@ mod tests {
         assert_eq!(zero.border.thickness, 0.0);
         config.border.thickness = 500.0;
         config.bar.thickness = 10.0;
+        config.bar.drawer_icon_scale = 9.0;
         config.bar.logo_size = 1.5;
         config.bar.logo_rounding = 1.0;
         config.bar.workspaces.app_icon_scale = 9.0;
@@ -1492,6 +1497,7 @@ mod tests {
         let config = config.sanitized();
         assert_eq!(config.border.thickness, 60.0);
         assert_eq!(config.bar.thickness, 32.0);
+        assert_eq!(config.bar.drawer_icon_scale, 1.5);
         assert_eq!(config.bar.logo_size, 1.0);
         assert_eq!(config.bar.logo_rounding, 0.5);
         assert_eq!(config.bar.workspaces.app_icon_scale, 1.5);

@@ -229,6 +229,7 @@
   "logoCustom": "صورتك",
   "logoDefault": "شعار Norbanner",
   "workspacesApps": "التطبيقات لكل مساحة عمل",
+  "drawerIconSize": "حجم أيقونات علبة النظام والمجلدات",
   "taskbarIconSize": "حجم أيقونات تطبيقات شريط المهام",
   "workspaceAppDisplay": "التطبيقات المفتوحة في الشريط",
   "workspaceAppDisplayHint": "تبقى التطبيقات المثبتة في مكانها؛ اختر طريقة عرض التطبيقات المفتوحة.",

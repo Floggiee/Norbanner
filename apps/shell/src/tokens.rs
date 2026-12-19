@@ -54,6 +54,7 @@ pub struct Tokens {
     pub full: f32,
     // Components.
     pub bar_inner: f32,
+    pub drawer_icon_base: f32,
     pub dash_date_width: f32,
     pub dash_media_width: f32,
     pub dash_cover: f32,
@@ -114,6 +115,7 @@ impl Tokens {
             },
             full: 10_000.0,
             bar_inner: config.bar.thickness * d,
+            drawer_icon_base: 44.0 * config.bar.drawer_icon_scale * d,
             dash_date_width: 110.0 * d,
             dash_media_width: 200.0 * d,
             dash_cover: 150.0 * d,
@@ -128,6 +130,22 @@ impl Tokens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawer_icons_scale_independently_of_bar_thickness() {
+        let mut config = Config::default();
+        for thickness in [32., 70., 96.] {
+            config.bar.thickness = thickness;
+            for scale in [0.75, 1., 1.5] {
+                config.bar.drawer_icon_scale = scale;
+                for dpi in [1., 1.25, 1.5, 2.] {
+                    let t = Tokens::for_scale(&config, dpi);
+                    assert_eq!(t.drawer_icon_base, 44. * scale * density(dpi));
+                    assert_eq!(t.bar_inner, thickness * density(dpi));
+                }
+            }
+        }
+    }
 
     #[test]
     fn high_dpi_screens_grow_only_part_of_the_way() {

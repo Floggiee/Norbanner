@@ -229,6 +229,7 @@
   "logoCustom": "Tu imagen",
   "logoDefault": "Logo de Norbanner",
   "workspacesApps": "Apps por escritorio",
+  "drawerIconSize": "Tamaño de iconos de la bandeja y las carpetas",
   "taskbarIconSize": "Tamaño de los iconos de aplicaciones",
   "workspaceAppDisplay": "Apps abiertas en la barra",
   "workspaceAppDisplayHint": "Las apps fijadas no se mueven; elige cómo mostrar las apps abiertas.",

@@ -229,6 +229,7 @@
   "logoCustom": "আপনার ছবি",
   "logoDefault": "Norbanner লোগো",
   "workspacesApps": "প্রতি ওয়ার্কস্পেসে অ্যাপ",
+  "drawerIconSize": "ট্রে ও ফোল্ডারের আইকনের আকার",
   "taskbarIconSize": "টাস্কবার অ্যাপ আইকনের আকার",
   "workspaceAppDisplay": "বারে চলমান অ্যাপ",
   "workspaceAppDisplayHint": "পিন করা অ্যাপ একই জায়গায় থাকে; খোলা অ্যাপ কীভাবে দেখাবে তা বেছে নিন।",

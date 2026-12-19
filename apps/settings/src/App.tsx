@@ -390,6 +390,7 @@ export function App() {
     { section: "bar", label: t.barPersistent, hint: t.barPersistentHint, target: "bar-position", keywords: "bar persistent siempre visible" },
     { section: "bar", label: t.barSide, target: "bar-position", keywords: "bar side position izquierda derecha arriba abajo" },
     { section: "bar", label: t.barThickness, target: "bar-position", keywords: "bar thickness width left bar thicker grosor ancho barra" },
+    { section: "bar", label: t.drawerIconSize, target: "bar-position", keywords: "tray hidden icons folder drawer size" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.logoSize, target: "bar-logo", keywords: "custom launcher image size" },
     { section: "bar", label: t.logoRounding, target: "bar-logo", keywords: "custom launcher image round circle radius" },
@@ -628,6 +629,11 @@ export function App() {
         <Row label={t.barThickness}>
           <Slider label={t.barThickness} min={32} max={96} value={config.bar.thickness ?? 44}
             onChange={(thickness) => change({ bar: { thickness } })} />
+        </Row>
+        <Row label={t.drawerIconSize}>
+          <Slider label={t.drawerIconSize} unit="%" min={75} max={150}
+            value={Math.round((config.bar.drawerIconScale ?? 1) * 100)}
+            onChange={(size) => change({ bar: { drawerIconScale: size / 100 } })} />
         </Row>
         <Row label={t.barCentered} hint={t.barCenteredHint}>
           <Toggle label={t.barCentered} checked={config.bar.centered ?? false}

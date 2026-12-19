@@ -229,6 +229,7 @@
   "logoCustom": "आपकी छवि",
   "logoDefault": "Norbanner लोगो",
   "workspacesApps": "प्रति वर्कस्पेस ऐप्स",
+  "drawerIconSize": "ट्रे और फ़ोल्डर आइकन का आकार",
   "taskbarIconSize": "टास्कबार ऐप आइकन का आकार",
   "workspaceAppDisplay": "बार में चल रहे ऐप्स",
   "workspaceAppDisplayHint": "पिन किए गए ऐप अपनी जगह पर रहते हैं; खुले ऐप्स का प्रदर्शन चुनें।",
