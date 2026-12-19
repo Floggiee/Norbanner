@@ -62,7 +62,7 @@ pub fn plug_notice(ui: &mut Ui, area: Rect, now: Instant) {
     let accent = if plugged { pal.primary } else { pal.outline };
     ui.p.faded(shown, |p| {
         p.glow(pill, h / 2.0, Color::rgba(0.0, 0.0, 0.0, 0.35), 14.0);
-        p.rect(pill, h / 2.0, pal.surface_container_high.with_alpha(0.94));
+        p.rect(pill, h / 2.0, pal.surface_container_high.fade(0.94));
         if !ui.t.material {
             p.outline(pill, h / 2.0, 1.0, accent.with_alpha(0.35));
         }

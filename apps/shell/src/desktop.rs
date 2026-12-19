@@ -25,11 +25,12 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, FindWindowW, GA_ROOT,
             GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
-            GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP,
-            IsIconic, IsWindowVisible, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+            GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+            HWND_TOP, IsIconic, IsWindowVisible, LWA_ALPHA, RemovePropW, SW_HIDE,
+            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetLayeredWindowAttributes,
+            SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP, WindowFromPoint,
         },
     },
     core::{BOOL, w},
@@ -45,6 +46,13 @@ use crate::{
 pub enum Grab {
     Move,
     Resize,
+    /// A clock's date, apart from it: moved, and sized.
+    Date,
+    DateSize,
+    /// Picks its colour on the wheel, at this brightness.
+    Wheel(f32),
+    /// Picks its colour's brightness, with its hue and saturation.
+    Shade(f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +77,8 @@ pub struct DesktopLayer {
     pub scale: f32,
     pub dirty: bool,
     pub motion: crate::modules::material::Motion,
+    /// Only what moves on its own has to be drawn again.
+    pub tick: bool,
     /// Windows cover the whole screen: nothing to draw.
     pub covered: bool,
     /// Click regions of the last frame (logical pixels).
@@ -79,6 +89,9 @@ pub struct DesktopLayer {
     pub icons: Vec<(String, Rect)>,
     /// Where each category box was drawn: its category and rectangle.
     pub fences: Vec<(String, Rect)>,
+    /// Where a panel of clear glass is over this layer: only the wallpaper
+    /// shows there.
+    pub under_glass: Vec<Rect>,
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
     pub drag: Option<Drag>,
@@ -141,11 +154,13 @@ impl DesktopLayer {
             scale,
             dirty: true,
             motion: Default::default(),
+            tick: false,
             covered: false,
             hits: Vec::new(),
             placed: Vec::new(),
             icons: Vec::new(),
             fences: Vec::new(),
+            under_glass: Vec::new(),
             pointer: None,
             pressed: None,
             drag: None,
@@ -364,6 +379,7 @@ impl DesktopLayer {
         let mut search = Cover {
             stop: self.hwnd,
             work,
+            touch: false,
             covered: false,
             pid: unsafe { GetCurrentProcessId() },
             by: String::new(),
@@ -432,10 +448,31 @@ impl Drop for DesktopLayer {
     }
 }
 
+/// Whether an application's window shows in any of `rect` (screen pixels),
+/// and not only the desktop.
+pub fn app_in(rect: RECT) -> bool {
+    let mut search = Cover {
+        stop: HWND::default(),
+        work: rect,
+        touch: true,
+        covered: false,
+        // SAFETY: Plain query.
+        pid: unsafe { GetCurrentProcessId() },
+        by: String::new(),
+    };
+    // SAFETY: The callback only reads windows; `search` outlives it.
+    unsafe {
+        let _ = EnumWindows(Some(cover_proc), LPARAM(&raw mut search as isize));
+    }
+    search.covered
+}
+
 struct Cover {
     /// Our desktop window: windows behind it do not cover it.
     stop: HWND,
     work: RECT,
+    /// Being over part of `work` is enough, instead of over all of it.
+    touch: bool,
     covered: bool,
     pid: u32,
     /// The window's class that covers it, for the log.
@@ -504,11 +541,15 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         }
         let w = search.work;
         // A few pixels of slack: maximized windows overhang their border.
-        if r.left <= w.left + 8
-            && r.top <= w.top + 8
-            && r.right >= w.right - 8
-            && r.bottom >= w.bottom - 8
-        {
+        let over = if search.touch {
+            r.left + 8 < w.right && r.right - 8 > w.left && r.top < w.bottom && r.bottom - 8 > w.top
+        } else {
+            r.left <= w.left + 8
+                && r.top <= w.top + 8
+                && r.right >= w.right - 8
+                && r.bottom >= w.bottom - 8
+        };
+        if over {
             // The desktop itself, or a wallpaper program's window (Wallpaper
             // Engine, Lively): those are the wallpaper, not an app on top.
             let class = class_of(hwnd);
@@ -571,6 +612,49 @@ fn class_of(hwnd: HWND) -> String {
     // SAFETY: The buffer outlives the call, which returns the length.
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
     String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// Marks Windows' icon view as hidden by Norbanner, across processes: only
+/// a view hidden here is shown again, never one the user hid.
+const HIDDEN_MARK: windows::core::PCWSTR = w!("Norbanner.HidDesktopIcons");
+
+/// Windows' own desktop icons: its list view, inside the desktop host.
+fn windows_icon_view() -> Option<HWND> {
+    let host = desktop_host()?;
+    // SAFETY: Read-only window searches.
+    unsafe {
+        let view = FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), None).ok()?;
+        FindWindowExW(Some(view), None, w!("SysListView32"), None).ok()
+    }
+}
+
+/// Hides Windows' own desktop icons while Norbanner's desktop shows its
+/// own (`hidden`), or shows them again: two copies otherwise, Windows' ones
+/// showing through wherever Norbanner's layer is not in front of them.
+/// Windows does not keep this: Explorer shows them again when it restarts.
+pub fn hide_windows_icons(hidden: bool) {
+    let Some(list) = windows_icon_view() else {
+        return;
+    };
+    // SAFETY: Window properties and visibility of Explorer's list view; it
+    // ignores both if it is gone.
+    unsafe {
+        let marked = !GetPropW(list, HIDDEN_MARK).0.is_null();
+        let shown = IsWindowVisible(list).as_bool();
+        if hidden && shown {
+            let _ = SetPropW(
+                list,
+                HIDDEN_MARK,
+                Some(windows::Win32::Foundation::HANDLE(1 as _)),
+            );
+            let _ = ShowWindow(list, SW_HIDE);
+        } else if !hidden && marked {
+            let _ = RemovePropW(list, HIDDEN_MARK);
+            if !shown {
+                let _ = ShowWindow(list, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
 }
 
 /// The top-level window that shows Windows' desktop icons: Progman, or the

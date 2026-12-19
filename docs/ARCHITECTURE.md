@@ -80,7 +80,7 @@ liquid.
 | Dashboard Media and Performance tabs | — | Phase 2 |
 | Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
 | `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |
-| `modules/session` | `modules/session.rs` + `norbanner_shell::session` | ✅ |
+| `modules/session` (control centre) | `modules/session.rs` + `norbanner_shell::session` | ✅ |
 | `modules/osd` (volume, brightness) | `modules/osd.rs` (brightness via DDC/CI on external monitors) | ✅ |
 | `services/Colours` (Material You from the wallpaper) | `norbanner-theme` + `norbanner_shell::wallpaper` | ✅ |
 | IPC (`caelestia shell …`) | `norbanner shell …` over `WM_COPYDATA` | ✅ |
@@ -103,10 +103,13 @@ to use another file (handy to try settings without touching the real one).
   "border": { "thickness": 10, "rounding": 25, "smoothing": 20 },
   "theme": { "source": "wallpaper", "mode": "dark", "variant": "tonalSpot" },
   "bar": { "persistent": true, "clock": { "showDate": true } },
-  "launcher": { "hotkey": "super", "maxShown": 7 },
+  "launcher": { "hotkey": "super", "shortcuts": { "wallpaper": "ctrl+shift+w", "next": "ctrl+alt+n" } },
   "general": { "replaceTaskbar": true, "reserveSpace": true }
 }
 ```
+
+`launcher.shortcuts` gives a launcher command (its id, as typed after `>`)
+global keys; commands that end the session cannot have any.
 
 ## IPC
 

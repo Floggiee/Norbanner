@@ -8,7 +8,12 @@ use norbanner_config::Config;
 use norbanner_core::geom::Rect;
 use norbanner_theme::{Color, Palette};
 
-use crate::{actions::Action, render::Painter, state::SystemState, tokens::Tokens};
+use crate::{
+    actions::Action,
+    render::{Liquid, Painter},
+    state::SystemState,
+    tokens::Tokens,
+};
 
 /// What dragging or scrolling a region controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +38,11 @@ pub enum HitKind {
     HSlider(Slider),
     /// Scrolling over the region sends `Action::Scroll` with this target.
     Scroll(Action),
+    /// The colour wheel of this desktop widget, at this brightness.
+    ColorWheel(usize, f32),
+    /// The brightness slider of this desktop widget's colour, with its hue
+    /// and saturation.
+    ColorShade(usize, f32, f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +71,73 @@ pub struct Ctx<'a> {
     pub t: &'a Tokens,
     pub config: &'a Config,
     pub state: &'a SystemState,
+}
+
+/// Liquid glass as the configuration asks for it, in logical pixels;
+/// `None` while the theme is off.
+pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
+    if !config.theme.liquid_glass {
+        return None;
+    }
+    let colour = palette.surface;
+    let look = Liquid {
+        clear: config.theme.glass_frame == "clear",
+        frosted: config.theme.glass_frame == "pane",
+        solid: 1.0 - config.theme.frame_transparency.clamp(0.0, 1.0),
+        ..liquid(config.theme.glass_tint, colour)
+    };
+    Some((look, colour))
+}
+
+/// The glass's shape and softness; `colour` (the theme's surface) tells
+/// whether it is for dark or light ink.
+pub fn liquid(tint: f32, colour: Color) -> Liquid {
+    Liquid {
+        wallpaper: None,
+        behind: None,
+        bezel: 22.0,
+        depth: 40.0,
+        blur: 5.0,
+        tint: tint.clamp(0.0, 1.0),
+        frame: 1.0,
+        clear: false,
+        solid: 0.0,
+        frosted: false,
+        veil: 0.0,
+        shared: 0.0,
+        dark: 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5,
+    }
+}
+
+/// Whether the still wallpaper is what shows behind the shell: a moving one
+/// (a GIF, a video, Wallpaper Engine) would not match its own picture.
+pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
+    config.desktop.live_wallpaper.is_empty()
+        && (!state.engine || (config.desktop.sample_screen && !config.desktop.wallpaper))
+}
+
+/// How much of the theme's colour veils a panel or a menu that shows live
+/// what is behind it: enough for its words over a bright wallpaper.
+pub const VEIL: f32 = 0.44;
+/// The same over an app's window, whose own words would mix with them.
+pub const VEIL_APP: f32 = 0.68;
+
+/// The veil of a panel or menu about to open over `at` (screen pixels) if
+/// it has to show live what is behind it: anything there that may move must
+/// go on moving through the glass. `None` when all of it stands still, and
+/// a softened picture of it does.
+pub fn live_veil(moving: bool, at: windows::Win32::Foundation::RECT) -> Option<f32> {
+    if crate::desktop::app_in(at) {
+        Some(VEIL_APP)
+    } else {
+        moving.then_some(VEIL)
+    }
+}
+
+/// Whether the desktop itself moves: its wallpaper, or the widgets that
+/// follow a song.
+pub fn desktop_moves(config: &Config, state: &SystemState) -> bool {
+    !still_wallpaper(config, state) || state.media.as_ref().is_some_and(|track| track.playing)
 }
 
 pub struct Ui<'a, 'g> {

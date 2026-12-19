@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod plugins;
 mod wallpapers;
 
 use std::{
@@ -179,6 +180,7 @@ fn open_animation_settings() -> Result<(), String> {
 async fn scheme_preview(
     theme: norbanner_config::ThemeConfig,
     material: Option<norbanner_config::MaterialYou>,
+    live: String,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use norbanner_config::{Mode, SchemeSource};
@@ -187,14 +189,9 @@ async fn scheme_preview(
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut mono = false;
         let source = match theme.source {
-            SchemeSource::Wallpaper => material
-                .as_ref()
-                .and_then(|_| norbanner_shell::wallpaper::engine())
-                .and_then(|path| norbanner_shell::wallpaper::pixels(&path))
-                .or_else(|| {
-                    norbanner_shell::wallpaper::current()
-                        .and_then(|path| norbanner_shell::wallpaper::pixels(&path))
-                })
+            SchemeSource::Wallpaper => norbanner_shell::wallpaper::visible(&live)
+                .iter()
+                .find_map(|path| norbanner_shell::wallpaper::pixels(path))
                 .and_then(|pixels| {
                     mono = material.as_ref().is_some_and(|m| m.smart_scheme)
                         && norbanner_theme::achromatic(&pixels);
@@ -359,11 +356,16 @@ async fn open_repository() -> Result<(), String> {
 
 /// A small data URI, never a path or screenshot of the user's desktop.
 #[tauri::command]
-async fn wallpaper_preview(window: tauri::WebviewWindow) -> Option<String> {
-    let hwnd = window.hwnd().ok()?.0 as isize;
+async fn wallpaper_preview() -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         use base64::Engine;
-        let image = norbanner_shell::imagery::wallpaper_preview(hwnd)?;
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: COM for this blocking worker thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let live = get_config().unwrap_or_default().desktop.live_wallpaper;
+        let image = norbanner_shell::wallpaper::visible(&live)
+            .iter()
+            .find_map(|path| norbanner_shell::wallpaper::preview(path, 384))?;
         let mut rgba = image.bgra;
         for pixel in rgba.as_chunks_mut::<4>().0 {
             // Wallpaper decodes are opaque in normal use. Unpremultiply when
@@ -394,6 +396,29 @@ async fn wallpaper_preview(window: tauri::WebviewWindow) -> Option<String> {
     .flatten()
 }
 
+/// The wallpaper behind the window, for its glass: width and height (four
+/// bytes each), then its pixels. Empty when it is not a picture that stays
+/// still, which would not match what is on the screen.
+#[tauri::command]
+async fn wallpaper_picture(window: tauri::WebviewWindow) -> tauri::ipc::Response {
+    let picture = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        if norbanner_shell::wallpaper::engine_showing().is_some() {
+            return None;
+        }
+        let image = norbanner_shell::imagery::wallpaper_behind(picture?, 1600)?;
+        let mut bytes = Vec::with_capacity(image.bgra.len() + 8);
+        bytes.extend(image.width.to_le_bytes());
+        bytes.extend(image.height.to_le_bytes());
+        for [b, g, r, _] in image.bgra.as_chunks::<4>().0 {
+            bytes.extend([*r, *g, *b, 255]);
+        }
+        Some(bytes)
+    })
+    .await;
+    tauri::ipc::Response::new(bytes.ok().flatten().unwrap_or_default())
+}
+
 /// Asks for an image with Windows' own open dialog; the chosen file's path,
 /// or `None` when cancelled. `filter` names the image types in the dialog.
 #[tauri::command]
@@ -405,7 +430,96 @@ async fn pick_logo(window: tauri::WebviewWindow, filter: String) -> Option<Strin
         .flatten()
 }
 
+/// A wallpaper picked from disk: the shell plays the ones that move, Windows
+/// shows the others.
+#[derive(Serialize)]
+struct PickedWallpaper {
+    path: String,
+    moves: bool,
+}
+
+const ANIMATIONS: &str = "*.gif;*.mp4;*.m4v;*.webm;*.mkv;*.mov;*.wmv;*.avi";
+
+#[tauri::command]
+async fn pick_wallpaper(window: tauri::WebviewWindow, filter: String) -> Option<PickedWallpaper> {
+    let patterns = format!("*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.webp;{ANIMATIONS}");
+    let path = pick(window, Some((filter, patterns))).await?;
+    let moves = norbanner_shell::wallpaper::media(Path::new(&path))?.moves();
+    Some(PickedWallpaper { path, moves })
+}
+
+#[tauri::command]
+async fn pick_animation(window: tauri::WebviewWindow, filter: String) -> Option<String> {
+    let path = pick(window, Some((filter, ANIMATIONS.into()))).await?;
+    norbanner_shell::wallpaper::media(Path::new(&path))
+        .is_some_and(norbanner_shell::wallpaper::Media::moves)
+        .then_some(path)
+}
+
+#[tauri::command]
+async fn pick_folder(window: tauri::WebviewWindow) -> Option<String> {
+    pick(window, None).await
+}
+
+/// Windows' dialog over `window`: for files of `filter` (a name and its
+/// patterns), or for a folder without one.
+async fn pick(window: tauri::WebviewWindow, filter: Option<(String, String)>) -> Option<String> {
+    let owner = window.hwnd().ok()?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        pick_path(
+            owner,
+            filter
+                .as_ref()
+                .map(|(name, patterns)| (name.as_str(), patterns.as_str())),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Where the launcher's `>wallpaper` looks, with the folder `configured`.
+#[derive(Serialize)]
+struct WallpaperFolder {
+    /// `chosen`, `missing` (it is gone) or `pictures` (none chosen yet).
+    kind: &'static str,
+    path: String,
+    count: usize,
+}
+
+#[tauri::command]
+async fn wallpaper_folder(configured: String) -> Result<WallpaperFolder, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use norbanner_shell::wallpaper::{self, Folder};
+        let folder = wallpaper::folder(&configured);
+        let count = folder.path().map_or(0, |path| wallpaper::list(path).len());
+        let (kind, path) = match folder {
+            Folder::Chosen(path) => ("chosen", path),
+            Folder::Missing(path) => ("missing", path),
+            Folder::Pictures(path) => ("pictures", path),
+            Folder::None => ("pictures", PathBuf::new()),
+        };
+        WallpaperFolder {
+            kind,
+            path: path.to_string_lossy().into_owned(),
+            count,
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 fn pick_image(owner: isize, filter: &str) -> Option<String> {
+    pick_file(owner, filter, "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp")
+}
+
+/// Windows' open dialog for files matching `patterns`, named `filter`.
+fn pick_file(owner: isize, filter: &str, patterns: &str) -> Option<String> {
+    pick_path(owner, Some((filter, patterns)))
+}
+
+/// See [`pick`].
+fn pick_path(owner: isize, filter: Option<(&str, &str)>) -> Option<String> {
     use windows::{
         Win32::{
             Foundation::HWND,
@@ -414,12 +528,13 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
             },
             UI::Shell::{
-                Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+                Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+                IFileOpenDialog, SIGDN_FILESYSPATH,
             },
         },
-        core::{HSTRING, PCWSTR, w},
+        core::{HSTRING, PCWSTR},
     };
-    let name = HSTRING::from(filter);
+    let filter = filter.map(|(name, patterns)| (HSTRING::from(name), HSTRING::from(patterns)));
     // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
     // strings outlive the dialog, and the returned path is freed once read.
     unsafe {
@@ -428,11 +543,18 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
         let picked = (|| {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            let types = [COMDLG_FILTERSPEC {
-                pszName: PCWSTR(name.as_ptr()),
-                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"),
-            }];
-            dialog.SetFileTypes(&types).ok()?;
+            if let Some((name, patterns)) = &filter {
+                let types = [COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(patterns.as_ptr()),
+                }];
+                dialog.SetFileTypes(&types).ok()?;
+            } else {
+                let options = dialog.GetOptions().ok()?;
+                dialog
+                    .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                    .ok()?;
+            }
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;
             let path = dialog
                 .GetResult()
@@ -668,7 +790,12 @@ fn main() {
             open_repository,
             edit_desktop,
             wallpaper_preview,
+            wallpaper_picture,
             pick_logo,
+            pick_wallpaper,
+            pick_animation,
+            pick_folder,
+            wallpaper_folder,
             logo_preview,
             wallpapers::wallpaper_selection,
             wallpapers::apply_wallpaper,
@@ -677,7 +804,15 @@ fn main() {
             wallpapers::clear_wallpaper,
             fonts::list_fonts,
             fonts::search_google_fonts,
-            fonts::install_google_font
+            fonts::install_google_font,
+            plugins::list_plugins,
+            plugins::refresh_plugins,
+            plugins::add_plugin_repository,
+            plugins::add_plugin_program,
+            plugins::install_plugin,
+            plugins::remove_plugin,
+            plugins::open_plugin,
+            plugins::open_plugin_page
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

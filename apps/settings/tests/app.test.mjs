@@ -38,6 +38,24 @@ test("every language has exactly the English keys", () => {
   }
 });
 
+test("the search leads to cards that exist, in the section that has them", () => {
+  const app = readFileSync(path.join(source, "App.tsx"), "utf8");
+  const pages = app.slice(app.indexOf("const pages: Record<Section"));
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins)/gm)];
+  const ids = new Map();
+  starts.forEach((start, i) => {
+    const page = pages.slice(start.index, starts[i + 1]?.index);
+    for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
+  });
+  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"]]) {
+    const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
+    for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
+  }
+  const entries = [...app.matchAll(/section: "(\w+)"(?: as Section)?, label.*?target: "([\w-]+)"/g)];
+  assert.ok(entries.length > 60);
+  for (const [, section, target] of entries) assert.equal(ids.get(target), section, target);
+});
+
 test("patches merge into nested objects and replace lists", async () => {
   const { merge } = await load("config.ts", tauri);
   const config = { bar: { persistent: true, clock: { showIcon: true, showDate: false }, entries: [{ id: "a", enabled: true }] } };
@@ -122,4 +140,61 @@ test("the stepper clamps to its range", async () => {
   }));
   assert.match(html, /aria-label="−" disabled/);
   assert.match(html, /<output class="stepper-value">1<\/output>/);
+});
+
+test("every text is used somewhere", () => {
+  const code = readdirSync(source).filter((file) => /\.tsx?$/.test(file))
+    .map((file) => readFileSync(path.join(source, file), "utf8")).join("\n");
+  const english = JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8"));
+  const unused = Object.keys(english).filter((key) => !new RegExp(`\\b${key}\\b`).test(code));
+  assert.deepEqual(unused, []);
+});
+
+test("every command with a shortcut has a name in every language", async () => {
+  const { SHORTCUT_COMMANDS } = await load("shortcuts.ts");
+  const dir = path.join(source, "i18n");
+  for (const file of readdirSync(dir)) {
+    const { commandNames } = JSON.parse(readFileSync(path.join(dir, file), "utf8"));
+    assert.deepEqual(Object.keys(commandNames).sort(), [...SHORTCUT_COMMANDS].sort(), file);
+  }
+});
+
+test("shortcuts are read as the shell writes them, and never take a typing key", async () => {
+  const { shortcutOf, sameShortcut, showShortcut } = await load("shortcuts.ts");
+  const press = (keyCode, held = {}) =>
+    shortcutOf({ keyCode, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...held });
+  assert.deepEqual(press(87, { ctrlKey: true, shiftKey: true }), { keys: "ctrl+shift+w" });
+  assert.deepEqual(press(32, { altKey: true }), { keys: "alt+space" });
+  assert.deepEqual(press(119), { keys: "f8" });
+  assert.equal(press(17, { ctrlKey: true }), "pending");
+  assert.equal(press(87), "typing");
+  assert.equal(press(87, { shiftKey: true }), "typing");
+  assert.ok(sameShortcut("shift+ctrl+w", "ctrl+shift+w"));
+  assert.ok(!sameShortcut("", ""));
+  assert.equal(showShortcut("ctrl+shift+w"), "Ctrl + Shift + W");
+});
+
+test("an animated wallpaper leaves no picture marked in the gallery", async () => {
+  const config = await load("config.ts", tauri);
+  const controls = await load("controls.tsx");
+  const { WallpaperGallery } = await load("WallpaperGallery.tsx", {
+    "./config": config, "./controls": controls, "./wallpaper-catalog": { WALLPAPERS: [{ id: 1, preview: "a.jpg" }] },
+  });
+  const texts = { ...JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8")) };
+  const html = renderToStaticMarkup(React.createElement(WallpaperGallery, {
+    texts, animated: true, onApplied: () => {}, onAnimated: () => {},
+  }));
+  assert.doesNotMatch(html, /aria-pressed="true"/);
+});
+
+test("the glass lines the wallpaper up with the window's place on the screen", async () => {
+  const { coverage, channels } = await load("lens.ts");
+  // Same shape as the screen: the window's corner falls where it is.
+  const [sx, sy, x, y] = coverage(480, 270, 1920, 1080, 3840, 2160);
+  assert.deepEqual([x, y].map((v) => v.toFixed(3)), ["0.250", "0.250"]);
+  assert.ok(Math.abs(sx * 1920 - 1) < 1e-9 && Math.abs(sy * 1080 - 1) < 1e-9);
+  // A taller picture is cropped above and below, never at the sides.
+  const [tx, ty, left, top] = coverage(0, 0, 1920, 1080, 1000, 1000);
+  assert.ok(Math.abs(left) < 1e-9 && top > 0.2 && Math.abs(tx - ty) < 1e-9);
+  assert.deepEqual(channels("#ff0080"), [1, 0, 128 / 255]);
 });

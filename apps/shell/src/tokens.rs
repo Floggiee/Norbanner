@@ -66,7 +66,6 @@ pub struct Tokens {
     pub panel_base: f32,
     pub osd_slider_width: f32,
     pub osd_slider_height: f32,
-    pub session_button: f32,
 }
 
 /// How much to shrink the design on a screen Windows scales by `scale`.
@@ -141,7 +140,6 @@ impl Tokens {
             panel_base: if material { 44.0 } else { config.bar.thickness } * d,
             osd_slider_width: if material { 34.0 } else { 14.0 } * d,
             osd_slider_height: if material { 180.0 } else { 120.0 } * d,
-            session_button: 80.0 * d,
         }
     }
 }

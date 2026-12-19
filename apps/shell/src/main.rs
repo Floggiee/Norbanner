@@ -23,6 +23,7 @@ mod app;
 mod backdrop;
 mod bluetooth;
 mod desktop;
+mod dragdrop;
 mod events;
 mod exclusive;
 mod flyouts;
@@ -37,11 +38,13 @@ mod menu;
 mod modules;
 mod notes;
 mod notifications;
+mod pace;
 mod picker;
 mod popup;
 mod previews;
 mod render;
 mod screen;
+mod shelf;
 mod state;
 mod strings;
 mod tokens;
@@ -113,11 +116,13 @@ fn main() -> Result<()> {
                 .get(1)
                 .and_then(|pid| pid.parse().ok())
                 .context("--guard needs the shell's process id")?;
-            return guard::run(pid);
+            let attempt = args.get(2).and_then(|n| n.parse().ok()).unwrap_or(0);
+            return guard::run(pid, attempt);
         }
         Some("--restore") => {
             workarea::restore_all();
             taskbar::give_back();
+            desktop::hide_windows_icons(false);
             return Ok(());
         }
         Some("--recover") => return guard::recover_existing(),
@@ -141,16 +146,43 @@ fn main() -> Result<()> {
                 None => bail!("Norbanner is not running"),
             };
         }
+        Some(RECOVERED_FLAG) => {
+            // A graphics driver that restarted needs a moment: without it the
+            // shell would go on drawing with the processor, slowly.
+            render::wait_for_hardware();
+            return run(Some(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0)));
+        }
         _ => {}
     }
-    run()
+    run(None)
 }
 
-fn run() -> Result<()> {
+/// One turn of the shell, from inside the message loop Windows runs while
+/// files are dragged out of the shelf.
+unsafe fn step(shell: *mut ()) {
+    // SAFETY: `run` lends its `App` for the drag's length.
+    let app = unsafe { &mut *shell.cast::<app::App>() };
+    while let Some(event) = events::pop() {
+        app.handle(event);
+    }
+    app.handle(events::Event::PointerMoved);
+    app.keep_polling();
+    if app.wants_frame() {
+        app.render();
+    }
+}
+
+/// `recovered`: brought back by the guard, after this many short-lived shells
+/// in a row.
+fn run(recovered: Option<u32>) -> Result<()> {
     // SAFETY: Process-wide setup before any window exists.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // Drag and drop with other programs.
+        if let Err(error) = windows::Win32::System::Ole::OleInitialize(None) {
+            norbanner_shell::log::line(&format!("drag and drop: {error}"));
+        }
     }
     // One shell per session.
     // SAFETY: The mutex lives until the process exits.
@@ -162,7 +194,7 @@ fn run() -> Result<()> {
         shell_link::send("drawers toggle launcher");
         return Ok(());
     }
-    let _guard = guard::spawn()
+    let guard = guard::spawn(recovered.unwrap_or(0))
         .map_err(|error| norbanner_shell::log::line(&format!("no watchdog: {error:#}")))
         .ok();
     norbanner_shell::log::line("shell starting");
@@ -179,7 +211,7 @@ fn run() -> Result<()> {
     // GUI launches without a console simply keep running if registration fails.
     let console_handler: PHANDLER_ROUTINE = Some(console_control);
     let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
-    let mut app = app::App::new()?;
+    let mut app = app::App::new(recovered.is_some())?;
     loop {
         // Handle everything pending (input included) before each frame.
         // SAFETY: Standard message pump on this thread.
@@ -199,6 +231,13 @@ fn run() -> Result<()> {
         if app.quit {
             break;
         }
+        if let Some(files) = app.drag_out.take() {
+            let shell: *mut app::App = &mut app;
+            // SAFETY: `app` is only used through `shell` until it returns.
+            unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
+            app.drag_ended();
+            continue;
+        }
         app.keep_polling();
         if app.wants_frame() {
             app.render();
@@ -214,6 +253,11 @@ fn run() -> Result<()> {
         let _ = unsafe { SetConsoleCtrlHandler(console_handler, false) };
     }
     SHELL_THREAD_ID.store(0, Ordering::Relaxed);
+    if !app.gpu_lost
+        && let Some(guard) = &guard
+    {
+        guard.say_farewell();
+    }
     drop(app);
     norbanner_shell::log::flush();
     Ok(())

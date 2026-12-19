@@ -56,7 +56,7 @@ use crate::{
         session::{self, SessionState},
         tray, update, wifi, window_list,
     },
-    render::{BlobScene, Gpu, Surface},
+    render::{BlobScene, Gpu, Liquid, Picture, Surface},
     state::SystemState,
     tokens::Tokens,
     ui::{Ctx, Hit, HitKind, Ui},
@@ -233,6 +233,14 @@ pub struct LaunchDrag {
     pub moving: bool,
 }
 
+/// A file pressed on the dashboard's shelf: moved a little, it is dragged
+/// out of Norbanner.
+#[derive(Clone, Debug)]
+pub struct ShelfDrag {
+    pub path: std::path::PathBuf,
+    pub from: (f32, f32),
+}
+
 /// A pinned app being dragged along the bar to a new place.
 #[derive(Clone, Copy, Debug)]
 pub struct PinDrag {
@@ -252,6 +260,13 @@ pub struct Screen {
     /// Physical pixels per logical pixel.
     pub scale: f32,
     surface: Surface,
+    /// What was behind the window when a panel opened, for liquid glass.
+    behind: Option<Picture>,
+    /// A panel is open and what is behind it was looked at; and whether it
+    /// shows live through the panel (under this veil) instead of as a
+    /// picture.
+    looked: bool,
+    see_live: Option<f32>,
     pub dashboard: Drawer,
     pub launcher: Drawer,
     pub session: Drawer,
@@ -289,11 +304,20 @@ pub struct Screen {
     /// The session bubble was opened by a click or a shortcut: it stays
     /// when the pointer leaves it.
     pub session_pinned: bool,
+    pub notifications_pinned: bool,
+    pub notifications_dismissed: bool,
     /// The volume mixer was opened from the bar's audio icon (pinned beside
     /// the bar instead of attached to the right-edge OSD).
     pub mixer_pinned: bool,
     /// Keeps the mixer anchored to the bar while its close animation finishes.
     pub mixer_from_bar: bool,
+    /// The control centre was just closed by a click on its button: the
+    /// pointer still over it does not open it again until it has left.
+    pub session_dismissed: bool,
+    /// A maximized window is on this screen.
+    pub filled: bool,
+    /// The screen's colour beside each corner of the windows' hole.
+    pub corners: [[f32; 4]; 4],
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
@@ -316,7 +340,7 @@ pub struct Screen {
     /// The strips reserved along this monitor's edges.
     pub exclusive: crate::exclusive::Exclusive,
     /// Last frame's surface, in logical pixels, for hit testing.
-    scene: Scene,
+    pub scene: Scene,
     pub placements: Placements,
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
@@ -328,12 +352,19 @@ pub struct Screen {
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
     pub launch_drag: Option<LaunchDrag>,
+    /// A file pressed on the shelf.
+    pub shelf_drag: Option<ShelfDrag>,
     /// Something is held over the bar or a folder, which lights up.
     pub bar_drop: Option<BarDrop>,
     /// The desktop item held over the bar, and the pointer: it is drawn
     /// here, as the desktop itself is behind the bar.
     pub desk_ghost: Option<(String, (f32, f32))>,
     pub dirty: bool,
+    /// Only what follows the music (the neon frame, the bar) has to be
+    /// drawn again.
+    pub tick: bool,
+    /// Only the user's picture on the bar, beating, has to.
+    pub beat: bool,
     transparent: bool,
     activatable: bool,
     hidden: bool,
@@ -448,6 +479,7 @@ impl Screen {
             hwnd
         };
         let surface = gpu.surface(hwnd, width as u32, height as u32)?;
+        crate::dragdrop::register(hwnd);
         // SAFETY: Shows the window without taking the focus.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -458,6 +490,9 @@ impl Screen {
             rect,
             scale,
             surface,
+            behind: None,
+            looked: false,
+            see_live: None,
             dashboard: Drawer::default(),
             launcher: Drawer::default(),
             session: Drawer::default(),
@@ -478,8 +513,13 @@ impl Screen {
             window_app: None,
             dashboard_pinned: false,
             session_pinned: false,
+            notifications_pinned: false,
+            notifications_dismissed: false,
             mixer_pinned: false,
             mixer_from_bar: false,
+            session_dismissed: false,
+            filled: false,
+            corners: [[0.0; 4]; 4],
             covered: false,
             bar_state: BarState::default(),
             dash_state: DashState::default(),
@@ -506,9 +546,12 @@ impl Screen {
             drag: None,
             pin_drag: None,
             launch_drag: None,
+            shelf_drag: None,
             bar_drop: None,
             desk_ghost: None,
             dirty: true,
+            tick: false,
+            beat: false,
             transparent: true,
             activatable: false,
             hidden: false,
@@ -578,6 +621,8 @@ impl Screen {
             self.bluetooth.set(false, anim_scale, now);
             self.battery.set(false, anim_scale, now);
             self.notifications.set(false, anim_scale, now);
+            self.notifications_pinned = false;
+            self.session_pinned = false;
             self.keyboard.set(false, anim_scale, now);
             self.keyboard_until = None;
             self.windows.set(false, anim_scale, now);
@@ -614,6 +659,19 @@ impl Screen {
             || self.bar_width.animating(now)
             || self.fullscreen.animating(now)
             || self.bar_state.animating(now)
+    }
+
+    /// Whether logical `(x, y)` is on the bare frame (see
+    /// [`norbanner_core::sdf::Scene::on_bare_frame`]).
+    pub fn scene_bare_frame(&self, x: f32, y: f32) -> bool {
+        !self.covered
+            && self.scene.on_bare_frame(x, y)
+            && !self.hits.iter().any(|h| h.rect.contains(x, y))
+    }
+
+    /// The point just inside the frame's hole nearest to logical `(x, y)`.
+    pub fn scene_into_hole(&self, x: f32, y: f32) -> (f32, f32) {
+        self.scene.into_hole(x, y, 3.0)
     }
 
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
@@ -733,7 +791,7 @@ impl Screen {
             dh.min((inner.h - notice_room).max(inner.h * 0.7)),
         );
         let (lw, lh) = launcher::size(ctx, launcher_state);
-        let (sw, sh) = session::size(ctx);
+        let (sw, sh) = session::size(ctx, inner.h);
         let (ow, oh) = osd::size(ctx, self.monitor);
         let (yw, yh) = lyrics::size(ctx);
         let center_x = inner.x + inner.w / 2.0;
@@ -776,10 +834,16 @@ impl Screen {
             inner.h,
         );
         // The OSD, then the mixer out of its side toward the middle.
+        // Where along the edge the sliders come out (the mixer beside them).
+        let osd_y = match config.osd.position.as_str() {
+            "top" => (inner.y + inner.h * 0.06 + oh / 2.0).min(center_y),
+            "bottom" => (inner.bottom() - inner.h * 0.06 - oh / 2.0).max(center_y),
+            _ => center_y,
+        };
         let osd_place = place(
             osd_inner,
             side_edge,
-            center_y,
+            osd_y,
             ow,
             oh,
             self.osd.progress(now),
@@ -818,7 +882,7 @@ impl Screen {
             place(
                 mixer_inner,
                 side_edge,
-                center_y,
+                osd_y,
                 mw,
                 mh,
                 mixer_progress,
@@ -944,7 +1008,10 @@ impl Screen {
             wifi: {
                 let (fw, fh) = self.wifi_scroll.fit(wifi::size(ctx), inner, t.material);
                 let along = hug_along(
-                    self.bar_state.network.map_or(center_along, along_of),
+                    self.bar_state
+                        .network
+                        .or(self.bar_state.power)
+                        .map_or(center_along, along_of),
                     across(fh, fw),
                 );
                 melt_into_frame(
@@ -966,7 +1033,10 @@ impl Screen {
                     .bluetooth_scroll
                     .fit(bluetooth::size(ctx), inner, t.material);
                 let along = hug_along(
-                    self.bar_state.bluetooth.map_or(center_along, along_of),
+                    self.bar_state
+                        .bluetooth
+                        .or(self.bar_state.power)
+                        .map_or(center_along, along_of),
                     across(bh, bw),
                 );
                 melt_into_frame(
@@ -1147,7 +1217,7 @@ impl Screen {
             },
             osd_open: Rect::new(
                 if on_left { inner.x } else { inner.right() - ow },
-                center_y - oh / 2.0,
+                osd_y - oh / 2.0,
                 ow,
                 oh,
             ),
@@ -1157,7 +1227,7 @@ impl Screen {
                 } else {
                     inner.right() - ow - mw
                 },
-                center_y - mh / 2.0,
+                (osd_y - mh / 2.0).clamp(inner.y, (inner.bottom() - mh).max(inner.y)),
                 mw,
                 mh,
             ),
@@ -1221,9 +1291,32 @@ impl Screen {
             config,
             state,
         };
-        self.motion.begin();
         self.layout(&ctx, launcher_state, now);
+        let fresh = self.dirty;
+        // Nothing but the picture on the bar, with nothing under it that is
+        // drawn with it (glass, the island).
+        let beat = self
+            .bar_state
+            .power
+            .filter(|_| self.beat && !fresh && !self.tick && !config.bar.centered)
+            .filter(|_| crate::ui::glass(config, palette).is_none());
         self.dirty = false;
+        self.tick = false;
+        self.beat = false;
+        // Files can be let go anywhere on the open dashboard.
+        let zone = self.placements.dashboard.clip.scale(self.scale);
+        let (left, top) = (self.rect.left, self.rect.top);
+        crate::dragdrop::set_zone(
+            self.hwnd,
+            (self.dashboard.wanted && zone.w > 1.0 && zone.h > 1.0).then(|| {
+                [
+                    left + zone.x as i32,
+                    top + zone.y as i32,
+                    left + zone.right() as i32,
+                    top + zone.bottom() as i32,
+                ]
+            }),
+        );
 
         let fs = self.fullscreen.value(now);
         if self.is_fullscreen && fs >= 0.999 && !self.animating(now) {
@@ -1245,15 +1338,26 @@ impl Screen {
             1.0
         };
         let surface = palette.surface.with_alpha(surface_alpha);
+        let mut glass = crate::ui::glass(config, palette);
+        let moving = crate::ui::desktop_moves(config, state);
+        self.look_behind(gpu, glass.is_some(), moving);
+        if let Some((look, _)) = &mut glass
+            && crate::ui::still_wallpaper(config, state)
+        {
+            look.wallpaper =
+                gpu.wallpaper_picture(&state.wallpaper, self.surface.width, self.surface.height);
+        }
         let layer = if tokens.material {
             palette.surface_container
+        } else if glass.is_some() {
+            palette.surface_container_high
         } else if state.backdrop.is_some() {
             // Cards over the glass let it through.
-            palette.surface_container_highest.with_alpha(0.45)
+            palette.surface_container_highest.fade(0.45)
         } else if transparency.enabled {
             palette
                 .surface_container
-                .with_alpha(transparency.layers.max(surface_alpha * 0.6))
+                .fade(transparency.layers.max(surface_alpha * 0.6))
         } else {
             palette.surface_container
         };
@@ -1317,14 +1421,30 @@ impl Screen {
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
             outline: if config.border.highlight && is_dark(palette) {
-                palette.outline_variant.with_alpha(1.0 - fs)
+                palette.outline_variant.fade(1.0 - fs)
             } else {
-                palette.outline_variant.with_alpha(0.0)
+                palette.outline_variant.fade(0.0)
             },
             outline_width: (1.5 * s).max(1.0),
             neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
             neon_width: 0.0,
             neon_reach: 0.0,
+            filled: self.filled,
+            corners: self.corners,
+            liquid: glass.as_ref().map(|(look, _)| Liquid {
+                behind: self.behind.clone(),
+                veil: self.see_live.unwrap_or(0.0),
+                // A frame the user wants solid stays so.
+                shared: if look.solid < 0.95 {
+                    self.openness()
+                } else {
+                    0.0
+                },
+                bezel: look.bezel * s,
+                depth: look.depth * s,
+                blur: look.blur * s,
+                ..look.clone()
+            }),
         };
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
@@ -1336,6 +1456,37 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
+        let mut parts = self.music_parts(config, state, &blob_scene, now);
+        // It and the room around it, where its light and its ripple go, in
+        // whole pixels.
+        let beat = beat.filter(|_| !parts.is_empty()).map(|rect| {
+            let reach = rect
+                .inset(-(self.bar_state.power_room - 1.0).clamp(0.0, 14.0))
+                .scale(s);
+            let (wide, tall) = (self.surface.width as i32, self.surface.height as i32);
+            let part = RECT {
+                left: (reach.x.floor() as i32).clamp(0, wide),
+                top: (reach.y.floor() as i32).clamp(0, tall),
+                right: (reach.right().ceil() as i32).clamp(0, wide),
+                bottom: (reach.bottom().ceil() as i32).clamp(0, tall),
+            };
+            parts = vec![part];
+            let clip = Rect::new(
+                part.left as f32 / s,
+                part.top as f32 / s,
+                (part.right - part.left) as f32 / s,
+                (part.bottom - part.top) as f32 / s,
+            );
+            (rect, clip)
+        });
+        let in_parts = self.surface.in_parts(fresh, &parts);
+        // A beat-only frame never visits the other animated controls.
+        if beat.is_none() || !in_parts {
+            self.motion.begin();
+        }
+        let placements = self.placements;
+        // The main monitor sits at the virtual screen's origin.
+        let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
         let scene_inner = placements.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
@@ -1358,7 +1509,9 @@ impl Screen {
             .filter(|d| d.moving)
             .map(|d| (d.app_id.clone(), d.at))
             .or_else(|| self.desk_ghost.clone());
-        gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
+        let only = in_parts.then_some(parts.as_slice());
+        gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, only, |p| {
+            p.glass = glass;
             let mut ui = Ui {
                 motion: &self.motion,
                 p,
@@ -1372,6 +1525,12 @@ impl Screen {
                 now,
                 layer,
             };
+            if let Some((rect, clip)) = beat.filter(|_| in_parts) {
+                ui.p.clip(clip);
+                bar::power_button(&mut ui, rect);
+                ui.p.unclip();
+                return;
+            }
             let (w, h) = placements.size;
             let bar_rect = match config.bar.side {
                 Side::Left => Rect::new(0.0, 0.0, placements.bar_width, h),
@@ -1429,7 +1588,7 @@ impl Screen {
                 launcher::draw(ui, r, launcher_state)
             });
             drawer(&mut ui, &placements.session, |ui, r| {
-                session::draw(ui, r, session_state)
+                session::draw(ui, r, session_state, monitor);
             });
             drawer(&mut ui, &placements.osd, |ui, r| {
                 osd::draw(ui, r, monitor, mixer_open);
@@ -1494,6 +1653,19 @@ impl Screen {
             // screen.
             if primary {
                 battery::plug_notice(&mut ui, scene_inner, now);
+                session::timer_notice(&mut ui, scene_inner);
+                // A notice goes over them while they show.
+                let plugged = state
+                    .plug
+                    .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN);
+                let lift = if state.timer_done.is_some() {
+                    tokens.font.normal * 3.2 * 2.1 + 12.0
+                } else if plugged {
+                    tokens.font.normal * 2.9 + 12.0
+                } else {
+                    0.0
+                };
+                crate::modules::notice::draw(&mut ui, scene_inner, lift, now);
             }
             // The app dragged out of the launcher follows the pointer.
             if let Some((app_id, (x, y))) = &ghost
@@ -1528,9 +1700,182 @@ impl Screen {
                 crate::modules::overlay::draw(&mut ui, Rect::new(0.0, 0.0, w, h), overlay, now);
             }
         })?;
-        self.motion.finish();
-        self.hits = hits;
+        // Of the heart alone, the rest is where it was.
+        if beat.is_none() || !in_parts {
+            self.motion.finish();
+            self.hits = hits;
+        }
         Ok(())
+    }
+
+    /// The parts of the screen that follow the music, in physical pixels:
+    /// the bar, and the frame's edge when its neon light is on. None while
+    /// anything else shows or moves: then the whole screen is drawn.
+    fn music_parts(
+        &self,
+        config: &Config,
+        state: &SystemState,
+        scene: &BlobScene,
+        now: Instant,
+    ) -> Vec<RECT> {
+        let p = &self.placements;
+        let busy = !self.scene.blobs.is_empty()
+            || self.animating(now)
+            || self.fullscreen.value(now) > 0.0
+            || self.bar_drop.is_some()
+            || self.desk_ghost.is_some()
+            || self.launch_drag.is_some()
+            || state.overlay.is_some()
+            || state.notice.is_some()
+            || state.timer_done.is_some()
+            || state
+                .plug
+                .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)
+            || p.bar_width <= config.border.thickness + 1.0;
+        if busy {
+            return Vec::new();
+        }
+        let (w, h) = p.size;
+        let (wide, tall) = (self.surface.width as i32, self.surface.height as i32);
+        let s = self.scale;
+        // How far from the hole's edge the light reaches, to both sides.
+        let clear = scene.liquid.as_ref().is_some_and(|l| l.clear);
+        let light = if scene.neon.a <= 0.0 {
+            None
+        } else if clear {
+            Some(scene.neon_width / s + 2.0)
+        } else {
+            // Falls off as e^-x: nothing is left of it there.
+            Some(
+                (6.0 + 10.0 * config.appearance.neon_expand.clamp(0.0, 3.0))
+                    * config.appearance.neon_height.clamp(0.25, 4.0)
+                    * 5.5,
+            )
+        };
+        let inner = self.scene.inner;
+        let bar = p.bar_width.ceil();
+        let side = config.bar.side;
+        // Each edge's strip, the round corners included.
+        let deep = |outer: f32, edge: Side| {
+            let lit = light.map_or(0.0, |l| outer + l + self.scene.inner_radius * 0.3 + 1.0);
+            lit.max(if side == edge { bar } else { 0.0 })
+        };
+        let left = deep(inner.x, Side::Left);
+        let top = deep(inner.y, Side::Top);
+        let right = deep(w - inner.right(), Side::Right);
+        let bottom = deep(h - inner.bottom(), Side::Bottom);
+        let px = |v: f32| (v * s).ceil() as i32;
+        let (l, t) = (px(left).min(wide), px(top).min(tall));
+        let (r, b) = ((wide - px(right)).max(l), (tall - px(bottom)).max(t));
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        [
+            rect(0, 0, wide, t),
+            rect(0, b, wide, tall),
+            rect(0, t, l, b),
+            rect(r, t, wide, b),
+        ]
+        .into_iter()
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect()
+    }
+
+    /// Takes a picture of what is behind the window as a panel starts to
+    /// open, before any of it shows, and drops it once all are closed. The
+    /// lyrics and the update bubble stay for long: they are clear glass
+    /// instead of an old picture. Over anything that may move (the wallpaper,
+    /// an app) every panel shows it live: a picture would stand still.
+    fn look_behind(&mut self, gpu: &Gpu, liquid: bool, moving: bool) {
+        let panel = self.open_panels().next().map(|p| p.content);
+        let Some(panel) = panel.filter(|_| liquid && !self.is_fullscreen) else {
+            self.behind = None;
+            self.looked = false;
+            self.see_live = None;
+            return;
+        };
+        if !self.looked {
+            self.looked = true;
+            self.see_live = crate::ui::live_veil(moving, self.settled(panel));
+        }
+        if self.see_live.is_some() {
+            self.behind = None;
+        } else if self.behind.is_none() {
+            self.behind = norbanner_shell::wallpaper::snapshot(self.rect)
+                .and_then(|image| gpu.picture(&image, image.width, image.height));
+        }
+    }
+
+    /// The panels that show now, closing ones too.
+    fn open_panels(&self) -> impl Iterator<Item = &Placement> {
+        let p = &self.placements;
+        [
+            &p.dashboard,
+            &p.launcher,
+            &p.session,
+            &p.notifications,
+            &p.osd,
+            &p.mixer,
+            &p.tray,
+            &p.wifi,
+            &p.bluetooth,
+            &p.battery,
+            &p.windows,
+            &p.folder,
+            &p.keyboard,
+        ]
+        .into_iter()
+        .filter(|p| p.blob.is_some())
+    }
+
+    /// How far out the panel that is most open is, 0 to 1.
+    fn openness(&self) -> f32 {
+        self.open_panels()
+            .filter(|p| p.content.w > 1.0 && p.content.h > 1.0)
+            .map(|p| (p.clip.w * p.clip.h) / (p.content.w * p.content.h))
+            .fold(0.0, f32::max)
+            .clamp(0.0, 1.0)
+    }
+
+    /// Where the open panels show live what is behind them, in logical
+    /// pixels: the desktop keeps its icons and widgets out of there, so
+    /// their words do not mix with the panel's.
+    pub fn see_through(&self) -> Vec<Rect> {
+        if self.see_live.is_none() {
+            return Vec::new();
+        }
+        let inner = self.scene.inner;
+        self.open_panels()
+            .filter_map(|p| p.blob)
+            .filter_map(|blob| {
+                let r = blob.rect;
+                let (x, y) = (r.x.max(inner.x), r.y.max(inner.y));
+                let (w, h) = (
+                    r.right().min(inner.right()) - x,
+                    r.bottom().min(inner.bottom()) - y,
+                );
+                (w > 1.0 && h > 1.0).then(|| Rect::new(x, y, w, h))
+            })
+            .collect()
+    }
+
+    /// Where a panel that is still coming out of the frame ends up, in screen
+    /// pixels.
+    fn settled(&self, panel: Rect) -> RECT {
+        let inner = self.scene.inner;
+        let (w, h) = (panel.w.min(inner.w), panel.h.min(inner.h));
+        let x = panel.x.clamp(inner.x, (inner.right() - w).max(inner.x));
+        let y = panel.y.clamp(inner.y, (inner.bottom() - h).max(inner.y));
+        let at = Rect::new(x, y, w, h).scale(self.scale);
+        RECT {
+            left: self.rect.left + at.x as i32,
+            top: self.rect.top + at.y as i32,
+            right: self.rect.left + at.right() as i32,
+            bottom: self.rect.top + at.bottom() as i32,
+        }
     }
 
     /// Wheel actions on controls (notably app volume) take precedence.
@@ -1810,6 +2155,7 @@ fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1821,6 +2167,12 @@ impl Drop for Screen {
 pub fn monitor_key(monitor: HMONITOR) -> isize {
     monitor.0 as isize
 }
+
+#[cfg(test)]
+mod perf;
+
+#[cfg(test)]
+mod preview;
 
 #[cfg(test)]
 mod tests {

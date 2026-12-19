@@ -31,7 +31,7 @@ pub fn decode_large(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImag
 }
 
 fn decode_sized(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
-    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
+    if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 {
         return None;
     }
     // SAFETY: Input bytes and all WIC objects remain alive until CopyPixels
@@ -103,10 +103,10 @@ pub fn circular(image: IconImage) -> IconImage {
     }
 }
 
-/// Read the current monitor's wallpaper once on a blocking worker. Only the
-/// small decoded preview leaves this function; its local path is not exposed.
+/// The wallpaper of the monitor `window` is on, within `side`×`side`: read
+/// once, for a blocking worker. Its path is not exposed.
 #[must_use]
-pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
+pub fn wallpaper_behind(window: isize, side: u32) -> Option<IconImage> {
     use std::{fs::File, io::Read};
     use windows::{
         Win32::{
@@ -193,14 +193,14 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
         }
         let path = path.filter(|path| !path.is_empty() && !path.starts_with(r"\\"))?;
         let file = File::open(path).ok()?;
-        if file.metadata().ok()?.len() > 32 * 1024 * 1024 {
+        if file.metadata().ok()?.len() > 64 * 1024 * 1024 {
             return None;
         }
         let mut bytes = Vec::new();
-        file.take(32 * 1024 * 1024 + 1)
+        file.take(64 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        decode(&bytes, 384, 40_000_000)
+        decode_large(&bytes, side, 200_000_000)
     }
 }
 
@@ -257,27 +257,5 @@ mod tests {
         assert!(decode(bytes, 0, 1_000_000).is_none());
         assert!(decode(bytes, 513, 1_000_000).is_none());
         Ok(())
-    }
-
-    #[test]
-    #[ignore = "Read-only probe of the connected Windows desktop wallpaper"]
-    fn native_wallpaper_preview_is_bounded() {
-        let started = std::time::Instant::now();
-        let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
-        if let Some(image) = wallpaper_preview(desktop.0 as isize) {
-            assert!(image.width <= 384 && image.height <= 384);
-            assert_eq!(image.bgra.len(), (image.width * image.height * 4) as usize);
-            eprintln!(
-                "wallpaper preview: {}x{}, {:?}",
-                image.width,
-                image.height,
-                started.elapsed()
-            );
-        } else {
-            eprintln!(
-                "No readable image wallpaper (a supported fallback), {:?}",
-                started.elapsed()
-            );
-        }
     }
 }

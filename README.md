@@ -59,8 +59,10 @@ Caelestia's design, not its code.
 - **Background apps bubble.** The tray's hidden icons in a small bubble,
   icons only, with a right-click menu to open an app, show it in its folder
   or close it.
-- **Session menu** (power button): sign out, shut down, sleep, restart, with
-  keyboard navigation.
+- **Control centre** (your picture in the bar, by hovering or clicking):
+  Wi-Fi, what plays, brightness and volume, screen capture, mute, Bluetooth,
+  settings, a timer, and lock, sleep, restart, shut down and sign out, with
+  keyboard navigation. The bar itself only keeps the battery.
 - **Volume and brightness sliders** on the right edge when the level changes
   or when you hover there. Brightness works on external monitors over DDC/CI.
 - **Material You.** The whole shell is coloured from the wallpaper (or
@@ -81,7 +83,7 @@ Caelestia modules are done and planned.
 ## Its own desktop
 
 Norbanner can replace Windows' desktop with its own, drawn on the GPU just in
-front of the wallpaper. Turn it on in Settings → Panels → *Desktop*.
+front of the wallpaper. Turn it on in Settings → *Desktop*.
 
 - **Your icons, synced.** The Desktop folder's files and shortcuts with their
   real icons, starting from the layout Windows already had. Select several
@@ -193,6 +195,7 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-config` | `shell.json` schema and persistence |
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Google Sans Flex, Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
+| `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the depth clock |
 | `norbanner` | Website |
 
 ## Privacy
@@ -204,10 +207,10 @@ network request paths:
   off in Settings → General → *Check for updates*).
 - With the lyrics island on (off by default; the note button in the
   dashboard's media card), the playing song's title, artist, album and
-  length are sent to [lrclib.net](https://lrclib.net) to find its synced
-  lyrics, and, when it has none that fit the song, to Better Lyrics'
+  length are sent to [lrclib.net](https://lrclib.net) and to Better Lyrics'
   [Unison](https://betterlyrics.org) and
-  [Better Lyrics API](https://github.com/better-lyrics/api).
+  [Better Lyrics API](https://github.com/better-lyrics/api) to find its
+  synced lyrics, word by word when one of them has them.
 - The weather panel makes an IP-based location request to `ipapi.co` and
   asks Open-Meteo for the current conditions and forecast. It runs while the
   dashboard (which shows the weather summary) or the bar's weather item (off
@@ -234,6 +237,9 @@ Faith Collapsing by nihilschiz (free, not for sale; its terms are in
 `assets/fonts/FaithCollapsing-READ-ME.txt`).
 Colour science: [material-colors](https://crates.io/crates/material-colors)
 (MIT/Apache 2.0).
+
+Depth clock: [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache 2.0),
+run on the computer itself.
 
 ## License
 

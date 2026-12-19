@@ -3,7 +3,8 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
 };
 
 use norbanner_core::geom::Rect;
@@ -21,9 +22,11 @@ use windows::{
             D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
             D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
-            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LAYER_OPTIONS1_NONE,
+            D2D1_LAYER_PARAMETERS1, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
             D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap1,
-            ID2D1BitmapBrush1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            ID2D1BitmapBrush1, ID2D1Geometry, ID2D1GradientStopCollection1, ID2D1Image,
+            ID2D1SolidColorBrush, ID2D1StrokeStyle,
         },
         DirectWrite::{
             DWRITE_FONT_AXIS_VALUE, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -45,7 +48,10 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1LinearGradientBrush,
 };
 
-use super::{Gpu, fonts};
+use super::{BlobScene, Gpu, Liquid, fonts};
+use norbanner_core::sdf::{Blob, Scene};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture2D};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Align {
@@ -183,6 +189,15 @@ pub struct Cache {
     pub sans: String,
     pub mono: String,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
+    /// Texts laid out (the costly part of drawing them), and the frame
+    /// each was last used in: what moves redraws the same words many times
+    /// a second.
+    layouts: HashMap<u64, (IDWriteTextLayout, u64)>,
+    /// The outlines of hollow letters, the same way.
+    outlines: HashMap<u64, (Vec<ID2D1Geometry>, u64)>,
+    /// Pictures of things drawn once and shown as they are for a while
+    /// (the lyrics' lines out of focus), the same way.
+    kept: HashMap<u64, (ID2D1Bitmap1, u64)>,
     /// Pictures uploaded to the GPU, with their size in bytes.
     images: HashMap<u64, (ID2D1Bitmap1, usize)>,
     /// The order they were uploaded in, oldest first, to let the oldest go
@@ -196,6 +211,9 @@ pub struct Cache {
     /// Counts frames, so a picture isn't reused within the frame that
     /// still draws it.
     frame: u64,
+    /// The colours of gradients, the same way: Direct2D makes a picture of
+    /// each, and making them all again every frame filled its memory.
+    ramps: HashMap<u64, (ID2D1GradientStopCollection1, u64)>,
     brush: Option<ID2D1SolidColorBrush>,
     round: Option<ID2D1StrokeStyle>,
 }
@@ -206,11 +224,15 @@ impl Default for Cache {
             sans: "Rubik".into(),
             mono: "Cascadia Code".into(),
             formats: HashMap::new(),
+            layouts: HashMap::new(),
+            outlines: HashMap::new(),
+            kept: HashMap::new(),
             images: HashMap::new(),
             image_order: VecDeque::new(),
             image_bytes: 0,
             tilt_pool: Vec::new(),
             frame: 0,
+            ramps: HashMap::new(),
             brush: None,
             round: None,
         }
@@ -220,7 +242,68 @@ impl Default for Cache {
 impl Cache {
     pub fn clear_fonts(&mut self) {
         self.formats.clear();
+        self.layouts.clear();
+        self.outlines.clear();
+        self.kept.clear();
     }
+
+    /// Drops what is made again quickly.
+    pub fn rest(&mut self) {
+        self.layouts.clear();
+        self.outlines.clear();
+        self.kept.clear();
+        self.ramps.clear();
+        self.tilt_pool.clear();
+    }
+
+    /// A new frame: what has not been drawn for a while goes.
+    fn next_frame(&mut self) {
+        self.frame += 1;
+        let now = self.frame;
+        if self.layouts.len() > LAYOUTS_KEPT {
+            self.layouts
+                .retain(|_, (_, used)| now - *used < LAYOUT_FRAMES);
+        }
+        if self.outlines.len() > OUTLINES_KEPT {
+            self.outlines
+                .retain(|_, (_, used)| now - *used < LAYOUT_FRAMES);
+        }
+        if self.kept.len() > PICTURES_KEPT {
+            self.kept.retain(|_, (_, used)| now - *used < 16);
+        }
+        if self.ramps.len() > RAMPS_KEPT {
+            self.ramps.retain(|_, (_, used)| now - *used < 16);
+        }
+    }
+
+    /// The layout under `key`, made by `make` the first time.
+    fn layout(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> Option<IDWriteTextLayout>,
+    ) -> Option<IDWriteTextLayout> {
+        let now = self.frame;
+        if let Some((layout, used)) = self.layouts.get_mut(&key) {
+            *used = now;
+            return Some(layout.clone());
+        }
+        let layout = make()?;
+        self.layouts.insert(key, (layout.clone(), now));
+        Some(layout)
+    }
+}
+
+/// Past these many, those unused for `LAYOUT_FRAMES` frames are dropped.
+const LAYOUTS_KEPT: usize = 600;
+const OUTLINES_KEPT: usize = 24;
+const PICTURES_KEPT: usize = 24;
+const RAMPS_KEPT: usize = 64;
+const LAYOUT_FRAMES: u64 = 120;
+
+fn hashed(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 thread_local! {
@@ -279,23 +362,52 @@ fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+/// What tells one laid out text from another.
+fn layout_key(text: &str, style: TextStyle, max_w: f32, max_h: f32) -> u64 {
+    hashed((
+        text,
+        style.size.to_bits(),
+        style.weight.to_bits(),
+        (style.mono, style.face, style.wrap),
+        style.align == Align::Center,
+        max_w.to_bits(),
+        max_h.to_bits(),
+    ))
+}
+
+/// A picture being drawn to be kept (`Painter::begin_keep`).
+pub struct Keep {
+    key: u64,
+    bitmap: ID2D1Bitmap1,
+    previous: ID2D1Image,
+    tilted: bool,
+    opacity: f32,
+}
+
 pub struct Painter<'a> {
     gpu: &'a Gpu,
     transforms: Vec<Matrix3x2>,
-    clips: usize,
+    clips: Vec<RECT>,
+    /// Drawing into a tilted widget's own bitmap, where lenses cannot go.
+    tilted: bool,
     pub opacity: f32,
+    /// How liquid glass looks in this frame (sizes in logical pixels) and
+    /// its colour, while that theme is on.
+    pub glass: Option<(Liquid, Color)>,
 }
 
 impl<'a> Painter<'a> {
     pub(super) fn new(gpu: &'a Gpu, _dpi: f32) -> Self {
         // SAFETY: Resets the device context's transform for this frame.
         unsafe { gpu.dc.SetTransform(&Matrix3x2::identity()) };
-        with_cache(|cache| cache.frame += 1);
+        with_cache(Cache::next_frame);
         Self {
             gpu,
             transforms: Vec::new(),
-            clips: 0,
+            clips: Vec::new(),
+            tilted: false,
             opacity: 1.0,
+            glass: None,
         }
     }
 
@@ -506,8 +618,9 @@ impl<'a> Painter<'a> {
             Family::Sans
         };
         let format = self.format(family, style.size, style.weight, 0.0)?;
+        let key = layout_key(text, style, max_w, max_h);
         // SAFETY: Plain factory calls on owned objects.
-        unsafe {
+        let make = || unsafe {
             let layout = self
                 .gpu
                 .dwrite
@@ -533,7 +646,8 @@ impl<'a> Painter<'a> {
                 );
             }
             Some(layout)
-        }
+        };
+        with_cache(|cache| cache.layout(key, make))
     }
 
     /// Width and height `text` takes in `style`, unconstrained.
@@ -586,6 +700,157 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The letters of `text` as shapes, laid out like [`text`].
+    fn letters(&self, text: &str, rect: Rect, style: TextStyle) -> Vec<ID2D1Geometry> {
+        let Some(layout) = self.layout(text, style, rect.w, rect.h) else {
+            return Vec::new();
+        };
+        // SAFETY: Plain layout setter on an owned object.
+        unsafe {
+            let _ = layout.SetParagraphAlignment(if style.wrap {
+                DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+            } else {
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+            });
+        }
+        let key = hashed((
+            layout_key(text, style, rect.w, rect.h),
+            rect.x.to_bits(),
+            rect.y.to_bits(),
+        ));
+        with_cache(|cache| {
+            let now = cache.frame;
+            let (shapes, used) = cache.outlines.entry(key).or_insert_with(|| {
+                let shapes = super::outline::shapes(&self.gpu.d2d_factory, &layout, rect.x, rect.y);
+                (shapes, now)
+            });
+            *used = now;
+            shapes.clone()
+        })
+    }
+
+    /// `text` in letters of clear glass: what is under them shows through
+    /// (or `wall`, a picture of it laid over a rectangle, when there is
+    /// one), their rounded edge lit from the top left and shaded at the
+    /// bottom right. `size` is the letters' height.
+    pub fn text_glass(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        style: TextStyle,
+        size: f32,
+        wall: Option<(u64, &IconImage, Rect)>,
+    ) {
+        if text.is_empty() || self.opacity <= 0.003 {
+            return;
+        }
+        let shapes = self.letters(text, rect, style);
+        self.glass_shapes(&shapes, rect, size, wall, None);
+    }
+
+    /// The shape through `points` (which fills `rect`) in the same glass,
+    /// coloured `tint` from its top to its bottom.
+    pub fn shape_glass(&mut self, points: &[(f32, f32)], rect: Rect, tint: (Color, Color)) {
+        if points.len() < 3 || self.opacity <= 0.003 {
+            return;
+        }
+        let shape = self
+            .path_through(points, true)
+            .and_then(|path| path.cast::<ID2D1Geometry>().ok());
+        if let Some(shape) = shape {
+            self.glass_shapes(&[shape], rect, rect.h, None, Some(tint));
+        }
+    }
+
+    fn glass_shapes(
+        &mut self,
+        shapes: &[ID2D1Geometry],
+        rect: Rect,
+        size: f32,
+        wall: Option<(u64, &IconImage, Rect)>,
+        tint: Option<(Color, Color)>,
+    ) {
+        let white = |a: f32| Color::rgba(1.0, 1.0, 1.0, a);
+        let black = |a: f32| Color::rgba(0.0, 0.0, 0.0, a);
+        let (top, bottom) = ((rect.x, rect.y), (rect.x, rect.bottom()));
+        let end = (rect.x + rect.w, rect.bottom());
+        let seen = wall.and_then(|(key, image, full)| {
+            let bitmap = self.bitmap(key, image)?;
+            let (iw, ih) = (image.width as f32, image.height as f32);
+            let scale = (full.w / iw).max(full.h / ih);
+            let ox = full.x + (full.w - iw * scale) / 2.0;
+            let oy = full.y + (full.h - ih * scale) / 2.0;
+            // SAFETY: Brush and bitmap belong to this device context.
+            unsafe {
+                let brush = self.gpu.dc.CreateBitmapBrush(&bitmap, None, None).ok()?;
+                brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                brush.SetOpacity(self.opacity);
+                brush.SetTransform(
+                    &(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(ox, oy)),
+                );
+                brush.cast::<ID2D1Brush>().ok()
+            }
+        });
+        let (from, to) = tint.unwrap_or((white(0.42), white(0.2)));
+        let (Some(body), Some(rim), Some(light), Some(shade), Some(inner), Some(shadow)) = (
+            self.gradient(top, bottom, from, to),
+            self.gradient(top, end, white(0.95), white(0.45)),
+            self.brush(white(0.45)),
+            self.brush(black(0.22)),
+            self.brush(white(0.10)),
+            self.brush(black(0.022)),
+        ) else {
+            return;
+        };
+        let join = self.round_stroke();
+        let dc = &self.gpu.dc;
+        let here = self.current();
+        let bevel = (size * 0.022).max(1.0);
+        for shape in shapes {
+            // SAFETY: Drawing between BeginDraw and EndDraw, on objects of
+            // this device; every layer pushed is popped.
+            unsafe {
+                // A soft shadow under the letters, for light wallpapers.
+                dc.SetTransform(&(Matrix3x2::translation(0.0, bevel * 0.8) * here));
+                for step in 1..=12 {
+                    dc.DrawGeometry(shape, &shadow, bevel * 0.75 * step as f32, join.as_ref());
+                }
+                dc.SetTransform(&here);
+                if let Some(seen) = &seen {
+                    dc.FillGeometry(shape, seen, None);
+                }
+                dc.FillGeometry(shape, &body, None);
+                // The bevel, only inside the letters: strokes moved towards
+                // the light and away from it leave a lit and a dark edge.
+                let mut layer = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: D2D_RECT_F {
+                        left: rect.x - size,
+                        top: rect.y - size,
+                        right: rect.right() + size,
+                        bottom: rect.bottom() + size,
+                    },
+                    geometricMask: std::mem::ManuallyDrop::new(Some(shape.clone())),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: 1.0,
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                };
+                dc.PushLayer(&layer, None);
+                dc.DrawGeometry(shape, &inner, bevel * 7.0, join.as_ref());
+                dc.SetTransform(&(Matrix3x2::translation(-bevel * 0.7, -bevel * 0.7) * here));
+                dc.DrawGeometry(shape, &shade, bevel * 2.4, join.as_ref());
+                dc.SetTransform(&(Matrix3x2::translation(bevel * 0.7, bevel * 0.7) * here));
+                dc.DrawGeometry(shape, &light, bevel * 2.4, join.as_ref());
+                dc.SetTransform(&here);
+                dc.DrawGeometry(shape, &rim, (bevel * 1.1).max(2.0), join.as_ref());
+                dc.PopLayer();
+                std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
+            }
+        }
+        self.apply();
+    }
+
     /// Draws only the edges of `text`'s letters, laid out like [`text`]:
     /// hollow letters with a `width` stroke. `dotted` strokes them with
     /// round dots instead of a line.
@@ -601,19 +866,8 @@ impl<'a> Painter<'a> {
         if text.is_empty() || c.a <= 0.0 || width <= 0.0 {
             return;
         }
-        let Some(layout) = self.layout(text, style, rect.w, rect.h) else {
-            return;
-        };
+        let shapes = self.letters(text, rect, style);
         let Some(brush) = self.brush(c) else { return };
-        // SAFETY: Plain layout setter on an owned object.
-        unsafe {
-            let _ = layout.SetParagraphAlignment(if style.wrap {
-                DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-            } else {
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-            });
-        }
-        let shapes = super::outline::shapes(&self.gpu.d2d_factory, &layout, rect.x, rect.y);
         let stroke = if dotted {
             let dashes = [0.0, 2.2];
             // SAFETY: Plain factory call; the dashes outlive it.
@@ -672,17 +926,29 @@ impl<'a> Painter<'a> {
         let mut buffer = [0u16; 2];
         let text = glyph.encode_utf16(&mut buffer);
         let box_size = size * 2.0;
-        // SAFETY: As in `text`.
-        unsafe {
-            let Ok(layout) = self
+        let key = hashed((
+            "icon",
+            glyph,
+            size.to_bits(),
+            weight.to_bits(),
+            fill.to_bits(),
+        ));
+        // SAFETY: Plain factory calls on owned objects.
+        let make = || unsafe {
+            let layout = self
                 .gpu
                 .dwrite
                 .CreateTextLayout(text, &format, box_size, box_size)
-            else {
-                return;
-            };
+                .ok()?;
             let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            Some(layout)
+        };
+        let Some(layout) = with_cache(|cache| cache.layout(key, make)) else {
+            return;
+        };
+        // SAFETY: As in `text`.
+        unsafe {
             self.gpu.dc.DrawTextLayout(
                 Vector2 {
                     X: cx - box_size / 2.0,
@@ -790,17 +1056,44 @@ impl<'a> Painter<'a> {
         rect: Rect,
         radius: f32,
     ) {
-        let Some(bitmap) = self.bitmap(key, image) else {
-            return;
-        };
-        let (iw, ih) = (image.width as f32, image.height as f32);
+        if let Some(bitmap) = self.bitmap(key, image) {
+            self.window(&bitmap, (image.width, image.height), full, rect, radius);
+        }
+    }
+
+    /// The same with a picture of `size` made by `make` only when it has to
+    /// be uploaded: nothing else keeps it.
+    pub fn image_window_of(
+        &mut self,
+        key: u64,
+        size: (u32, u32),
+        make: impl FnOnce() -> Option<IconImage>,
+        full: Rect,
+        rect: Rect,
+    ) {
+        let bitmap = with_cache(|cache| cache.images.get(&key).map(|(b, _)| b.clone()))
+            .or_else(|| self.bitmap(key, &make()?));
+        if let Some(bitmap) = bitmap {
+            self.window(&bitmap, size, full, rect, 0.0);
+        }
+    }
+
+    fn window(
+        &mut self,
+        bitmap: &ID2D1Bitmap1,
+        (iw, ih): (u32, u32),
+        full: Rect,
+        rect: Rect,
+        radius: f32,
+    ) {
+        let (iw, ih) = (iw as f32, ih as f32);
         let scale = (full.w / iw).max(full.h / ih);
         let ox = full.x + (full.w - iw * scale) / 2.0;
         let oy = full.y + (full.h - ih * scale) / 2.0;
         // SAFETY: As in `image`.
         unsafe {
             let Ok(brush): windows::core::Result<ID2D1BitmapBrush1> =
-                self.gpu.dc.CreateBitmapBrush(&bitmap, None, None)
+                self.gpu.dc.CreateBitmapBrush(bitmap, None, None)
             else {
                 return;
             };
@@ -909,6 +1202,45 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The colours from stop to stop, kept for the next frames.
+    fn ramp(&self, stops: &[D2D1_GRADIENT_STOP]) -> Option<ID2D1GradientStopCollection1> {
+        // To a 255th: a smaller difference does not show.
+        let part = |v: f32| (v * 255.0).round() as i32;
+        let key = hashed(
+            stops
+                .iter()
+                .map(|s| {
+                    let c = s.color;
+                    (
+                        (s.position * 1000.0).round() as i32,
+                        [part(c.r), part(c.g), part(c.b), part(c.a)],
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        with_cache(|cache| {
+            let now = cache.frame;
+            if let Some((ramp, used)) = cache.ramps.get_mut(&key) {
+                *used = now;
+                return Some(ramp.clone());
+            }
+            // SAFETY: Creates a resource of this device from a valid slice.
+            let ramp = unsafe {
+                self.gpu.dc.CreateGradientStopCollection(
+                    stops,
+                    D2D1_COLOR_SPACE_SRGB,
+                    D2D1_COLOR_SPACE_SRGB,
+                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                    D2D1_EXTEND_MODE_CLAMP,
+                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+                )
+            }
+            .ok()?;
+            cache.ramps.insert(key, (ramp.clone(), now));
+            Some(ramp)
+        })
+    }
+
     /// A linear gradient brush from `from` at `(x1, y1)` to `to` at `(x2, y2)`.
     fn gradient(
         &self,
@@ -929,18 +1261,7 @@ impl<'a> Painter<'a> {
         ];
         // SAFETY: Creates brush resources on this device context for one draw.
         unsafe {
-            let collection = self
-                .gpu
-                .dc
-                .CreateGradientStopCollection(
-                    &stops,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )
-                .ok()?;
+            let collection = self.ramp(&stops)?;
             let brush = self
                 .gpu
                 .dc
@@ -1014,14 +1335,7 @@ impl<'a> Painter<'a> {
         // SAFETY: Creates brush resources on this device context for one
         // draw, between BeginDraw and EndDraw.
         unsafe {
-            let Ok(collection) = self.gpu.dc.CreateGradientStopCollection(
-                &stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
-                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-            ) else {
+            let Some(collection) = self.ramp(&stops) else {
                 return;
             };
             let Ok(brush) = self.gpu.dc.CreateRadialGradientBrush(
@@ -1271,6 +1585,190 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// `r` in the target's physical pixels.
+    fn physical(&self, r: Rect) -> RECT {
+        let m = self.current();
+        let s = self.dpi_scale();
+        RECT {
+            left: ((r.x * m.M11 + m.M31) * s).floor() as i32,
+            top: ((r.y * m.M22 + m.M32) * s).floor() as i32,
+            right: ((r.right() * m.M11 + m.M31) * s).ceil() as i32,
+            bottom: ((r.bottom() * m.M22 + m.M32) * s).ceil() as i32,
+        }
+    }
+
+    /// A pane of liquid glass over what was drawn so far. `false` when the
+    /// theme is off or it cannot go here (a widget turned in depth): the
+    /// caller draws its usual card.
+    pub fn lens(&mut self, r: Rect, radius: f32) -> bool {
+        let Some((look, colour)) = self.glass.clone() else {
+            return false;
+        };
+        let m = self.current();
+        if self.tilted || m.M12.abs() > 1.0e-4 || m.M21.abs() > 1.0e-4 {
+            return false;
+        }
+        let Some((rtv, width, height)) = self.gpu.target.borrow().clone() else {
+            return false;
+        };
+        if r.w < 1.0 || r.h < 1.0 || self.opacity <= 0.003 {
+            return true;
+        }
+        let s = self.dpi_scale() * m.M11;
+        let dpi = self.dpi_scale();
+        let rect = Rect::new(
+            (r.x * m.M11 + m.M31) * dpi,
+            (r.y * m.M22 + m.M32) * dpi,
+            r.w * s,
+            r.h * m.M22 * dpi,
+        );
+        let half = rect.w.min(rect.h) / 2.0;
+        let shadow = 16.0 * s;
+        let mut clip = RECT {
+            left: ((rect.x - shadow).floor() as i32).max(0),
+            top: ((rect.y - shadow).floor() as i32).max(0),
+            right: ((rect.right() + shadow).ceil() as i32).min(width as i32),
+            bottom: ((rect.bottom() + shadow).ceil() as i32).min(height as i32),
+        };
+        if let Some(outer) = self.clips.last() {
+            clip.left = clip.left.max(outer.left);
+            clip.top = clip.top.max(outer.top);
+            clip.right = clip.right.min(outer.right);
+            clip.bottom = clip.bottom.min(outer.bottom);
+        }
+        if clip.right <= clip.left || clip.bottom <= clip.top {
+            return true;
+        }
+        let scene = BlobScene {
+            scene: Scene {
+                blobs: vec![Blob {
+                    rect,
+                    radius: (radius * s).min(half),
+                }],
+                ..Default::default()
+            },
+            color: colour,
+            shadow_size: shadow,
+            shadow_alpha: 0.28,
+            liquid: Some(Liquid {
+                bezel: (look.bezel * s).min(half * 0.9),
+                depth: look.depth * s,
+                blur: look.blur * s,
+                ..look
+            }),
+            ..Default::default()
+        };
+        // Direct2D's work so far goes first: the pane is drawn on it.
+        // SAFETY: Between BeginDraw and EndDraw, on the shared device.
+        let flushed = unsafe { self.gpu.dc.Flush(None, None) };
+        flushed.is_ok()
+            && self
+                .gpu
+                .blob
+                .paint(
+                    &self.gpu.ctx,
+                    &rtv,
+                    width,
+                    height,
+                    &scene,
+                    Some((clip, self.opacity)),
+                    None,
+                )
+                .is_ok()
+    }
+
+    /// Liquid that drips, over what was drawn so far, inside `within`; a
+    /// widget turned in depth can have it too. `false` when it cannot be
+    /// drawn.
+    pub fn gel(
+        &mut self,
+        what: &super::gel::Gel,
+        cover: Option<(u64, &IconImage)>,
+        within: Rect,
+    ) -> bool {
+        let m = self.current();
+        if m.M12.abs() > 1.0e-4 || m.M21.abs() > 1.0e-4 {
+            return false;
+        }
+        if self.opacity <= 0.003 {
+            return true;
+        }
+        if !super::gel::ready() {
+            return false;
+        }
+        let made = self.gpu.gel.get_or_init(|| {
+            super::gel::Pipeline::new(&self.gpu.d3d)
+                .inspect_err(|error| {
+                    norbanner_shell::log::line(&format!("the liquid's shader failed: {error:#}"));
+                })
+                .ok()
+        });
+        let Some(pipeline) = made else { return false };
+        // Direct2D's work so far goes first: the liquid is drawn on it.
+        // SAFETY: Between BeginDraw and EndDraw, on the shared device.
+        if unsafe { self.gpu.dc.Flush(None, None) }.is_err() {
+            return false;
+        }
+        let Some((rtv, width, height)) = (if self.tilted {
+            self.own_target()
+        } else {
+            self.gpu.target.borrow().clone()
+        }) else {
+            return false;
+        };
+        let dpi = self.dpi_scale();
+        let place = super::gel::Place {
+            scale: m.M11 * dpi,
+            offset: (m.M31 * dpi, m.M32 * dpi),
+        };
+        let edge = |v: f32, o: f32| v * place.scale + o;
+        let mut clip = RECT {
+            left: (edge(within.x, place.offset.0).floor() as i32).max(0),
+            top: (edge(within.y, place.offset.1).floor() as i32).max(0),
+            right: (edge(within.right(), place.offset.0).ceil() as i32).min(width as i32),
+            bottom: (edge(within.bottom(), place.offset.1).ceil() as i32).min(height as i32),
+        };
+        if let Some(outer) = self.clips.last() {
+            clip.left = clip.left.max(outer.left);
+            clip.top = clip.top.max(outer.top);
+            clip.right = clip.right.min(outer.right);
+            clip.bottom = clip.bottom.min(outer.bottom);
+        }
+        if clip.right <= clip.left || clip.bottom <= clip.top {
+            return true;
+        }
+        pipeline
+            .paint(
+                &self.gpu.d3d,
+                &self.gpu.ctx,
+                &self.gpu.blob,
+                &rtv,
+                (width, height),
+                what,
+                cover,
+                place,
+                clip,
+                self.opacity,
+            )
+            .is_ok()
+    }
+
+    /// The bitmap Direct2D draws into now, as Direct3D sees it.
+    fn own_target(&self) -> Option<(ID3D11RenderTargetView, u32, u32)> {
+        let mut view = None;
+        // SAFETY: The bitmap was made on this device as a target.
+        unsafe {
+            let bitmap: ID2D1Bitmap1 = self.gpu.dc.GetTarget().ok()?.cast().ok()?;
+            let size = bitmap.GetPixelSize();
+            let texture: ID3D11Texture2D = bitmap.GetSurface().ok()?.cast().ok()?;
+            self.gpu
+                .d3d
+                .CreateRenderTargetView(&texture, None, Some(&mut view))
+                .ok()?;
+            Some((view?, size.width, size.height))
+        }
+    }
+
     pub fn clip(&mut self, r: Rect) {
         // SAFETY: Balanced by `unclip`.
         unsafe {
@@ -1278,14 +1776,20 @@ impl<'a> Painter<'a> {
                 .dc
                 .PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
-        self.clips += 1;
+        let mut clip = self.physical(r);
+        if let Some(outer) = self.clips.last() {
+            clip.left = clip.left.max(outer.left);
+            clip.top = clip.top.max(outer.top);
+            clip.right = clip.right.min(outer.right).max(clip.left);
+            clip.bottom = clip.bottom.min(outer.bottom).max(clip.top);
+        }
+        self.clips.push(clip);
     }
 
     pub fn unclip(&mut self) {
-        if self.clips > 0 {
+        if self.clips.pop().is_some() {
             // SAFETY: Pops a clip pushed by `clip`.
             unsafe { self.gpu.dc.PopAxisAlignedClip() };
-            self.clips -= 1;
         }
     }
 
@@ -1326,7 +1830,11 @@ impl<'a> Painter<'a> {
     }
 
     pub fn begin_tilt(&mut self, r: Rect, degrees: f32, pitch: f32) -> Option<Tilt> {
-        if (degrees.abs() < 0.5 && pitch.abs() < 0.5) || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
+        if (degrees.abs() < 0.5 && pitch.abs() < 0.5)
+            || !self.clips.is_empty()
+            || r.w < 1.0
+            || r.h < 1.0
+        {
             return None;
         }
         let dc = self.gpu.dc.clone();
@@ -1363,6 +1871,7 @@ impl<'a> Painter<'a> {
             };
             let previous = dc.GetTarget().ok()?;
             dc.SetTarget(&bitmap);
+            self.tilted = true;
             dc.Clear(Some(&D2D1_COLOR_F::default()));
             self.transforms
                 .push(Matrix3x2::translation(-r.x, -r.y) * self.current());
@@ -1396,16 +1905,12 @@ impl<'a> Painter<'a> {
         // SAFETY: Puts back the target `begin_tilt` replaced, then draws.
         unsafe {
             dc.SetTarget(&previous);
+            self.tilted = false;
             // Drawn at the origin so the turn is about the widget's middle.
             self.transforms
                 .push(Matrix3x2::translation(r.x, r.y) * self.current());
             self.apply();
-            let (cx, cy) = (r.w / 2.0, r.h / 2.0);
-            let turn = windows_numerics::Matrix4x4::translation(-cx, -cy, 0.0)
-                * windows_numerics::Matrix4x4::rotation_y(degrees)
-                * rotation_x(pitch)
-                * windows_numerics::Matrix4x4::perspective_projection(r.w.max(r.h) * 1.6)
-                * windows_numerics::Matrix4x4::translation(cx, cy, 0.0);
+            let turn = turned(r, degrees, pitch);
             dc.DrawBitmap(
                 &bitmap,
                 Some(&D2D_RECT_F {
@@ -1442,6 +1947,134 @@ impl<'a> Painter<'a> {
                 cache.tilt_pool.swap_remove(oldest);
             }
         });
+    }
+
+    /// The key of what `what` describes, at the size it is drawn now.
+    pub fn keep_key(&self, what: impl Hash) -> u64 {
+        hashed((
+            what,
+            self.current().M11.to_bits(),
+            self.dpi_scale().to_bits(),
+        ))
+    }
+
+    /// `r` grown to whole pixels, so a picture kept of it stays sharp.
+    pub fn whole_pixels(&self, r: Rect) -> Rect {
+        let m = self.current();
+        let s = m.M11 * self.dpi_scale();
+        if s <= 0.0 {
+            return r;
+        }
+        let (ox, oy) = (m.M31 * self.dpi_scale(), m.M32 * self.dpi_scale());
+        let (x0, y0) = ((r.x * s + ox).floor(), (r.y * s + oy).floor());
+        let (x1, y1) = ((r.right() * s + ox).ceil(), (r.bottom() * s + oy).ceil());
+        Rect::new((x0 - ox) / s, (y0 - oy) / s, (x1 - x0) / s, (y1 - y0) / s)
+    }
+
+    /// Shows the picture kept under `key` in `r`; `false` when there is
+    /// none (yet).
+    pub fn draw_kept(&mut self, key: u64, r: Rect) -> bool {
+        let Some(bitmap) = with_cache(|cache| {
+            let now = cache.frame;
+            let (bitmap, used) = cache.kept.get_mut(&key)?;
+            *used = now;
+            Some(bitmap.clone())
+        }) else {
+            return false;
+        };
+        // SAFETY: Drawing between BeginDraw and EndDraw.
+        unsafe {
+            self.gpu.dc.DrawBitmap(
+                &bitmap,
+                Some(&d2d_rect(r)),
+                self.opacity,
+                windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
+        }
+        true
+    }
+
+    /// Starts drawing what falls inside `r` into a picture to keep under
+    /// `key`, until `end_keep`. `None` when it is kept already, or inside a
+    /// clip, where it cannot be made.
+    pub fn begin_keep(&mut self, key: u64, r: Rect) -> Option<Keep> {
+        if !self.clips.is_empty()
+            || r.w < 1.0
+            || r.h < 1.0
+            || with_cache(|cache| cache.kept.contains_key(&key))
+        {
+            return None;
+        }
+        let dc = self.gpu.dc.clone();
+        let zoom = self.current().M11;
+        // SAFETY: The bitmap is this device's; `end_keep` puts the previous
+        // target back.
+        unsafe {
+            let (mut dpi_x, mut dpi_y) = (96.0, 96.0);
+            dc.GetDpi(&mut dpi_x, &mut dpi_y);
+            let scale = dpi_x / 96.0 * zoom;
+            let bitmap = dc
+                .CreateBitmap(
+                    D2D_SIZE_U {
+                        width: (r.w * scale).round().max(1.0) as u32,
+                        height: (r.h * scale).round().max(1.0) as u32,
+                    },
+                    None,
+                    0,
+                    &D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: dpi_x,
+                        dpiY: dpi_y,
+                        bitmapOptions:
+                            windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_TARGET,
+                        ..Default::default()
+                    },
+                )
+                .ok()?;
+            let previous = dc.GetTarget().ok()?;
+            dc.SetTarget(&bitmap);
+            dc.Clear(Some(&D2D1_COLOR_F::default()));
+            self.transforms
+                .push(Matrix3x2::translation(-r.x, -r.y) * Matrix3x2::scale(zoom, zoom));
+            self.apply();
+            let keep = Keep {
+                key,
+                bitmap,
+                previous,
+                tilted: self.tilted,
+                opacity: self.opacity,
+            };
+            self.tilted = true;
+            self.opacity = 1.0;
+            Some(keep)
+        }
+    }
+
+    pub fn end_keep(&mut self, keep: Keep) {
+        self.transforms.pop();
+        // SAFETY: Puts back the target `begin_keep` replaced.
+        unsafe { self.gpu.dc.SetTarget(&keep.previous) };
+        self.apply();
+        self.tilted = keep.tilted;
+        self.opacity = keep.opacity;
+        with_cache(|cache| {
+            let now = cache.frame;
+            cache.kept.insert(keep.key, (keep.bitmap, now));
+        });
+    }
+
+    /// Empties `r` (what was drawn there is gone), for a frame that only
+    /// draws some parts again.
+    pub fn wipe(&mut self, r: Rect) {
+        self.clip(r);
+        // SAFETY: Drawing between BeginDraw and EndDraw.
+        unsafe { self.gpu.dc.Clear(Some(&D2D1_COLOR_F::default())) };
+        self.unclip();
     }
 
     /// Scales what is drawn next by `scale` around `(cx, cy)`, until
@@ -1501,7 +2134,7 @@ impl<'a> Painter<'a> {
 
 impl Drop for Painter<'_> {
     fn drop(&mut self) {
-        while self.clips > 0 {
+        while !self.clips.is_empty() {
             self.unclip();
         }
         // SAFETY: Leaves the context untransformed for the next frame.
@@ -1516,6 +2149,30 @@ pub struct Tilt {
     rect: Rect,
     degrees: f32,
     pitch: f32,
+}
+
+/// The turn in depth of a widget in `r`, drawn at the origin.
+fn turned(r: Rect, degrees: f32, pitch: f32) -> windows_numerics::Matrix4x4 {
+    let (cx, cy) = (r.w / 2.0, r.h / 2.0);
+    windows_numerics::Matrix4x4::translation(-cx, -cy, 0.0)
+        * windows_numerics::Matrix4x4::rotation_y(degrees)
+        * rotation_x(pitch)
+        * windows_numerics::Matrix4x4::perspective_projection(r.w.max(r.h) * 1.6)
+        * windows_numerics::Matrix4x4::translation(cx, cy, 0.0)
+}
+
+/// Where the point `(x, y)` of a widget in `r` shows once it is turned.
+pub fn turned_point(r: Rect, degrees: f32, pitch: f32, (x, y): (f32, f32)) -> (f32, f32) {
+    if degrees.abs() < 0.5 && pitch.abs() < 0.5 {
+        return (x, y);
+    }
+    let m = turned(r, degrees, pitch);
+    let (px, py) = (x - r.x, y - r.y);
+    let w = (px * m.M14 + py * m.M24 + m.M44).max(0.05);
+    (
+        r.x + (px * m.M11 + py * m.M21 + m.M41) / w,
+        r.y + (px * m.M12 + py * m.M22 + m.M42) / w,
+    )
 }
 
 /// A turn of `degrees` around the horizontal axis (row vectors, as

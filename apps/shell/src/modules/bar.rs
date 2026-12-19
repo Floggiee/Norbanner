@@ -58,6 +58,8 @@ pub struct BarState {
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
+    /// How much room there is around it, to the items beside it.
+    pub power_room: f32,
     /// The app folders' tiles last frame (with each folder's place), and
     /// the + that makes one.
     pub folder_tiles: Vec<(Rect, usize)>,
@@ -83,6 +85,7 @@ impl Default for BarState {
             battery: None,
             notifications: None,
             power: None,
+            power_room: 0.0,
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
@@ -374,19 +377,8 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.battery = None;
     state.notifications = None;
     state.power = None;
-    if let Some(first) = (centered && !t.material)
-        .then(|| slots.iter().flatten().next())
-        .flatten()
-    {
-        // The items in the middle, on a soft glass island.
-        let used = layout::needed(&items, spacing);
-        let pad = t.padding.large;
-        let island = along.rect(
-            (first.0 - pad, used + pad * 2.0),
-            (cross - pad * 0.5, inner + pad),
-        );
-        glass_island(ui, island);
-    }
+    // The items sit in the frame itself, whole or gathered in the middle:
+    // the bar is one with it, with no pane, edge or island of its own.
     for (entry, slot) in entries.iter().zip(&slots) {
         let Some(slot) = *slot else { continue };
         let rect = along.rect(slot, (cross, inner));
@@ -419,6 +411,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::StatusIcons => status_icons(ui, rect, state, along),
             Entry::Power => {
                 state.power = Some(rect);
+                state.power_room = spacing;
                 power_button(ui, rect);
             }
             Entry::Music => music(ui, rect, along),
@@ -426,19 +419,10 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     }
 }
 
-/// A soft glass island (as macOS's dock): a light frosted pill, a light
-/// top edge and a thin rim.
-fn glass_island(ui: &mut Ui, r: Rect) {
-    let pal = *ui.pal;
-    let radius = r.w.min(r.h) / 2.0;
-    ui.p.glow(r, radius, pal.shadow.with_alpha(0.25), 12.0);
-    ui.p.rect_vgradient(
-        r,
-        radius,
-        pal.on_surface.with_alpha(0.1),
-        pal.on_surface.with_alpha(0.04),
-    );
-    ui.p.outline(r, radius, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.14));
+/// The corners of the apps' group: squarer than a pill, so the tiles inside
+/// read as tiles.
+fn group_radius(t: &crate::tokens::Tokens, rect: Rect) -> f32 {
+    t.rounding.medium.min(rect.w / 2.0)
 }
 
 /// How long the music item is: its cover, words and button along a top or
@@ -450,6 +434,30 @@ fn music_length(ui: &Ui, vertical: bool) -> f32 {
     }
     // Room for previous, play/pause and next too.
     ui.t.bar_inner * 7.6
+}
+
+/// Three little bars dancing to what plays: the sound when it is analysed,
+/// otherwise a gentle dance; still while paused.
+pub fn equalizer(ui: &mut Ui, eq: Rect, main: Color, playing: bool) {
+    const BARS: usize = 3;
+    let sound = ui.state.spectrum;
+    let clock = ui
+        .now
+        .duration_since(*EQ_START.get_or_init(Instant::now))
+        .as_secs_f32();
+    for k in 0..BARS {
+        let v = if !playing {
+            0.2
+        } else if sound.level > 0.01 {
+            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
+        } else {
+            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
+        };
+        let bw = eq.w / (BARS as f32 * 1.6);
+        let h = eq.h * v;
+        let x = eq.x + k as f32 * bw * 1.6;
+        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
+    }
 }
 
 /// The song playing: its cover (with a little equalizer while it plays),
@@ -493,16 +501,12 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.
-    ui.p.rect(
-        rect,
-        rect.h / 2.0,
-        pal.on_surface.with_alpha(if hovered { 0.12 } else { 0.06 }),
-    );
+    let lit = if hovered { 0.12 } else { 0.06 };
+    ui.p.rect(rect, rect.h / 2.0, pal.on_surface.with_alpha(lit));
     let art = cover.inset(side * 0.12);
     draw_cover(ui, art);
     // The equalizer beside the cover: the sound when it is analysed,
     // otherwise a gentle dance; still while paused.
-    let bars = 3;
     let eq_w = side * 0.32;
     let eq = Rect::new(
         art.right() + side * 0.18,
@@ -510,23 +514,7 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         eq_w,
         side * 0.4,
     );
-    let sound = ui.state.spectrum;
-    let clock = now
-        .duration_since(*EQ_START.get_or_init(Instant::now))
-        .as_secs_f32();
-    for k in 0..bars {
-        let v = if !track.playing {
-            0.2
-        } else if sound.level > 0.01 {
-            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
-        } else {
-            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
-        };
-        let bw = eq_w / (bars as f32 * 1.6);
-        let h = eq.h * v;
-        let x = eq.x + k as f32 * bw * 1.6;
-        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
-    }
+    equalizer(ui, eq, main, track.playing);
     // The words, then previous, play/pause and next.
     let small = side * 0.78;
     let next = Rect::new(
@@ -690,6 +678,27 @@ fn taskbar_sections(ui: &Ui, fit: Fit) -> Vec<Vec<(usize, crate::state::DesktopA
         fit.max_tiles,
         ui.config.bar.workspaces.show_windows,
     )
+}
+
+/// Win+digit follows the visible order of the numbered tiles. Other
+/// desktops only contribute their pins, even in grouped mode.
+pub(crate) fn numbered_app(
+    pins: &[crate::state::PinnedApp],
+    desktops: &[Vec<crate::state::DesktopApp>],
+    current: usize,
+    index: usize,
+) -> Option<(usize, crate::state::DesktopApp)> {
+    taskbar_sections_from(
+        desktops,
+        pins,
+        current,
+        norbanner_config::WorkspaceAppDisplay::Current,
+        9,
+        true,
+    )
+    .into_iter()
+    .flatten()
+    .nth(index)
 }
 
 fn taskbar_sections_from(
@@ -948,7 +957,7 @@ fn taskbar_app_opacity(dim_inactive: bool, has_windows: bool, is_front: bool, he
     if !dim_inactive {
         1.0
     } else if !has_windows {
-        0.55
+        0.65
     } else if is_front || here {
         1.0
     } else {
@@ -1012,7 +1021,7 @@ fn workspaces(
         if t.material {
             t.full
         } else {
-            t.rounding.medium.min(rect.w / 2.0)
+            group_radius(&t, rect)
         },
         ui.layer,
     );
@@ -1137,6 +1146,7 @@ fn workspaces(
         ui.p.rect_gradient(accent, APP_MARKER_THICKNESS / 2.0, bar_start, bar_end);
     }
 
+    let mut number = 0;
     for (i, tile, app) in tiles {
         let here = i == current;
         let is_front = front.is_some_and(|hwnd| app.windows.contains(&hwnd));
@@ -1152,17 +1162,26 @@ fn workspaces(
                 windows: app.windows.clone(),
             }
         };
-        ui.button(
+        let open = !app.windows.is_empty();
+        // An open app stands on a tile of its own; a pinned one does not.
+        if open && !is_front && here {
+            ui.p.rect(
+                tile,
+                side * if t.material { 0.36 } else { 0.24 },
+                pal.on_surface.with_alpha(0.07),
+            );
+        }
+        let hovered = ui.button(
             tile,
             side * if t.material { 0.36 } else { 0.24 },
             pal.on_surface,
             action,
         );
-        let icon = tile.inset(side * 0.12);
-        // Apps on other workspaces are dimmed.
-        // Pinned apps that are not open are dimmed too.
+        let icon = tile.inset(side * if hovered { 0.06 } else { 0.1 });
+        // Pinned apps that are not open are dimmed a little, and those on
+        // other workspaces more.
         let opacity = taskbar_app_opacity(
-            ui.config.bar.workspaces.dim_inactive_apps,
+            ui.config.bar.workspaces.dim_inactive_apps && !hovered,
             !app.windows.is_empty(),
             is_front,
             here,
@@ -1175,7 +1194,9 @@ fn workspaces(
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
+        let count_badge = app.windows.len() > 1 && !ui.state.app_numbers;
         match open_app_dot(settings, &app, current, i, is_front) {
+            Some(OpenIndicatorStyle::Corner) if count_badge => {}
             Some(OpenIndicatorStyle::Corner) => {
                 let radius = (side * 0.075).max(2.0);
                 let x = tile.right() - side * 0.12;
@@ -1184,28 +1205,80 @@ fn workspaces(
                 ui.p.circle(x, y, radius, dot_color);
             }
             Some(OpenIndicatorStyle::Edge) => {
-                let dot = edge_marker(along, rect, tile, APP_MARKER_THICKNESS);
-                let (x, y) = dot.center();
-                ui.p.circle(x, y, APP_MARKER_THICKNESS / 2.0, dot_color);
+                let dot = edge_marker(along, rect, tile, 5.0);
+                ui.p.rect(
+                    dot,
+                    APP_MARKER_THICKNESS / 2.0,
+                    dot_color.with_alpha(opacity * 0.8),
+                );
             }
             None => {}
         }
-        // Several windows: a short bar beside the icon, longer with more.
-        let n = app.windows.len();
-        if n > 1 {
-            let w = (4.0 + 4.0 * (n.min(4) as f32 - 1.0)).min(side * 0.6);
-            let marker = match along {
-                Along::Vertical => {
-                    Rect::new(tile.center().0 - w / 2.0, tile.bottom() - 3.0, w, 2.5)
-                }
-                Along::Horizontal => {
-                    Rect::new(tile.right() - 3.0, tile.center().1 - w / 2.0, 2.5, w)
-                }
-            };
-            ui.p.rect(marker, 1.25, if is_front { bar_end } else { pal.outline });
+        // How many windows it has, unless the numbers of the keys show.
+        if count_badge {
+            let text = count_label(app.windows.len());
+            ui.p.faded(if here { 1.0 } else { 0.6 }, |p| {
+                corner_badge(
+                    p,
+                    tile,
+                    Corner::Bottom,
+                    &text,
+                    (pal.primary, pal.on_primary),
+                );
+            });
+        }
+        // The Windows key is held: the number that opens it.
+        if app.pinned || here {
+            number += 1;
+            if ui.state.app_numbers && number <= 9 {
+                let ink = (pal.inverse_surface, pal.inverse_on_surface);
+                corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
+            }
         }
     }
     folders(ui, state, &folder_tiles, side, a);
+}
+
+/// What the badge of an app with `windows` windows says.
+fn count_label(windows: usize) -> String {
+    if windows > 9 {
+        "9+".into()
+    } else {
+        windows.to_string()
+    }
+}
+
+/// Which of a tile's right corners a badge sits on.
+#[derive(Clone, Copy)]
+enum Corner {
+    Top,
+    Bottom,
+}
+
+/// A small pill with a number on a corner of `tile`.
+fn corner_badge(
+    p: &mut crate::render::Painter,
+    tile: Rect,
+    corner: Corner,
+    text: &str,
+    (fill, ink): (Color, Color),
+) {
+    let h = (tile.h * 0.42).max(11.0);
+    let style = TextStyle::new(h * 0.76).weight(700.0).center();
+    let w = (p.measure(text, style).0 + h * 0.5).max(h);
+    let y = match corner {
+        Corner::Top => tile.y - 1.0,
+        Corner::Bottom => tile.bottom() - h + 1.0,
+    };
+    let badge = Rect::new(tile.right() - w + 2.0, y, w, h);
+    // A thin shade all around sets it off whatever icon is under it.
+    p.rect(
+        badge.inset(-1.25),
+        h / 2.0 + 1.25,
+        crate::modules::clocks::black(0.3),
+    );
+    p.rect(badge, h / 2.0, fill);
+    p.text(text, badge, style, ink);
 }
 
 /// The app folders' tiles (up to four of their apps' icons in a square)
@@ -1252,7 +1325,7 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             if open {
                 a.with_alpha(0.24)
             } else {
-                pal.surface_container_highest.with_alpha(0.85)
+                pal.surface_container_highest.fade(0.85)
             },
         );
         let apps: Vec<String> = ui.config.bar.folders[k]
@@ -1624,11 +1697,16 @@ fn status_row(t: &crate::tokens::Tokens, status: Status, along: Along) -> f32 {
 
 fn status_height(ui: &Ui, along: Along) -> f32 {
     let t = ui.t;
-    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s, along)).sum();
+    let shown = statuses(ui);
+    // With nothing to show, the group takes no place.
+    if shown.is_empty() {
+        return 0.0;
+    }
+    let rows: f32 = shown.iter().map(|&s| status_row(t, s, along)).sum();
     rows.max(t.icon.small) + t.padding.medium * 2.0
 }
 
-fn network_icon(network: Option<Network>) -> char {
+pub fn network_icon(network: Option<Network>) -> char {
     match network {
         Some(Network::Ethernet) => icons::LAN,
         Some(Network::Wifi { bars, .. }) => match bars {
@@ -1654,8 +1732,16 @@ pub fn volume_icon(percent: f32, muted: bool) -> char {
     }
 }
 
-/// The battery as a capsule filling with gradient liquid, its percentage
-/// underneath.
+/// A lightning bolt in a unit square, standing.
+const BOLT: [(f32, f32); 6] = [
+    (0.62, 0.0),
+    (0.08, 0.58),
+    (0.46, 0.58),
+    (0.38, 1.0),
+    (0.92, 0.40),
+    (0.54, 0.40),
+];
+
 /// The battery as a capsule of liquid: standing on a vertical bar, with the
 /// percentage under it; lying down on a horizontal one, with the percentage
 /// beside it.
@@ -1666,7 +1752,7 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: 
     let low = percent <= 15 && !charging;
     let (from, to) = if low { (pal.error, pal.error) } else { (b, a) };
     let long = t.icon.small * 1.1;
-    let thick = long * 0.52;
+    let thick = long * 0.58;
     let standing = along == Along::Vertical;
     let (cx, cy) = area.center();
     let (body, nub) = if standing {
@@ -1741,16 +1827,28 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: 
     };
     if let Some(scale) = bolt.filter(|s| *s > 0.01) {
         let (lx, ly) = body.center();
-        ui.p.push_scale(scale, lx, ly);
-        ui.p.icon(
-            icons::BATTERY_CHARGING_FULL,
-            lx,
-            ly,
-            long * 0.62,
-            1.0,
-            pal.on_surface,
-        );
-        ui.p.pop_transform();
+        // A small bolt lying along the battery, inside it, as light or dark
+        // as what is under it asks.
+        let tall = thick * 1.02 * scale;
+        let points = BOLT.map(|(x, y)| {
+            let (x, y) = ((x - 0.5) * tall * 0.72, (y - 0.5) * tall * 1.25);
+            if standing {
+                (lx + x, ly + y)
+            } else {
+                (lx + y, ly - x)
+            }
+        });
+        // Dark on bright liquid, white on dark; where there is little
+        // liquid, as the text.
+        let light = 0.2126 * (from.r + to.r) + 0.7152 * (from.g + to.g) + 0.0722 * (from.b + to.b);
+        let ink = if fill <= 0.5 {
+            pal.on_surface
+        } else if light > 0.9 {
+            Color::rgba(0.06, 0.06, 0.07, 1.0)
+        } else {
+            Color::rgba(1.0, 1.0, 1.0, 1.0)
+        };
+        ui.p.shape(&points, ink, ink, None);
     }
     let label = if standing {
         Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3)
@@ -1954,7 +2052,7 @@ pub fn pulsing_avatar(
 
 /// The power button: the user's picture in a ring that beats, or, without
 /// one, a dark well with the power symbol drawn in. The pointer over it
-/// opens the session bubble beside it; a click keeps it open.
+/// opens the control centre beside it; a click keeps it open.
 pub fn power_button(ui: &mut Ui, rect: Rect) {
     let pal = *ui.pal;
     let (a, b) = accents(ui);
@@ -2063,6 +2161,13 @@ mod tests {
     }
 
     #[test]
+    fn many_windows_fit_the_badge() {
+        assert_eq!(count_label(2), "2");
+        assert_eq!(count_label(9), "9");
+        assert_eq!(count_label(23), "9+");
+    }
+
+    #[test]
     fn the_axis_follows_the_bar_shape() {
         let tall = Rect::new(0.0, 0.0, 40.0, 800.0);
         let wide = Rect::new(0.0, 0.0, 800.0, 40.0);
@@ -2139,7 +2244,7 @@ mod tests {
 
     #[test]
     fn inactive_app_dimming_preserves_existing_opacity_levels() {
-        assert_eq!(taskbar_app_opacity(true, false, false, false), 0.55);
+        assert_eq!(taskbar_app_opacity(true, false, false, false), 0.65);
         assert_eq!(taskbar_app_opacity(true, true, false, false), 0.5);
         assert_eq!(taskbar_app_opacity(true, true, false, true), 1.0);
         assert_eq!(taskbar_app_opacity(true, true, true, false), 1.0);
@@ -2161,7 +2266,11 @@ mod tests {
     #[test]
     fn active_bar_replaces_only_the_edge_dot() {
         let tile = app("app", false);
-        let mut settings = Workspaces::default();
+        let mut settings = Workspaces {
+            show_open_indicators: false,
+            open_indicator_style: OpenIndicatorStyle::Corner,
+            ..Workspaces::default()
+        };
         assert_eq!(open_app_dot(&settings, &tile, 0, 0, false), None);
         settings.show_open_indicators = true;
         assert_eq!(
@@ -2206,6 +2315,22 @@ mod tests {
                 closed.windows.clear();
                 assert_eq!(open_app_dot(&settings, &closed, 1, 1, false), None);
             }
+        }
+    }
+
+    #[test]
+    fn shortcuts_follow_pins_then_current_apps_without_duplicates() {
+        let (desktops, pins) = taskbar_fixture();
+        for (current, name) in [(0, "first"), (1, "second")] {
+            assert!(
+                numbered_app(&pins, &desktops, current, 0)
+                    .is_some_and(|(desk, app)| desk == 0 && app.app_id == "pinned")
+            );
+            assert!(
+                numbered_app(&pins, &desktops, current, 1)
+                    .is_some_and(|(desk, app)| desk == current && app.app_id == name)
+            );
+            assert!(numbered_app(&pins, &desktops, current, 2).is_none());
         }
     }
 
