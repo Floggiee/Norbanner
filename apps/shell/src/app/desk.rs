@@ -77,6 +77,7 @@ impl App {
     /// while the desktop is turned off).
     pub(super) fn sync_desks(&mut self) {
         if !self.config.desktop.enabled {
+            crate::desktop::hide_windows_icons(false);
             self.desks.clear();
             self.desk_editing = false;
             self.desk_note = None;
@@ -114,6 +115,8 @@ impl App {
         if self.state.wallpaper.is_none() {
             self.load_backdrop(self.wallpaper_generation);
         }
+        // Norbanner's icons in place of Windows' ones, never both.
+        crate::desktop::hide_windows_icons(!self.desks.is_empty() && self.config.desktop.icons);
         self.request_desk_items();
     }
 
@@ -362,21 +365,39 @@ impl App {
     /// Whether something on a shown layer moves on its own now: a music
     /// widget while a song plays, or a hover or drop effect fading.
     fn desk_moving(&self, now: Instant) -> bool {
-        let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
         let shown = self.desks.iter().any(|d| !d.covered || d.raised());
         if !shown {
             return false;
         }
-        let music = playing
-            && self.config.desktop.widgets.iter().any(|w| {
-                (w.kind == "music"
-                    && matches!(
-                        w.style.as_str(),
-                        "crystal" | "wave" | "vinyl" | "pill" | "spectrum" | "record" | "drip"
-                    ))
-                    || w.kind == "lyrics"
-                    || w.kind == "visualizer"
-            });
+        self.desk_music_moves() || self.desk_moving_else(now)
+    }
+
+    /// Whether something on the desktop moves besides its music widgets.
+    fn desk_moving_else(&self, now: Instant) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(crate::live_wallpaper::Live::moving)
+            || self.desk_effects(now)
+    }
+
+    /// Whether anything but the animated wallpaper moves.
+    fn desk_moves_besides_live(&self, now: Instant) -> bool {
+        self.desk_effects(now) || self.desk_music_moves()
+    }
+
+    /// Whether a music widget moves: one that does, while a song plays.
+    fn desk_music_moves(&self) -> bool {
+        self.state.media.as_ref().is_some_and(|t| t.playing)
+            && self
+                .config
+                .desktop
+                .widgets
+                .iter()
+                .any(|w| (w.kind == "music" && w.style == "drip") || widgets::moves_with_music(w))
+    }
+
+    /// Hovers and drops fading, items dragged, a wallpaper fading in.
+    fn desk_effects(&self, now: Instant) -> bool {
         let fading = self
             .desk_hover
             .as_ref()
@@ -395,64 +416,10 @@ impl App {
             .widgets
             .iter()
             .any(|w| w.kind == "clock" && crate::modules::clocks::flipping(w));
-        let live = self
-            .live
-            .as_ref()
-            .is_some_and(crate::live_wallpaper::Live::moving);
-        music || fading || dragging || draining || flipping || live
-    }
-
-    /// Starts, changes or stops the animated wallpaper to match the
-    /// settings: never while Wallpaper Engine runs (looked at every few
-    /// seconds, or now when `now`), paused while every desktop is covered.
-    pub(super) fn sync_live(&mut self, now: bool) {
-        let path = self.config.desktop.live_wallpaper.clone();
-        if path.is_empty() {
-            if let Some(live) = self.live.take() {
-                live.forget();
-                self.mark_desks_dirty();
-            }
-            return;
-        }
-        let stale = self
-            .live_checked
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5));
-        if now || stale {
-            self.live_checked = Some(Instant::now());
-            let blocked = norbanner_shell::wallpaper::engine_running();
-            if blocked != self.live_blocked {
-                self.live_blocked = blocked;
-                norbanner_shell::log::line(if blocked {
-                    "live wallpaper: Wallpaper Engine runs; it comes first"
-                } else {
-                    "live wallpaper: Wallpaper Engine is gone; playing again"
-                });
-            }
-        }
-        let want = !self.live_blocked && !self.desks.is_empty();
-        let same = self
-            .live
-            .as_ref()
-            .is_some_and(|l| l.path() == std::path::Path::new(&path));
-        if (!want || !same)
-            && let Some(live) = self.live.take()
-        {
-            live.forget();
-            self.mark_desks_dirty();
-        }
-        if want && self.live.is_none() {
-            self.live = crate::live_wallpaper::Live::open(&path, &self.gpu);
-            if self.live.is_none() {
-                // Not playable (moved, deleted): Windows' wallpaper again.
-                self.config.desktop.live_wallpaper.clear();
-                self.save_config(|c| c.desktop.live_wallpaper.clear());
-            }
-            self.mark_desks_dirty();
-        }
-        let covered = self.desks.iter().all(|d| d.covered && !d.raised());
-        if let Some(live) = self.live.as_mut() {
-            live.set_paused(covered);
-        }
+        let wallpaper = self.state.wallpaper_before.is_some();
+        // The drip card, while its shaders are made.
+        let liquid = crate::render::gel::awaited();
+        fading || dragging || draining || flipping || wallpaper || liquid
     }
 
     /// Moves the drip widgets' liquid on: while a song plays it drips and
@@ -516,9 +483,11 @@ impl App {
     /// second, only while something moves).
     pub(super) fn keep_desk_animating(&mut self, now: Instant) {
         let want = self.desk_moving(now);
-        // Beautiful lyrics glide at 60 frames a second; the rest needs 30.
+        // Beautiful lyrics glide at 60 frames a second as a line starts;
+        // the rest needs 30.
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
         let smooth = playing
+            && crate::modules::lyric_fx::gliding(&self.state)
             && self
                 .config
                 .desktop
@@ -535,6 +504,8 @@ impl App {
         } else {
             self.config.appearance.frame_ms(smooth)
         };
+        // Fewer frames while the shell uses too much.
+        let every = crate::pace::frame(every);
         if want == self.desk_anim && (!want || every == self.desk_anim_ms) {
             return;
         }
@@ -560,9 +531,23 @@ impl App {
 
     /// A frame of the desktop's animation: redraw the layers that show.
     pub(super) fn desk_anim_tick(&mut self) {
+        let now = Instant::now();
+        if self
+            .state
+            .wallpaper_before
+            .as_ref()
+            .is_some_and(|(_, _, since)| since.elapsed() >= widgets::WALLPAPER_FADE)
+        {
+            self.drop_old_wallpaper();
+        }
+        // The timer runs faster than a video or a GIF has frames: without a
+        // new one, and with nothing else moving, there is nothing to draw.
+        if self.live.is_some() && !self.advance_live(now) && !self.desk_moves_besides_live(now) {
+            return;
+        }
         for desk in &mut self.desks {
             if !desk.covered || desk.raised() {
-                desk.dirty = true;
+                desk.tick = true;
             }
         }
     }
@@ -629,10 +614,79 @@ impl App {
     }
 
     /// Whether a layer has something to draw now.
+    /// Tells each layer where panels of clear glass are over it.
+    pub(super) fn follow_panels(&mut self) {
+        for desk in &mut self.desks {
+            let under = self
+                .screens
+                .iter()
+                .find(|screen| screen.monitor == desk.monitor)
+                .map(crate::screen::Screen::see_through)
+                .unwrap_or_default();
+            if desk.under_glass != under {
+                desk.under_glass = under;
+                desk.dirty = true;
+            }
+        }
+    }
+
     pub(super) fn desk_wants_frame(&self) -> bool {
         self.desks
             .iter()
-            .any(|d| d.dirty && (!d.covered || d.raised()))
+            .any(|d| (d.dirty || d.tick) && (!d.covered || d.raised()))
+    }
+
+    /// Drops the wallpaper's cut out subject, its copy on the card too.
+    pub(super) fn forget_subject(&mut self) {
+        if let Some((number, _)) = self.state.subject.take() {
+            crate::render::paint::forget_image(crate::modules::clocks::subject_key(number));
+        }
+    }
+
+    /// Looks for what stands out in the wallpaper while a depth clock is on
+    /// the desktop, once for each wallpaper, on a worker.
+    fn keep_subject(&mut self) {
+        let wanted = self.config.desktop.widgets.iter().any(Widget::in_depth)
+            && crate::ui::still_wallpaper(&self.config, &self.state);
+        if !wanted {
+            if self.state.subject.is_some() {
+                self.forget_subject();
+                self.mark_desks_dirty();
+            }
+            return;
+        }
+        let Some((number, image)) = self.state.wallpaper.clone() else {
+            return;
+        };
+        if self.subject_wanted.is_some()
+            || self.state.subject.as_ref().map(|(n, _)| *n) == Some(number)
+        {
+            return;
+        }
+        self.subject_wanted = Some(number);
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let started = std::thread::Builder::new()
+            .name("wallpaper-subject".into())
+            .spawn(move || {
+                // SAFETY: COM and the priority of this worker thread only.
+                unsafe {
+                    use windows::Win32::System::{
+                        Com::{COINIT_MULTITHREADED, CoInitializeEx},
+                        Threading::{
+                            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                        },
+                    };
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                let subject = norbanner_shell::subject::Subject::find(&image);
+                let _ = tx.send(super::Work::Subject(number, subject));
+                super::wake(control);
+            });
+        if started.is_err() {
+            self.subject_wanted = None;
+        }
     }
 
     /// Once a second: what changes with time redraws, the load is sampled
@@ -641,10 +695,22 @@ impl App {
         if self.desks.is_empty() {
             return;
         }
+        // Explorer, restarted, shows its icons again.
+        crate::desktop::hide_windows_icons(self.config.desktop.icons);
         for desk in &mut self.desks {
             desk.check_covered();
         }
-        self.sync_live(false);
+        // Covered, the fade had no frames to end in.
+        if self
+            .state
+            .wallpaper_before
+            .as_ref()
+            .is_some_and(|(_, _, since)| since.elapsed() > widgets::WALLPAPER_FADE * 2)
+        {
+            self.drop_old_wallpaper();
+        }
+        self.sync_live();
+        self.keep_subject();
         if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
             self.request_desk_items();
         }
@@ -702,6 +768,9 @@ impl App {
             screen: 0,
             caret: true,
             focus: self.desk_focus,
+            panel_scroll: self.desk_panel_scroll,
+            list: self.desk_list,
+            list_scroll: self.desk_list_scroll,
         };
         let numbers: Vec<u32> = (0..self.desks.len()).map(|i| self.desk_number(i)).collect();
         let palette = self.theme.palette;
@@ -712,8 +781,22 @@ impl App {
         let drawn: Vec<bool> = self
             .desks
             .iter()
-            .map(|desk| desk.dirty && (!desk.covered || desk.raised()))
+            .map(|desk| (desk.dirty || desk.tick) && (!desk.covered || desk.raised()))
             .collect();
+        if !drawn.contains(&true) {
+            return;
+        }
+        // Where only widgets that follow the music move, only they are
+        // drawn again.
+        let alone = !self.desk_editing
+            && self.live.is_none()
+            && self.desk_note.is_none()
+            && self.desk_band.is_none()
+            && !self.desk_moving_else(now);
+        let mut drawn = drawn;
+        for (i, whole) in drawn.iter_mut().enumerate() {
+            *whole = *whole && !self.draw_moving_widgets(i, alone, now);
+        }
         if !drawn.contains(&true) {
             return;
         }
@@ -754,10 +837,6 @@ impl App {
             .as_ref()
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
-        // The animated wallpaper's newest frame, once for every layer.
-        if let Some(live) = self.live.as_mut() {
-            live.advance(&self.gpu);
-        }
         let live = self.live.as_ref();
         for (i, desk) in self.desks.iter_mut().enumerate() {
             if !drawn[i] {
@@ -777,11 +856,17 @@ impl App {
                 Some((moving, (px - drag.from.0, py - drag.from.1)))
             });
             desk.dirty = false;
+            desk.tick = false;
             let tokens = Tokens::for_scale(&self.config, desk.scale);
             let bounds = desk.bounds();
             let pointer = desk.pointer;
             let pressed = desk.pressed.is_some() || desk.drag.is_some();
             let scale = desk.scale;
+            let under_glass = if desk.raised() {
+                Vec::new()
+            } else {
+                desk.under_glass.clone()
+            };
             let mut hits = Vec::new();
             let mut placed = Vec::new();
             let config = &self.config;
@@ -790,10 +875,19 @@ impl App {
                 screen: numbers[i],
                 ..view
             };
+            let mut glass = crate::ui::glass(config, &palette);
+            if let Some((look, _)) = &mut glass
+                && crate::ui::still_wallpaper(config, state)
+            {
+                let surface = desk.surface();
+                let (w, h) = (surface.width, surface.height);
+                look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
+            }
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
+                p.glass = glass;
                 // The animated wallpaper first, under everything.
                 if let Some(live) = live {
-                    live.paint(p, bounds, now);
+                    live.paint(p, bounds);
                 }
                 let mut ui = Ui {
                     p,
@@ -826,6 +920,17 @@ impl App {
                         palettes: (palette, other, dark),
                     },
                 );
+                // Under a panel's clear glass, the wallpaper alone.
+                for &part in &under_glass {
+                    ui.p.wipe(part);
+                    ui.p.clip(part);
+                    if let Some(live) = live {
+                        live.paint(ui.p, bounds);
+                    } else if config.desktop.wallpaper && !state.engine {
+                        widgets::wallpaper(&mut ui, bounds);
+                    }
+                    ui.p.unclip();
+                }
             });
             desk.icons = icons
                 .iter()
@@ -841,6 +946,78 @@ impl App {
             desk.hits = hits;
             desk.placed = placed;
         }
+    }
+
+    /// Draws again only the widgets of a layer that move with the music.
+    /// `false` when the whole layer has to be drawn: something else changed
+    /// (or moves, when they are not `alone`), or another item sits too
+    /// close to one of them.
+    fn draw_moving_widgets(&mut self, i: usize, alone: bool, now: Instant) -> bool {
+        let config = &self.config;
+        let state = &self.state;
+        let palettes = (
+            self.theme.palette,
+            self.theme_other.palette,
+            self.theme.dark,
+        );
+        let desk = &mut self.desks[i];
+        let bounds = desk.bounds();
+        let scale = desk.scale;
+        let moving = if alone && desk.drag.is_none() && desk.under_glass.is_empty() {
+            let around: Vec<Rect> = desk
+                .icons
+                .iter()
+                .chain(&desk.fences)
+                .map(|(_, r)| *r)
+                .collect();
+            widgets::moving(&config.desktop.widgets, &desk.placed, &around, bounds)
+        } else {
+            Vec::new()
+        };
+        let parts: Vec<windows::Win32::Foundation::RECT> = moving
+            .iter()
+            .map(|(_, _, reach)| widgets::pixels(*reach, scale))
+            .collect();
+        let fresh = desk.dirty;
+        if !desk.surface().in_parts(fresh, &parts) {
+            return false;
+        }
+        desk.tick = false;
+        let tokens = Tokens::for_scale(config, scale);
+        let mut glass = crate::ui::glass(config, &palettes.0);
+        if let Some((look, _)) = &mut glass
+            && crate::ui::still_wallpaper(config, state)
+        {
+            let surface = desk.surface();
+            let (w, h) = (surface.width, surface.height);
+            look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
+        }
+        let pointer = desk.pointer;
+        // What can be pressed on them does not move: the last whole frame's
+        // regions stay.
+        let mut hits = Vec::new();
+        let drawn = self
+            .gpu
+            .frame_parts(desk.surface(), 96.0 * scale, &parts, |p| {
+                p.glass = glass;
+                let mut ui = Ui {
+                    p,
+                    pal: &palettes.0,
+                    t: &tokens,
+                    config,
+                    state,
+                    hits: &mut hits,
+                    pointer,
+                    pressed: false,
+                    now,
+                    layer: palettes.0.surface_container,
+                };
+                widgets::draw_moving(&mut ui, bounds, &config.desktop.widgets, &moving, palettes);
+            });
+        if let Err(error) = drawn {
+            norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
+        }
+        true
     }
 
     /// Follows the pointer over the layers: whether they take the mouse,
@@ -987,6 +1164,9 @@ impl App {
         let Some(mut drag) = self.desks[i].drag else {
             return;
         };
+        if matches!(drag.grab, Grab::Wheel(_) | Grab::Shade(..)) {
+            return self.pick_colour(i, drag, (lx, ly));
+        }
         if !drag.moved {
             let (dx, dy) = (lx - drag.from.0, ly - drag.from.1);
             if dx * dx + dy * dy < 25.0 {
@@ -1023,8 +1203,37 @@ impl App {
                 widget.height =
                     snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
+            Grab::Date => {
+                let x = snap(drag.start.x + dx)
+                    .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
+                let y = snap(drag.start.y + dy)
+                    .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
+                widget.date_x = x / bounds.w;
+                widget.date_y = y / bounds.h;
+            }
+            Grab::DateSize => {
+                // Its corner stays where it is.
+                widget.date_x = drag.start.x / bounds.w;
+                widget.date_y = drag.start.y / bounds.h;
+                widget.date_size = ((drag.start.h + dy) / 1.5).clamp(10.0, 160.0);
+            }
+            Grab::Wheel(_) | Grab::Shade(..) => {}
         }
         self.desks[i].dirty = true;
+    }
+
+    /// What a press at `at` takes hold of on a widget, or on its date when
+    /// `r`, the place pressed, is the date's own.
+    fn grab_at(&self, i: usize, widget: usize, r: Rect, at: (f32, f32)) -> Grab {
+        let whole = self.desks[i].placed.iter().find(|(n, _)| *n == widget);
+        let date = whole.is_some_and(|(_, first)| *first != r);
+        let grip = self.desk_editing && widgets::grip(r).contains(at.0, at.1);
+        match (date, grip) {
+            (false, false) => Grab::Move,
+            (false, true) => Grab::Resize,
+            (true, false) => Grab::Date,
+            (true, true) => Grab::DateSize,
+        }
     }
 
     pub(super) fn desk_mouse_down(&mut self, i: usize, x: i32, y: i32, right: bool) {
@@ -1032,6 +1241,31 @@ impl App {
         self.desks[i].pointer = Some((lx, ly));
         if right {
             return;
+        }
+        // On the inspector's colours: picked from the press on.
+        let colour = self.desks[i]
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(lx, ly) && !matches!(h.kind, HitKind::Scroll(_)))
+            .and_then(|h| match h.kind {
+                HitKind::ColorWheel(widget, value) => Some((widget, Grab::Wheel(value), h.rect)),
+                HitKind::ColorShade(widget, hue, sat) => {
+                    Some((widget, Grab::Shade(hue, sat), h.rect))
+                }
+                _ => None,
+            });
+        if let Some((widget, grab, start)) = colour {
+            let drag = Drag {
+                widget,
+                grab,
+                from: (lx, ly),
+                start,
+                moved: true,
+            };
+            self.desk_list = None;
+            self.desks[i].drag = Some(drag);
+            return self.pick_colour(i, drag, (lx, ly));
         }
         if let Some(action) = self.desk_action_at(i, lx, ly) {
             self.desks[i].pressed = Some(action);
@@ -1046,9 +1280,10 @@ impl App {
                     .find(|(_, r)| r.contains(lx, ly))
                     .copied()
             {
+                let grab = self.grab_at(i, widget, r, (lx, ly));
                 self.desks[i].drag = Some(Drag {
                     widget,
-                    grab: Grab::Move,
+                    grab,
                     from: (lx, ly),
                     start: r,
                     moved: false,
@@ -1065,9 +1300,10 @@ impl App {
                 .find(|(_, r)| r.contains(lx, ly))
                 .copied()
             {
+                let grab = self.grab_at(i, widget, r, (lx, ly));
                 self.desks[i].drag = Some(Drag {
                     widget,
-                    grab: Grab::Move,
+                    grab,
                     from: (lx, ly),
                     start: r,
                     moved: false,
@@ -1097,16 +1333,12 @@ impl App {
             .copied();
         // A press on bare desktop while editing closes the inspector.
         if under.is_none() {
-            self.desk_focus = None;
+            self.focus_widget(None);
             self.desks[i].dirty = true;
         }
         if let Some((widget, r)) = under {
-            self.desk_focus = Some(widget);
-            let grab = if widgets::grip(r).contains(lx, ly) {
-                Grab::Resize
-            } else {
-                Grab::Move
-            };
+            self.focus_widget(Some(widget));
+            let grab = self.grab_at(i, widget, r, (lx, ly));
             self.desks[i].drag = Some(Drag {
                 widget,
                 grab,
@@ -1141,7 +1373,10 @@ impl App {
         self.desks[i].dirty = true;
         if let Some(drag) = self.desks[i].drag.take() {
             if drag.moved {
-                self.settle_widget(i, drag);
+                // (A colour moves nothing, and a date can go anywhere.)
+                if matches!(drag.grab, Grab::Move | Grab::Resize) {
+                    self.settle_widget(i, drag);
+                }
                 self.save_desktop();
                 return;
             }
@@ -1286,6 +1521,12 @@ impl App {
                     .collect(),
             ));
         }
+        if widget.kind == "clock" {
+            entries.push(Entry::Check(5, word("depth").into(), widget.depth));
+            if widget.shows("date") {
+                entries.push(Entry::Check(6, word("date_free").into(), widget.date_free));
+            }
+        }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
                 word("menu_show").into(),
@@ -1338,6 +1579,18 @@ impl App {
                 word("menu_font").into(),
                 crate::icons::SORT_BY_ALPHA,
                 fonts,
+            ));
+        }
+        // Where the playing song's lyrics come from.
+        let playing = self.state.media.as_ref().and_then(super::song_of);
+        if (widget.kind == "lyrics" || (widget.kind == "music" && widget.shows("lyrics")))
+            && let Some(song) = &playing
+            && let Some(sources) = self.lyrics_entries(song)
+        {
+            entries.push(Entry::SubIcon(
+                word("lyrics_source").into(),
+                crate::icons::CHAT,
+                sources,
             ));
         }
         let drip = widget.kind == "music" && widget.style == "drip";
@@ -1422,6 +1675,13 @@ impl App {
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             3 => self.perform(Action::CleanDrip(widget.screen)),
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
+            5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
+            6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
+            n if n >= super::LYRICS_MENU => {
+                if let Some(song) = playing {
+                    self.lyrics_chosen(&song, n);
+                }
+            }
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;
@@ -1530,6 +1790,11 @@ impl App {
                 word("neon_frame").into(),
                 self.config.appearance.neon_frame,
             ),
+            Entry::Check(
+                14,
+                word("liquid_glass").into(),
+                self.config.theme.liquid_glass,
+            ),
             self.organize_entry(),
             Entry::Separator,
             Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
@@ -1606,43 +1871,21 @@ impl App {
                 }
             }
             5 => {
-                let on = !self.config.desktop.icons;
-                self.config.desktop.icons = on;
-                self.save_config(|c| c.desktop.icons = on);
-                self.request_desk_items();
-                self.mark_desks_dirty();
+                self.perform(Action::ToggleDesktopIcons);
             }
             6 => {
-                self.perform(Action::ToggleLauncher);
-                self.launcher.query = format!("{}wallpaper ", self.config.launcher.action_prefix);
-                self.launcher.refresh(&self.state.apps, &self.config);
-                self.mark_all_dirty();
+                self.open_launcher_at("wallpaper ");
             }
             8 => self.perform(Action::OpenSettings),
             9 => self.sync_layouts(),
             10 => self.perform(Action::CleanDrip(number)),
             11 => self.perform(Action::ToggleNeon),
+            14 => self.perform(Action::ToggleLiquidGlass),
             // An animated wallpaper: a GIF or a video, behind everything.
             12 => {
-                let owner = windows::Win32::Foundation::HWND(self.desks[i].id() as *mut _);
-                if let Some(path) = crate::picker::animation(owner, word("live_wallpaper"))
-                    .filter(|p| crate::live_wallpaper::playable(p))
-                {
-                    self.config.desktop.live_wallpaper.clone_from(&path);
-                    self.save_config(|c| c.desktop.live_wallpaper = path);
-                    self.sync_live(true);
-                    if self.live_blocked {
-                        norbanner_shell::log::line(
-                            "live wallpaper: saved; it plays once Wallpaper Engine closes",
-                        );
-                    }
-                }
+                self.pick_live_wallpaper(self.desks[i].hwnd);
             }
-            13 => {
-                self.config.desktop.live_wallpaper.clear();
-                self.save_config(|c| c.desktop.live_wallpaper.clear());
-                self.sync_live(true);
-            }
+            13 => self.stop_live_wallpaper(),
             _ => {}
         }
     }
@@ -1710,12 +1953,63 @@ impl App {
                 widget.width = drag.start.w;
                 widget.height = drag.start.h;
             }
+            _ => {}
         }
         self.desks[i].dirty = true;
     }
 
+    /// The colour under the pointer on the inspector's wheel or slider, on
+    /// the widget at once (saved when let go).
+    fn pick_colour(&mut self, i: usize, drag: Drag, (x, y): (f32, f32)) {
+        use crate::modules::inspector::{shade_colour, wheel_colour};
+        let colour = match drag.grab {
+            Grab::Wheel(value) => wheel_colour(drag.start, x, y, value),
+            Grab::Shade(hue, sat) => shade_colour(drag.start, x, hue, sat),
+            _ => return,
+        };
+        if let Some(w) = self.config.desktop.widgets.get_mut(drag.widget)
+            && w.color != colour
+        {
+            w.color = colour;
+            self.desks[i].dirty = true;
+        }
+    }
+
+    /// Picks the widget the inspector shows, from its top.
+    fn focus_widget(&mut self, index: Option<usize>) {
+        if self.desk_focus != index {
+            self.desk_panel_scroll = 0.0;
+        }
+        self.desk_focus = index;
+        self.desk_list = None;
+    }
+
     pub(super) fn desk_perform(&mut self, action: Desk) {
+        // Any choice closes the open list; scrolling it does not.
+        if !matches!(action, Desk::ScrollList(_)) {
+            self.desk_list = None;
+        }
         match action {
+            Desk::OpenList(list, scroll) => {
+                self.desk_list = Some(list);
+                self.desk_list_scroll = scroll.max(0) as f32;
+            }
+            // Regions, not orders: see `desk_wheel`.
+            Desk::CloseList | Desk::ScrollPanel(_) | Desk::ScrollList(_) => {}
+            Desk::ToggleDate(index) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.date_free = !w.date_free;
+                    self.save_desktop();
+                }
+            }
+            Desk::ToggleDepth(index) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.depth = !w.depth;
+                    self.save_desktop();
+                    // Looked for now, not on the next second.
+                    self.keep_subject();
+                }
+            }
             Desk::Edit(on) => {
                 if !self.config.desktop.enabled {
                     return;
@@ -1801,7 +2095,8 @@ impl App {
                 }
             }
             Desk::Select(index) => {
-                self.desk_focus = index.filter(|&i| i < self.config.desktop.widgets.len());
+                let len = self.config.desktop.widgets.len();
+                self.focus_widget(index.filter(|&i| i < len));
             }
             Desk::SetStyle(index, style) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
@@ -2055,12 +2350,30 @@ impl App {
             .rev()
             .find(|h| h.rect.contains(lx, ly) && matches!(h.kind, HitKind::Scroll(_)))
             .and_then(|h| match &h.kind {
-                HitKind::Scroll(Action::Desk(Desk::ScrollNotes(index, _))) => Some(*index),
+                HitKind::Scroll(Action::Desk(target)) => Some(target.clone()),
                 _ => None,
             });
-        if let Some(index) = target {
-            let step = if delta > 0 { -1 } else { 1 };
-            self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+        // Clamped from where it shows: what can be scrolled may have shrunk.
+        let moved = |at: f32, most: i32| {
+            let most = most as f32;
+            (at.min(most) - delta as f32 / 120.0 * 56.0).clamp(0.0, most)
+        };
+        match target {
+            Some(Desk::ScrollNotes(index, _)) => {
+                let step = if delta > 0 { -1 } else { 1 };
+                self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+            }
+            Some(Desk::ScrollPanel(most)) => {
+                // An open list would be left behind.
+                self.desk_list = None;
+                self.desk_panel_scroll = moved(self.desk_panel_scroll, most);
+                self.desks[i].dirty = true;
+            }
+            Some(Desk::ScrollList(most)) => {
+                self.desk_list_scroll = moved(self.desk_list_scroll, most);
+                self.desks[i].dirty = true;
+            }
+            _ => {}
         }
     }
 

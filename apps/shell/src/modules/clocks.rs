@@ -1,6 +1,7 @@
 //! More looks for the desktop clock: flip cards, neon, the time in words,
 //! rings, LED dots, an orbit, a big gradient, a retro LCD and hollow
-//! outlined numbers. Each draws its date in its own look too.
+//! outlined numbers, or huge ones. Each draws its date in its own look too.
+//! Any of them can have the wallpaper's subject over it.
 
 use std::f32::consts::{PI, TAU};
 
@@ -58,7 +59,7 @@ fn white(a: f32) -> Color {
     Color::rgba(1.0, 1.0, 1.0, a)
 }
 
-fn black(a: f32) -> Color {
+pub fn black(a: f32) -> Color {
     Color::rgba(0.0, 0.0, 0.0, a)
 }
 
@@ -770,9 +771,194 @@ fn outline(ui: &mut Ui, widget: &Widget, r: Rect, _main: Color) {
     }
 }
 
+// ---- liquid --------------------------------------------------------------
+
+/// Numbers made of clear glass: the wallpaper (moving or not) shows through
+/// them, and only their bevel catches the light.
+pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
+    let c = ui.state.clock;
+    let time = time_text(ui, widget, &c);
+    let date = date(ui, widget, "dddd, d MMMM");
+    let date_h = if date.is_some() { r.h * 0.17 } else { 0.0 };
+    let style = |size: f32| {
+        TextStyle::new(size)
+            .weight(850.0)
+            .center()
+            .face(&widget.font)
+    };
+    let (wide, _) = ui.p.measure(&time, style(100.0));
+    let size = ((r.h - date_h) * 0.86).min(r.w * 96.0 / wide.max(1.0));
+    let height = size * 1.15;
+    let at = Rect::new(r.x, r.y + (r.h - date_h - height) / 2.0, r.w, height);
+    // Seen through a lens: slightly larger, about the middle.
+    let (cx, cy) = at.center();
+    let zoom = 1.08;
+    let seen = Rect::new(
+        cx - (cx - bounds.x) * zoom,
+        cy - (cy - bounds.y) * zoom,
+        bounds.w * zoom,
+        bounds.h * zoom,
+    );
+    let wall = crate::ui::still_wallpaper(ui.config, ui.state)
+        .then(|| ui.state.wallpaper.clone())
+        .flatten();
+    let wall = wall.as_ref().map(|(number, image)| {
+        let key = crate::state::image_key(&format!("desk-wallpaper:{number}"));
+        (key, &**image, seen)
+    });
+    ui.p.text_glass(&time, at, style(size), size, wall);
+    if let Some(date) = date {
+        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
+        let style = TextStyle::new(date_h * 0.62).weight(700.0).center();
+        ui.p.text(&date, at.offset(0.0, 1.5), style, black(0.4));
+        ui.p.text(&date, at, style, white(0.92));
+    }
+}
+
+// ---- depth ---------------------------------------------------------------
+
+/// The cut out subject of the wallpaper with this number, in the pictures'
+/// cache.
+pub fn subject_key(number: u32) -> u64 {
+    crate::state::image_key(&format!("desk-subject:{number}"))
+}
+
+/// Big numbers on the wallpaper, behind what stands out in it: whoever is
+/// in the picture covers part of the time, as on a phone's lock screen.
+pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
+    let c = ui.state.clock;
+    let time = time_text(ui, widget, &c);
+    let date = date(ui, widget, "dddd, d MMMM");
+    let date_h = if date.is_some() { r.h * 0.14 } else { 0.0 };
+    // As large as the place lets it, whatever the font's width.
+    let style = |size: f32| {
+        TextStyle::new(size)
+            .weight(900.0)
+            .center()
+            .face(&widget.font)
+    };
+    let (wide, _) = ui.p.measure(&time, style(100.0));
+    let size = ((r.h - date_h) * 0.95).min(r.w * 97.0 / wide.max(1.0));
+    let style = style(size);
+    let height = size * 1.1;
+    let top = r.y + (r.h - date_h - height) / 2.0;
+    let digits = Rect::new(r.x, top + date_h, r.w, height);
+    ui.p.text_gradient(&time, digits, style, ink, ink.with_alpha(0.82));
+    // The date stays in front, where it reads.
+    if let Some(date) = date {
+        let at = Rect::new(r.x, top, r.w, date_h);
+        let style = TextStyle::new(date_h * 0.62).weight(700.0).center();
+        let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
+        ui.p.text(&date, shade, style, black(0.35));
+        ui.p.text(&date, at, style, ink);
+    }
+    digits
+}
+
+/// The date of a clock (which is at `r`) on its own: where it goes within
+/// `safe`, and what it says.
+fn free_date(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> (Rect, String) {
+    let text = date(ui, widget, "dddd, d MMMM").unwrap_or_default();
+    let size = widget.date_size;
+    let style = TextStyle::new(size).weight(700.0);
+    let w = (ui.p.measure(&text, style).0 + size).min(safe.w);
+    let h = size * 1.5;
+    let (x, y) = if widget.date_x < 0.0 || widget.date_y < 0.0 {
+        (r.center().0 - w / 2.0, r.bottom() + 4.0)
+    } else {
+        (
+            bounds.x + widget.date_x * bounds.w,
+            bounds.y + widget.date_y * bounds.h,
+        )
+    };
+    let place = Rect::new(
+        x.clamp(safe.x, (safe.right() - w).max(safe.x)),
+        y.clamp(safe.y, (safe.bottom() - h).max(safe.y)),
+        w,
+        h,
+    );
+    (place, text)
+}
+
+/// Draws a clock's date on its own, always in front. Returns where it went.
+pub fn draw_free_date(
+    ui: &mut Ui,
+    widget: &Widget,
+    r: Rect,
+    bounds: Rect,
+    safe: Rect,
+    ink: Color,
+) -> Rect {
+    let (at, text) = free_date(ui, widget, r, bounds, safe);
+    let style = TextStyle::new(widget.date_size).weight(700.0).center();
+    let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
+    ui.p.text(&text, shade, style, black(0.35));
+    ui.p.text(&text, at, style, ink);
+    at
+}
+
+/// Why a clock at `r` with its depth on shows none, as a word's key.
+pub fn depth_note(ui: &Ui, r: Rect, bounds: Rect) -> Option<&'static str> {
+    if !crate::ui::still_wallpaper(ui.config, ui.state) {
+        return Some("depth_moving");
+    }
+    let Some((number, _)) = &ui.state.wallpaper else {
+        return Some("depth_missing");
+    };
+    match &ui.state.subject {
+        Some((of, Some(subject))) if of == number => {
+            (!subject_under(subject, r, bounds)).then_some("depth_apart")
+        }
+        Some((of, None)) if of == number => Some("depth_none"),
+        _ => Some("depth_wait"),
+    }
+}
+
+/// Whether any of `subject`, its picture laid over `bounds`, falls in `r`.
+fn subject_under(subject: &norbanner_shell::subject::Subject, r: Rect, bounds: Rect) -> bool {
+    const LOOKS: usize = 24;
+    let (iw, ih) = (subject.width as f32, subject.height as f32);
+    let scale = (bounds.w / iw).max(bounds.h / ih);
+    let ox = bounds.x + (bounds.w - iw * scale) / 2.0;
+    let oy = bounds.y + (bounds.h - ih * scale) / 2.0;
+    (0..LOOKS * LOOKS).any(|n| {
+        let along = |n: usize| (n as f32 + 0.5) / LOOKS as f32;
+        let x = (r.x + r.w * along(n % LOOKS) - ox) / scale;
+        let y = (r.y + r.h * along(n / LOOKS) - oy) / scale;
+        (0.0..iw).contains(&x) && (0.0..ih).contains(&y) && subject.is_at(x as usize, y as usize)
+    })
+}
+
+/// The wallpaper's subject again over `r`, exactly where the wallpaper (over
+/// `bounds`) has it: what was drawn there ends up behind it.
+pub fn subject_over(ui: &mut Ui, r: Rect, bounds: Rect) {
+    if let (Some((of, Some(subject))), Some((number, wall))) =
+        (&ui.state.subject, &ui.state.wallpaper)
+        && of == number
+    {
+        ui.p.image_window_of(
+            subject_key(*number),
+            (subject.width, subject.height),
+            || subject.cut_out(wall),
+            bounds,
+            r,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_subject_is_found_where_it_shows() {
+        // On the right half of a picture as wide as the screen's half.
+        let subject = norbanner_shell::subject::Subject::from_shape(10, 10, |x, _| x > 0.5);
+        let bounds = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let under = |x| subject_under(&subject, Rect::new(x, 20.0, 60.0, 40.0), bounds);
+        assert!(!under(10.0));
+        assert!(under(120.0));
+    }
 
     /// The phrase the lit letters spell, word by word.
     fn phrase(grid: &[&str; 10], lit: &[(usize, usize, usize)]) -> String {

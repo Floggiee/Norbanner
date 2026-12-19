@@ -26,7 +26,7 @@ export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
-  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number;
+  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; dateFree?: boolean; dateX?: number; dateY?: number; dateSize?: number; drip?: string; note?: number;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -55,7 +55,15 @@ export interface Config {
     performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
-  theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };
+  theme: {
+    source: SchemeSource; sourceColor: string; mode: Mode; variant: string;
+    /** The whole shell as clear glass, and how much it is tinted (0-1). */
+    liquidGlass?: boolean; glassTint?: number;
+    /** The glass around the windows: blurred, only its edge, or with the bar as a pane like the menus. */
+    glassFrame?: "soft" | "clear" | "pane";
+    /** How much shows through the bar and the frame (0-1). */
+    frameTransparency?: number;
+  };
   general: {
     language: Language;
     replaceTaskbar: boolean;
@@ -114,16 +122,19 @@ export interface Config {
     performanceStyle?: "rings" | "tiles" | "caelestia";
   };
   launcher: {
-    enabled: boolean; showOnHover: boolean; dragThreshold: number; maxShown: number;
+    enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
     design: LauncherDesign;
+    maxShown: number;
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
     galleryStyle: "cinematic" | "minimal" | "neon";
     galleryAnimation: boolean;
     showCategories: boolean;
     /** Apps pinned to the launcher's home screen, in display order. */
     pins?: string[];
+    /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
+    shortcuts?: Record<string, string>;
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -132,6 +143,8 @@ export interface Config {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
     /** Each app's volume beside the main one. */
     enableMixer?: boolean;
+    /** Where along the edge the sliders come out. */
+    position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
   services: {
@@ -154,6 +167,12 @@ export interface Config {
     hoverEffect?: HoverEffect;
     /** Folders in the theme's colours instead of Windows' yellow. */
     themedFolders?: boolean;
+    /** Themed folders as clear glass over the blurred wallpaper. */
+    glassFolders?: boolean;
+    /** Show the files and shortcuts of the Desktop folder. */
+    icons?: boolean;
+    /** The GIF or video that plays as the wallpaper; empty for none. */
+    liveWallpaper?: string;
     arrange?: "free" | "categories";
     widgets?: DeskWidget[];
     themes?: DeskTheme[];
@@ -183,11 +202,19 @@ export const getBarPins = () => invoke<BarPin[]>("get_bar_pins");
 export const getLauncherPins = () => invoke<BarPin[]>("get_launcher_pins");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
-export const schemePreview = (theme: Config["theme"]) => invoke<Palette>("scheme_preview", { theme });
+/** `live`: the animated wallpaper, whose colours count while it plays. */
+export const schemePreview = (theme: Config["theme"], live: string) => invoke<Palette>("scheme_preview", { theme, live });
 /** Windows' open dialog for an image; the path, or null when cancelled. */
 export const pickLogo = (filter: string) => invoke<string | null>("pick_logo", { filter });
-/** The same dialog, for a wallpaper. */
-export const pickImage = pickLogo;
+/** A picture, GIF or video for the wallpaper, and whether it moves (the shell
+ * plays those; Windows shows the others). */
+export const pickWallpaper = (filter: string) => invoke<{ path: string; moves: boolean } | null>("pick_wallpaper", { filter });
+export const pickAnimation = (filter: string) => invoke<string | null>("pick_animation", { filter });
+export const pickFolder = () => invoke<string | null>("pick_folder");
+/** The folder `>wallpaper` lists: the chosen one, one that is gone, or the
+ * user's pictures while none is chosen. */
+export interface WallpaperFolder { kind: "chosen" | "missing" | "pictures"; path: string; count: number }
+export const wallpaperFolder = (configured: string) => invoke<WallpaperFolder>("wallpaper_folder", { configured });
 /** Sets an image file from the computer as the wallpaper. */
 export const applyWallpaperFile = async (path: string) => {
   await invoke<void>("apply_wallpaper_file", { path });

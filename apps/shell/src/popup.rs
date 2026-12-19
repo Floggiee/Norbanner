@@ -22,25 +22,24 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
-                GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+                GetCapture, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
+                VK_RIGHT, VK_SPACE, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetForegroundWindow, IDC_ARROW, LWA_ALPHA, LoadCursorW, MSG,
                 MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW,
-                SW_SHOWNOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes, ShowWindow,
-                TranslateMessage, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-                WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
-                WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow, TranslateMessage,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT,
+                WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
     core::w,
 };
 
-use crate::render::{Gpu, Surface, paint::TextStyle};
+use crate::render::{Gpu, Liquid, Picture, Surface, paint::TextStyle};
 
 /// One line of a menu.
 #[derive(Clone, Default)]
@@ -99,6 +98,10 @@ const SUBMENU_DELAY: Duration = Duration::from_millis(180);
 struct Level {
     hwnd: HWND,
     surface: Surface,
+    /// What was behind the menu as it opened, for liquid glass.
+    behind: Option<Picture>,
+    /// The glass's veil where that shows live instead.
+    veil: f32,
     items: Vec<Node>,
     /// The menu's card on screen, in physical pixels (the window adds the
     /// shadow around it).
@@ -150,6 +153,10 @@ fn register() {
 #[derive(Clone, Copy)]
 pub struct Look {
     pub palette: Palette,
+    /// The liquid glass theme's tint and colour, while it is on.
+    pub glass: Option<(f32, norbanner_theme::Color)>,
+    /// The desktop moves: the glass shows it live, not a still picture.
+    pub moving: bool,
 }
 
 /// Shows `items` at the screen point (`x`, `y`) and waits: the chosen
@@ -172,15 +179,14 @@ pub fn run(
         pending: None,
     };
     menu.open(items, POINT { x, y }, None)?;
-    // The first level takes the keyboard; the mouse goes to it wherever it
-    // is, so a click elsewhere closes the menu.
-    // SAFETY: Our own windows.
-    unsafe {
-        let root = menu.levels[0].hwnd;
-        let _ = SetForegroundWindow(root);
-        let _ = SetFocus(Some(root));
-        SetCapture(root);
-    }
+    // The first level takes the keyboard (borrowing the front app's input,
+    // as Windows may refuse a plain request and the menu would close at
+    // once); the mouse goes to it wherever it is, so a click elsewhere
+    // closes the menu.
+    let root = menu.levels[0].hwnd;
+    crate::app::take_focus(root);
+    // SAFETY: Our own window.
+    unsafe { SetCapture(root) };
     let result = menu.pump(owner, fill);
     // SAFETY: Releases the capture taken above.
     unsafe {
@@ -285,9 +291,22 @@ impl Menu<'_> {
                 return None;
             }
         };
+        let live = crate::ui::live_veil(self.look.moving, card);
+        let behind = self.look.glass.filter(|_| live.is_none()).and_then(|_| {
+            let image = norbanner_shell::wallpaper::snapshot(RECT {
+                left: left - margin,
+                top: top - margin,
+                right: left - margin + ww,
+                bottom: top - margin + wh,
+            })?;
+            self.gpu.picture(&image, image.width, image.height)
+        });
         let mut level = Level {
             hwnd,
             surface,
+            behind,
+            // Icons may be under it: always the stronger one.
+            veil: live.map_or(0.0, |_| crate::ui::VEIL_APP),
             items,
             card,
             scale,
@@ -362,25 +381,37 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
     let shift = (1.0 - ease) * -6.0;
     let items = level.items.clone();
     let hover = level.hover;
+    let glass = look.glass.map(|(tint, colour)| {
+        let look = Liquid {
+            wallpaper: None,
+            behind: level.behind.clone(),
+            veil: level.veil,
+            ..crate::ui::liquid(tint, colour)
+        };
+        (look, colour)
+    });
     let _ = gpu.frame_clear(&mut level.surface, 96.0 * s, |p| {
+        p.glass = glass;
         p.faded(ease, |p| {
             let card = Rect::new(card.x, card.y + shift, card.w, card.h);
-            p.glow(card, RADIUS, pal.shadow.with_alpha(0.55), SHADOW * 0.9);
-            p.rect(card, RADIUS, pal.surface_container.with_alpha(0.98));
-            // A hairline edge, lighter at the top: depth on dark themes.
-            p.rect_vgradient(
-                card,
-                RADIUS,
-                pal.on_surface.with_alpha(0.07),
-                pal.on_surface.with_alpha(0.0),
-            );
+            if !p.lens(card, RADIUS) {
+                p.glow(card, RADIUS, pal.shadow.with_alpha(0.55), SHADOW * 0.9);
+                p.rect(card, RADIUS, pal.surface_container.fade(0.98));
+                // A hairline edge, lighter at the top: depth on dark themes.
+                p.rect_vgradient(
+                    card,
+                    RADIUS,
+                    pal.on_surface.with_alpha(0.07),
+                    pal.on_surface.with_alpha(0.0),
+                );
+            }
             let mut y = card.y + PAD;
             for (i, item) in items.iter().enumerate() {
                 if item.separator {
                     p.rect(
                         Rect::new(card.x + 14.0, y + GAP / 2.0 - 0.5, card.w - 28.0, 1.0),
                         0.5,
-                        pal.outline_variant.with_alpha(0.7),
+                        pal.outline_variant.fade(0.7),
                     );
                     y += GAP;
                     continue;

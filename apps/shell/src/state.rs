@@ -9,7 +9,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use norbanner_shell::{
@@ -206,6 +206,14 @@ pub struct LauncherLogo {
     pub custom: bool,
 }
 
+/// The control centre's timer, running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Countdown {
+    pub ends: Instant,
+    /// How long it was asked for, with the minutes added since.
+    pub total: Duration,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -219,6 +227,9 @@ pub struct SystemState {
     /// The charger was just plugged in (`true`) or out, and when: the
     /// battery's short animation and notice. Only real changes set it.
     pub plug: Option<(bool, Instant)>,
+    pub timer: Option<Countdown>,
+    /// The timer ended: when, and how many minutes it was.
+    pub timer_done: Option<(Instant, u64)>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
@@ -229,6 +240,8 @@ pub struct SystemState {
     pub desktop_apps: Vec<Vec<DesktopApp>>,
     /// Pinned apps stay in this order rather than moving between desktops.
     pub pinned_apps: Vec<PinnedApp>,
+    /// The Windows key is held: the bar's apps show their numbers.
+    pub app_numbers: bool,
     pub active: Option<ActiveWindow>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.
@@ -244,6 +257,8 @@ pub struct SystemState {
     pub drip: crate::modules::drip::Liquid,
     /// Every kept note, also those no widget shows.
     pub notes: crate::notes::Notes,
+    /// The files kept at hand in the dashboard.
+    pub shelf: crate::shelf::Shelf,
     /// The intro or the Game Over, while one fills the screens.
     pub overlay: Option<crate::modules::overlay::Overlay>,
     /// The Wi-Fi panel.
@@ -265,6 +280,11 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// The one it took the place of, while it fades in over it.
+    pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
+    /// What stands out in that wallpaper, for the depth clock, with the
+    /// wallpaper's number; none when nothing does.
+    pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,
@@ -284,9 +304,14 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
-    /// Wallpaper Engine runs: its (moving) wallpaper has priority and shows
+    /// Wallpaper Engine shows one: its (moving) wallpaper has priority and shows
     /// through Norbanner's desktop.
     pub engine: bool,
+    /// The animated wallpaper (a GIF, a video) has a frame on the desktop:
+    /// the still one is not drawn under it.
+    pub live: bool,
+    /// What was just done, or why it could not be.
+    pub notice: Option<crate::modules::notice::Notice>,
     /// How that update is going.
     pub update_status: crate::modules::update::UpdateStatus,
 }

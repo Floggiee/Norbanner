@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -180,8 +180,8 @@ pub enum WorkspaceIndicatorScope {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenIndicatorStyle {
-    #[default]
     Corner,
+    #[default]
     Edge,
 }
 
@@ -212,6 +212,18 @@ section!(
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
         variant: String = "tonalSpot".into(),
+        /// Liquid glass: the whole shell as clear glass that bends what is
+        /// behind it, over the light or the dark mode.
+        liquid_glass: bool = false,
+        /// How much the glass is coloured, so words on it read: 0 is clear.
+        glass_tint: f32 = 0.22,
+        /// The glass around the windows: "soft" (it blurs and bends what is
+        /// behind), "clear" (only its edge shows) or "pane" (clear, with the
+        /// bar and its groups as panes of the menus' glass).
+        glass_frame: String = "soft".into(),
+        /// How much shows through the glass of the bar and the frame: 1 is
+        /// all of it, 0 the theme's solid colour.
+        frame_transparency: f32 = 1.0,
     }
 );
 
@@ -305,7 +317,7 @@ section!(Workspaces {
     switch_animation: bool = true,
     windows_switch_animation: bool = true,
     dim_inactive_apps: bool = true,
-    show_open_indicators: bool = false,
+    show_open_indicators: bool = true,
     open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
     open_indicator_style: OpenIndicatorStyle = OpenIndicatorStyle::default(),
     theme_active_indicator: bool = true,
@@ -378,16 +390,18 @@ section!(
             ("weather", false),
             ("clock", true),
             ("statusIcons", true),
-            ("power", false),
+            // The user's picture: the control centre comes out of it.
+            ("power", true),
         ]),
         status_icons: Vec<Entry> = entries(&[
-            ("lockStatus", true),
+            // Only the battery: the rest is in the control centre.
+            ("lockStatus", false),
             ("audio", false),
             ("microphone", false),
             // Only shows with two or more keyboard layouts installed.
             ("kbLayout", true),
-            ("network", true),
-            ("bluetooth", true),
+            ("network", false),
+            ("bluetooth", false),
             ("battery", true),
             ("notifications", true),
         ]),
@@ -426,7 +440,7 @@ section!(
         /// Refresh interval of the resource meters, in milliseconds.
         resource_update_interval: u32 = 1000,
         /// A small island at the top shows the playing song's synced lyrics.
-        /// Off by default: it looks the song up on lrclib.net, then on
+        /// Off by default: it looks the song up on lrclib.net and on
         /// Better Lyrics (Unison and its API).
         lyrics: bool = false,
         /// How the lyrics move: `sweep` (colour fills word by word), `word`
@@ -457,6 +471,10 @@ section!(
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
+        /// Shortcuts that run a launcher command from anywhere: the
+        /// command's id (`wallpaper`, `neon`…) and its keys
+        /// (`ctrl+shift+w`).
+        shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -483,11 +501,15 @@ section!(
         enable_microphone: bool = false,
         /// Each app's volume beside the main one, as Windows' mixer.
         enable_mixer: bool = true,
+        /// Where along the edge they come out, and so where resting the
+        /// pointer opens them: `top`, `center` or `bottom`.
+        position: String = "center".into(),
     }
 );
 
 section!(
-    /// Lock, sign out, shut down, hibernate and restart on the right edge.
+    /// The control centre beside the user's picture: Wi-Fi, music, sliders,
+    /// tiles, the timer and the session buttons.
     Session {
         enabled: bool = true,
         drag_threshold: f32 = 30.0,
@@ -552,6 +574,16 @@ section!(
         /// How fast a `drip` music widget drips and fills the desktop:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
+        /// A clock behind what stands out in the wallpaper.
+        depth: bool = false,
+        /// A clock's date apart from it, to be moved on its own.
+        date_free: bool = false,
+        /// Where that date is (top-left corner, as a fraction of the
+        /// screen); below 0, under the clock.
+        date_x: f32 = -1.0,
+        date_y: f32 = -1.0,
+        /// The size of its letters, in logical pixels.
+        date_size: f32 = 22.0,
     }
 );
 
@@ -634,7 +666,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "clock",
         &[
             "digital", "analog", "stacked", "flip", "neon", "words", "rings", "dots", "orbit",
-            "gradient", "lcd", "outline",
+            "gradient", "lcd", "outline", "huge", "liquid",
         ],
     ),
     (
@@ -684,6 +716,18 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
 ];
 
 impl Widget {
+    /// Whether it goes behind the wallpaper's subject.
+    #[must_use]
+    pub fn in_depth(&self) -> bool {
+        self.depth && self.kind == "clock"
+    }
+
+    /// Whether its date goes on its own.
+    #[must_use]
+    pub fn free_date(&self) -> bool {
+        self.date_free && self.kind == "clock" && self.shows("date")
+    }
+
     /// Whether it shows `part` (its own choice, or the kind's default).
     #[must_use]
     pub fn shows(&self, part: &str) -> bool {
@@ -779,6 +823,8 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "gradient") => (380.0, 190.0),
         ("clock", "lcd") => (340.0, 150.0),
         ("clock", "outline") => (380.0, 190.0),
+        ("clock", "huge") => (680.0, 300.0),
+        ("clock", "liquid") => (460.0, 220.0),
         ("clock", _) => (340.0, 160.0),
         ("music", "wave") => (420.0, 180.0),
         ("music", "vinyl") => (480.0, 200.0),
@@ -787,7 +833,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("music", "spectrum") => (420.0, 170.0),
         ("music", "record") => (480.0, 200.0),
         ("music", "front") => (260.0, 380.0),
-        ("music", "drip") => (300.0, 470.0),
+        ("music", "drip") => (300.0, 540.0),
         ("music", _) => (380.0, 180.0),
         ("lyrics", "lines") => (480.0, 180.0),
         ("lyrics", "beautiful") => (520.0, 320.0),
@@ -874,6 +920,9 @@ section!(
         hover_effect: String = "lift".into(),
         /// Folders drawn in the theme's colours instead of Windows' yellow.
         themed_folders: bool = true,
+        /// Those folders as panes of glass: the wallpaper, blurred, shows
+        /// through them.
+        glass_folders: bool = true,
         /// Where each desktop item sits: its id (path, lowercase) and its
         /// cell (column, row). Unknown items fill the first free cells; at
         /// first the layout comes from Windows' desktop.
@@ -1060,13 +1109,61 @@ impl Config {
                 ),
             }
         }
-        self.launcher.max_shown = self.launcher.max_shown.clamp(1, 20);
+        self.launcher.max_shown = self.launcher.max_shown.clamp(3, 12);
+        if self.launcher.action_prefix.trim().is_empty() {
+            self.launcher.action_prefix = ">".into();
+        }
+        // Settings clears a shortcut by leaving it empty.
+        self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
+            .into_iter()
+            .map(|(id, keys)| (id.trim().to_lowercase(), keys.trim().to_lowercase()))
+            .filter(|(id, keys)| !id.is_empty() && !keys.is_empty())
+            .collect();
+        // Version 4: the control centre, beside the user's picture, took over
+        // what the status icons did: the battery, keyboard layout and
+        // notification drawer still have their own controls.
+        if self.version < 4 && self.session.enabled {
+            for entry in &mut self.bar.status_icons {
+                if !matches!(entry.id.as_str(), "battery" | "kbLayout" | "notifications") {
+                    entry.enabled = false;
+                }
+            }
+            match self.bar.entries.iter_mut().find(|e| e.id == "power") {
+                Some(entry) => entry.enabled = true,
+                None => self.bar.entries.push(Entry {
+                    id: "power".to_string(),
+                    enabled: true,
+                }),
+            }
+        }
+        // 0.1.96 had depth as a style of its own, always without a card and
+        // white unless given a colour.
+        let desktop = &mut self.desktop;
+        for w in desktop
+            .widgets
+            .iter_mut()
+            .chain(desktop.layouts.values_mut().flatten())
+            .chain(desktop.themes.iter_mut().flat_map(|t| &mut t.widgets))
+        {
+            w.date_size = w.date_size.clamp(10.0, 160.0);
+            if w.kind == "clock" && w.style == "depth" {
+                w.style = "huge".into();
+                w.depth = true;
+                w.background = "none".into();
+                if parse_hex(&w.color).is_none() {
+                    w.color = "#ffffff".into();
+                }
+            }
+        }
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         if !matches!(
             self.dashboard.lyrics_animation.as_str(),
             "beautiful" | "sweep" | "word" | "line" | "fade"
         ) {
             self.dashboard.lyrics_animation = "sweep".into();
+        }
+        if !matches!(self.osd.position.as_str(), "top" | "center" | "bottom") {
+            self.osd.position = "center".into();
         }
         if !matches!(self.dashboard.media_style.as_str(), "front" | "classic") {
             self.dashboard.media_style = "front".into();
@@ -1264,6 +1361,17 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn shortcuts_are_tidied_and_empty_ones_dropped() {
+        let mut config = Config::default();
+        for (id, keys) in [(" Wallpaper", "Ctrl+Shift+W "), ("next", ""), ("", "f8")] {
+            config.launcher.shortcuts.insert(id.into(), keys.into());
+        }
+        let shortcuts = config.sanitized().launcher.shortcuts;
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts["wallpaper"], "ctrl+shift+w");
+    }
+
+    #[test]
     fn apps_and_name_swap_both_ways() {
         let mut entries = super::Bar::default().entries;
         let ids = |e: &[super::Entry]| e.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
@@ -1280,6 +1388,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_depth_style_becomes_the_switch() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"desktop":{"widgets":[{"kind":"clock","style":"depth","width":500}],
+                "layouts":{"1x1":[{"kind":"clock","style":"depth"}]}}}"#,
+        )?;
+        let config = config.sanitized();
+        for w in [
+            &config.desktop.widgets[0],
+            &config.desktop.layouts["1x1"][0],
+        ] {
+            assert!(w.in_depth());
+            assert_eq!((w.style.as_str(), w.background.as_str()), ("huge", "none"));
+        }
+        assert_eq!(config.desktop.widgets[0].width, 500.0);
+        Ok(())
+    }
 
     #[test]
     fn every_style_is_designed_at_least_at_its_minimum() {
@@ -1324,10 +1450,10 @@ mod tests {
         );
         assert!(config.bar.workspaces.switch_animation);
         assert!(config.bar.workspaces.dim_inactive_apps);
-        assert!(!config.bar.workspaces.show_open_indicators);
+        assert!(config.bar.workspaces.show_open_indicators);
         assert_eq!(
             config.bar.workspaces.open_indicator_style,
-            OpenIndicatorStyle::Corner
+            OpenIndicatorStyle::Edge
         );
         assert!(config.bar.workspaces.theme_active_indicator);
         assert!(config.bar.workspaces.theme_open_indicators);
@@ -1532,6 +1658,41 @@ mod tests {
         assert_eq!(config.version, CURRENT_VERSION);
         // Turned off by the user since: it stays off.
         assert!(!off(CURRENT_VERSION).keyboard_switcher());
+    }
+
+    #[test]
+    fn the_control_centre_takes_the_status_icons_once() {
+        let saved = |version, session: bool| {
+            let mut config = Config {
+                version,
+                ..Config::default()
+            };
+            config.session.enabled = session;
+            for entry in &mut config.bar.status_icons {
+                entry.enabled = true;
+            }
+            for entry in &mut config.bar.entries {
+                entry.enabled = entry.id != "power";
+            }
+            config.sanitized()
+        };
+        let on = |config: &Config| {
+            let icons = config.bar.status_icons.iter().filter(|e| e.enabled);
+            icons.map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        let power = |config: &Config| {
+            let mut entries = config.bar.entries.iter();
+            entries.any(|e| e.id == "power" && e.enabled)
+        };
+        let config = saved(3, true);
+        assert_eq!(on(&config), ["kbLayout", "battery", "notifications"]);
+        assert!(power(&config));
+        // Brought back by the user since: they stay. And without the control
+        // centre they are the only way to the Wi-Fi.
+        assert_eq!(on(&saved(CURRENT_VERSION, true)).len(), 8);
+        let without = saved(3, false);
+        assert_eq!(on(&without).len(), 8);
+        assert!(!power(&without));
     }
 
     #[test]

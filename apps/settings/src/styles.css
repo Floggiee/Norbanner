@@ -63,7 +63,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 /* ---- Window ---------------------------------------------------------- */
 .app {
   display: grid;
-  grid-template-columns: clamp(196px, 23vw, 244px) 1fr;
+  grid-template-columns: clamp(214px, 23vw, 244px) 1fr;
   height: 100%;
   color: var(--m3-on-surface);
   background:
@@ -80,8 +80,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 
 /* ---- Navigation pane ------------------------------------------------- */
 .nav {
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 18px 12px 14px;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 16px 12px 12px;
+  overflow: hidden auto; scrollbar-width: none;
   background: linear-gradient(180deg,
     color-mix(in srgb, var(--m3-surface-container-low) 94%, transparent),
     color-mix(in srgb, var(--m3-surface-container) 92%, transparent));
@@ -90,7 +91,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   box-shadow: 22px 0 50px -34px rgba(0, 0, 0, 0.85);
   backdrop-filter: blur(18px);
 }
-.nav-header { display: flex; align-items: center; gap: 11px; padding: 4px 8px 18px; min-width: 0; }
+.nav-header { display: flex; align-items: center; gap: 11px; padding: 2px 8px 12px; min-width: 0; }
 .nav-logo { width: 38px; height: 38px; flex: none; object-fit: contain; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35)); }
 .nav-titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .nav-title, .nav-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -98,13 +99,14 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .nav-subtitle { font-size: 11.5px; color: var(--m3-on-surface-variant); }
 .nav-item {
   position: relative;
-  display: flex; align-items: center; gap: 12px;
-  height: 44px; padding: 0 13px; flex: none;
+  display: flex; align-items: center; gap: 10px;
+  height: 39px; padding: 0 10px 0 12px; flex: none;
   border-radius: 14px;
   color: var(--m3-on-surface-variant);
-  font-weight: 500; font-size: 13.5px;
+  font-weight: 500; font-size: 13.5px; text-align: left; white-space: nowrap;
   transition: background-color 200ms, color 200ms, transform 200ms, border-radius 300ms cubic-bezier(0.38, 1.21, 0.22, 1);
 }
+.nav-item > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .nav-item .nav-icon { opacity: 0.78; transition: opacity 200ms, color 200ms, transform 200ms; }
 .nav-item:hover { background: color-mix(in srgb, var(--m3-on-surface) 7%, transparent); color: var(--m3-on-surface); transform: translateX(2px); }
 .nav-item:hover .nav-icon { opacity: 1; }
@@ -118,13 +120,13 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 .nav-item[aria-current="page"] .nav-icon { opacity: 1; color: var(--m3-primary); }
 .nav-item[aria-current="page"]::after {
-  content: ""; width: 6px; height: 6px; border-radius: 50%; margin-left: auto;
+  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; margin-left: auto;
   background: var(--m3-primary); box-shadow: 0 0 12px var(--m3-primary);
 }
 .nav-icon { width: 21px; height: 21px; flex: none; }
 .nav-foot {
   display: flex; align-items: center; gap: 8px; margin-top: auto;
-  padding: 16px 12px 4px; font-size: 11px; color: var(--m3-outline);
+  padding: 10px 12px 2px; font-size: 11px; color: var(--m3-outline);
   letter-spacing: 0.01em;
 }
 .nav-foot-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--m3-primary); box-shadow: 0 0 9px var(--m3-primary); }
@@ -133,15 +135,15 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .content { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .content-header {
   position: relative; z-index: 10;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+  display: flex; align-items: center; gap: 16px;
   padding: 18px 20px 12px 28px;
 }
-.header-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.header-title { display: flex; flex-direction: column; gap: 2px; flex: none; max-width: calc(100% - 237px); }
 .header-eyebrow {
   font-size: 10.5px; font-weight: 650; letter-spacing: 0.16em; text-transform: uppercase;
   color: var(--m3-primary); opacity: 0.85;
 }
-.content-header h1 { margin: 0; font-size: 27px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; }
+.content-header h1 { margin: 0; font-size: 27px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .window-buttons { display: flex; gap: 4px; flex: none; }
 .window-buttons button {
   width: 36px; height: 36px; border-radius: 999px; color: var(--m3-on-surface-variant);
@@ -170,7 +172,7 @@ page::before {
 }
 
 /* ---- Search ---------------------------------------------------------- */
-.header-search { position: relative; flex: 1 1 220px; max-width: 380px; min-width: 168px; margin-left: auto; }
+.header-search { position: relative; flex: 1 1 130px; max-width: 380px; min-width: 130px; margin-left: auto; }
 .search-box {
   display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 9px 0 14px;
   border-radius: 999px;
@@ -281,7 +283,7 @@ page::before {
 .row-label { font-size: 14px; font-weight: 500; color: var(--m3-on-surface); }
 .row-hint { font-size: 12px; color: var(--m3-on-surface-variant); line-height: 1.4; }
 .row-control { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; max-width: 100%; }
-.row-stacked .row-control { justify-content: flex-start; margin-left: 0; }
+.row-stacked > .row-control { justify-content: flex-start; margin-left: 0; }
 .row + .row, .row-sub + .row, .row + .row-sub[data-open="true"] { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 45%, transparent); }
 .row-sub { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms cubic-bezier(0.2, 0, 0, 1); }
 .row-sub[data-open="true"] { grid-template-rows: 1fr; }
@@ -687,7 +689,7 @@ page::before {
 
 /* ---- Responsive and reduced motion ----------------------------------- */
 @media (max-width: 760px) {
-  .app { grid-template-columns: 184px 1fr; }
+  .app { grid-template-columns: 204px 1fr; }
   .content-header { padding: 16px 16px 10px 20px; }
   .content-header h1 { font-size: 24px; }
   .page { padding: 8px 18px 28px; gap: 18px; }
@@ -714,3 +716,237 @@ page::before {
 .google-fonts-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent); }
 .google-fonts-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .google-fonts-name small, .google-fonts-done { opacity: .6; font-size: 12px; }
+
+/* ---- Plugins ---------------------------------------------------------- */
+.plugins-add, .plugins-list { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px; }
+.plugins-add form { display: flex; flex-wrap: wrap; gap: 8px; }
+.plugins-add .text-input { flex: 1 1 220px; }
+.plugin {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px;
+  background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent);
+}
+.plugin-mark {
+  width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 12px;
+  font-weight: 700; font-size: 17px; color: var(--m3-on-primary-container); background: var(--m3-primary-container);
+}
+.plugin-text { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.plugin-text em { margin-left: 8px; font-style: normal; font-weight: 500; font-size: 12px; opacity: .65; }
+.plugin-text small { font-size: 12px; color: var(--m3-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.text-button.plain { color: var(--m3-on-surface-variant); }
+
+/* ---- Liquid glass ----------------------------------------------------- */
+/* The window is see-through: Windows' acrylic is the picture behind, and
+   each pane catches the light on its edge as the shell's do. */
+.app[data-glass="liquid"] {
+  --glass: rgba(255, 255, 255, 0.08);
+  --glass-strong: rgba(255, 255, 255, 0.14);
+  --rim: rgba(255, 255, 255, 0.55);
+  --rim-far: rgba(255, 255, 255, 0.22);
+  background:
+    radial-gradient(900px 560px at 88% -12%, color-mix(in srgb, var(--m3-primary) 16%, transparent), transparent 62%),
+    color-mix(in srgb, var(--m3-surface) 26%, transparent);
+}
+.app[data-glass="liquid"][data-scheme="light"] {
+  --glass: rgba(255, 255, 255, 0.34);
+  --glass-strong: rgba(255, 255, 255, 0.52);
+  --rim: rgba(255, 255, 255, 0.95);
+  --rim-far: rgba(255, 255, 255, 0.6);
+  background: color-mix(in srgb, var(--m3-surface) 42%, transparent);
+}
+.app[data-glass="liquid"] :is(.nav, .card, .hero, .swatches, .stepper, .select-control, .theme-card, .wallpaper-pick, .font-preview, .search-box, .search-popover, .quick-action, .tonal-button, .text-input, .plugin, .chip, .segmented) {
+  background: var(--glass);
+  border-color: transparent;
+  box-shadow:
+    inset 1px 1px 1px -0.5px var(--rim), inset -1px -1px 1px -0.5px var(--rim-far),
+    inset 0 0 14px rgba(255, 255, 255, 0.06), 0 14px 34px -22px rgba(0, 0, 0, 0.7);
+}
+.app[data-glass="liquid"] .nav { margin: 10px 0 10px 10px; border-radius: var(--radius-xl); }
+.app[data-glass="liquid"] .search-popover { background: color-mix(in srgb, var(--m3-surface) 62%, transparent); backdrop-filter: blur(26px) saturate(1.5); }
+.app[data-glass="liquid"] :is(.nav-item[aria-current="page"], .tonal-button:hover:not(:disabled), .chip[aria-checked="true"]) {
+  background: color-mix(in srgb, var(--m3-primary) 28%, var(--glass-strong));
+  color: var(--m3-on-surface);
+}
+.app[data-glass="liquid"] .nav-item { padding: 0 10px; gap: 10px; text-align: left; white-space: nowrap; }
+
+/* ---- Shortcuts ------------------------------------------------------- */
+.shortcut { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.shortcut-keys {
+  min-width: 132px; height: 34px; padding: 0 14px; border-radius: 11px; font-size: 12.5px; font-weight: 550;
+  color: var(--m3-on-surface-variant);
+  background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 42%, transparent);
+  transition: border-color 160ms, box-shadow 160ms, color 160ms;
+}
+.shortcut-keys[data-set="true"] { color: var(--m3-on-surface); }
+.shortcut-keys:hover { border-color: color-mix(in srgb, var(--m3-primary) 50%, transparent); }
+.shortcut-keys[data-listening="true"] {
+  color: var(--m3-primary); border-color: var(--m3-primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--m3-primary) 14%, transparent);
+}
+.shortcut-clear { width: 30px; height: 30px; border-radius: 50%; font-size: 11px; color: var(--m3-on-surface-variant); }
+.shortcut-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--m3-on-surface) 9%, transparent); }
+.shortcut-clear:disabled { visibility: hidden; }
+.shortcut-problem { flex-basis: 100%; text-align: right; font-size: 11.5px; color: var(--m3-error); }
+
+/* ---- Wallpapers folder ------------------------------------------------ */
+.folder-status { padding: 14px 20px 0; font-size: 12.5px; color: var(--m3-on-surface-variant); overflow-wrap: anywhere; }
+.folder-status[data-kind="missing"] { color: var(--m3-error); }
+.folder-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; }
+
+/* Every page fits the list in a small window. */
+.nav { overflow: hidden auto; }
+@media (max-height: 680px) {
+  .nav { gap: 2px; padding-top: 12px; }
+  .nav-header { padding-bottom: 10px; }
+  .nav-item { height: 36px; }
+  .nav-foot { display: none; }
+}
+/* With the wallpaper to look through, the panes are lenses drawn under the
+   page (lens.ts): their light and edge too. */
+.lens { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; visibility: hidden; }
+.app[data-lens] { position: relative; isolation: isolate; background: none; }
+.app[data-lens] .lens { visibility: visible; }
+.app[data-lens] :is(.nav, .card, .hero, .search-box, .update) { background: none; box-shadow: none; backdrop-filter: none; border-color: transparent; }
+.app[data-lens] .search-box:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--m3-primary) 60%, transparent); }
+
+/* ---- Glow ------------------------------------------------------------- */
+/* Glass panes and controls lit by the accent: the chosen item, the pill of a
+   segmented choice, a switch that is on and the slider's thumb glow in it.
+   Liquid glass and the lens keep their own look (their rules weigh more). */
+.app {
+  --accent: var(--m3-primary);
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 70%, transparent);
+  --pane: color-mix(in srgb, var(--m3-surface-container) 78%, transparent);
+  --pane-edge: color-mix(in srgb, var(--m3-on-surface) 9%, transparent);
+  --pane-light: color-mix(in srgb, #fff 7%, transparent);
+  --well: color-mix(in srgb, var(--m3-surface) 70%, #000 30%);
+  background:
+    radial-gradient(1000px 620px at 85% -18%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%),
+    radial-gradient(900px 600px at -10% 115%, color-mix(in srgb, var(--m3-tertiary) 8%, transparent), transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, var(--m3-surface) 92%, #1b2330), var(--m3-surface));
+}
+.app[data-scheme="light"] { --pane-light: rgba(255, 255, 255, 0.7); --well: color-mix(in srgb, var(--m3-surface-container-highest) 80%, transparent); }
+
+/* Navigation: a pane of its own; the open section lit like a key. */
+.nav {
+  margin: 10px 0 10px 10px; border-radius: 22px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 70%, transparent), var(--pane));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 0 var(--pane-light), 0 24px 50px -30px rgba(0, 0, 0, 0.9);
+}
+.nav-item { border: 1px solid transparent; border-radius: 13px; }
+.nav-item:hover { transform: none; background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.nav-item[aria-current="page"] {
+  border-radius: 13px;
+  color: var(--m3-on-surface);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 12%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 22px -3px var(--accent-glow), inset 0 0 16px -4px var(--accent-glow), inset 0 1px 0 var(--pane-light);
+}
+.nav-item[aria-current="page"] .nav-icon { color: var(--accent); filter: drop-shadow(0 0 5px var(--accent-glow)); }
+.nav-item[aria-current="page"]::after { display: none; }
+
+/* Header: a large, plain title. */
+.header-eyebrow { color: var(--m3-on-surface-variant); opacity: 0.7; letter-spacing: 0.14em; }
+.content-header h1 { font-size: 29px; font-weight: 700; letter-spacing: -0.025em; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35); }
+
+/* Panes. */
+.card, .hero {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 62%, transparent), var(--pane));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 0 var(--pane-light), 0 26px 50px -36px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(16px);
+}
+.card:hover { border-color: color-mix(in srgb, var(--m3-on-surface) 13%, transparent); }
+.row + .row, .row-sub + .row, .row + .row-sub[data-open="true"] { border-top-color: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.card-title { color: var(--accent); text-shadow: 0 0 12px var(--accent-glow); }
+.card-title::before { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+
+/* Wells: the sunken parts that hold a control. */
+.segmented, .stepper, .select-control, .text-input, .search-box, .shortcut-keys {
+  background: linear-gradient(180deg, var(--well), color-mix(in srgb, var(--well) 80%, transparent));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 0 var(--pane-light);
+}
+.select-control:hover, .shortcut-keys:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 14px -6px var(--accent-glow); }
+
+/* The lit pill: a segmented choice, a chosen chip. */
+.segmented { padding: 4px; gap: 4px; }
+.segment span { padding: 7px 16px; transition: background-color 220ms, color 220ms, box-shadow 220ms; }
+.segment:hover input:not(:checked) + span { color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.segment input:checked + span, .chip[aria-checked="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent));
+  color: var(--m3-on-primary);
+  box-shadow: 0 0 20px 0 var(--accent-glow), 0 0 0 1px color-mix(in srgb, var(--accent) 60%, #fff 40%), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.chip {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--well) 70%, transparent);
+  border-color: var(--pane-edge);
+}
+
+/* Switch: on, it glows; its knob is white. */
+.toggle { background: var(--well); border-color: var(--pane-edge); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5); }
+.toggle-knob { background: color-mix(in srgb, var(--m3-on-surface) 55%, transparent); }
+.toggle[aria-checked="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent));
+  box-shadow: 0 0 22px 0 var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.toggle[aria-checked="true"] .toggle-knob { background: #fff; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, #fff), 0 2px 5px rgba(0, 0, 0, 0.3); }
+
+/* Slider: a thin lit line and a glowing bead. */
+.slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(to right,
+    var(--accent) var(--filled),
+    color-mix(in srgb, var(--m3-on-surface) 13%, transparent) var(--filled));
+  box-shadow: 0 0 10px -2px var(--accent-glow);
+}
+.slider input[type="range"]::-webkit-slider-thumb {
+  width: 18px; height: 18px; margin-top: -7px;
+  background: radial-gradient(circle at 50% 40%, #fff, color-mix(in srgb, var(--accent) 45%, #fff) 70%);
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 14px var(--accent-glow), 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 160ms;
+}
+.slider input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.12); }
+.slider input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--accent-soft), 0 0 16px var(--accent-glow); }
+
+/* Colours as glowing beads, each in its own colour. */
+.colour-choices { gap: 14px; }
+.colour-choice {
+  --c: var(--m3-primary);
+  width: 36px; height: 36px;
+  background-image: radial-gradient(circle at 36% 30%, rgba(255, 255, 255, 0.55), transparent 42%) !important;
+  border: 2px solid color-mix(in srgb, var(--c) 55%, #fff 45%);
+  box-shadow: 0 0 16px 0 var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3);
+}
+.colour-choice:hover { transform: scale(1.08); box-shadow: 0 0 20px 0 var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3); }
+.colour-choice[aria-checked="true"] {
+  transform: scale(1.18);
+  border-color: #fff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 45%, transparent), 0 0 30px 4px var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* Buttons and actions. */
+.tonal-button {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 24%, var(--m3-surface-container-high)), color-mix(in srgb, var(--accent) 12%, var(--m3-surface-container)));
+  color: var(--m3-on-surface);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: inset 0 1px 0 var(--pane-light);
+}
+.tonal-button:hover:not(:disabled) { box-shadow: 0 0 18px -4px var(--accent-glow), inset 0 1px 0 var(--pane-light); }
+.stepper-button { color: var(--accent); }
+.quick-action { background: color-mix(in srgb, var(--well) 60%, transparent); border-color: var(--pane-edge); }
+.quick-action[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 6%, transparent));
+  box-shadow: 0 0 18px -8px var(--accent-glow), inset 0 1px 0 var(--pane-light);
+}
+.quick-action[data-active="true"] .quick-action-icon { box-shadow: 0 0 16px -2px var(--accent-glow); }
+.search-box.is-open, .search-box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 3px var(--accent-soft), 0 0 18px -6px var(--accent-glow); }
+.visual-choice input:checked + .visual-choice-body { box-shadow: 0 0 22px -8px var(--accent-glow), inset 0 1px 0 var(--pane-light); }
+.wallpaper-choice[aria-pressed="true"] .wallpaper-image, .wallpaper-choice[aria-checked="true"] .wallpaper-image { box-shadow: 0 0 18px -4px var(--accent-glow); }
+.theme-card.mine { box-shadow: 0 0 18px -8px var(--accent-glow); }

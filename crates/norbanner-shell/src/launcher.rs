@@ -9,6 +9,9 @@ use windows::{
         Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
+            Com::{
+                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+            },
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
             Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
         },
@@ -50,7 +53,66 @@ pub(crate) fn allow_foreground() {
 }
 
 pub fn open(id: &str) -> Result<(), LaunchError> {
-    shell_execute(w!("open"), id, None)
+    shell_execute(w!("open"), target(id), None)
+}
+
+/// The Settings app's entry in `shell:AppsFolder`.
+const SETTINGS_APP: &str = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+
+/// What to open for `id`. Windows' Settings opens through its `ms-settings:`
+/// link, as Explorer opens it: activated as a packaged app from another
+/// process, it failed on some machines with "Class not registered" (#37).
+fn target(id: &str) -> &str {
+    if id.eq_ignore_ascii_case(SETTINGS_APP) {
+        "ms-settings:"
+    } else {
+        id
+    }
+}
+
+/// Opens `id` on a thread of its own, as [`open`] does, without waiting: a
+/// slow app, a Store app or the UAC prompt can take seconds to start, and the
+/// shell's thread, which also reads the keyboard, must not stop for them.
+/// A failure is written to the log.
+pub fn open_detached(id: &str) {
+    detached(id, false);
+}
+
+/// As [`open_detached`], as administrator (see [`open_as_admin`]).
+pub fn open_as_admin_detached(id: &str) {
+    detached(id, true);
+}
+
+fn detached(id: &str, admin: bool) {
+    // The right to take the foreground is the shell's now, while the key or
+    // click that asked for the app is the last input.
+    allow_foreground();
+    let target = id.to_owned();
+    let started = std::thread::Builder::new()
+        .name("norbanner-open".into())
+        .spawn(move || {
+            // ShellExecuteEx wants a single-threaded apartment for some
+            // targets (shell extensions, DDE).
+            // SAFETY: Initialised here and undone below on this same thread.
+            let com =
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+                    .is_ok();
+            let opened = if admin {
+                open_as_admin(&target)
+            } else {
+                open(&target)
+            };
+            if let Err(error) = opened {
+                crate::log::line(&format!("{error}"));
+            }
+            if com {
+                // SAFETY: Pairs with the successful initialisation above.
+                unsafe { CoUninitialize() };
+            }
+        });
+    if let Err(error) = started {
+        crate::log::line(&format!("could not start opening {id}: {error}"));
+    }
 }
 
 /// Opens `id` as administrator, with the UAC prompt, as the taskbar's
@@ -97,7 +159,8 @@ pub fn open_with(app: &str, files: &[String]) -> Result<(), LaunchError> {
 /// `true` if the window in front belongs to a program running as
 /// administrator (Task Manager, an admin terminal, an installer), or to one
 /// the dock cannot even inspect, which is never less privileged.
-fn foreground_is_elevated() -> bool {
+#[must_use]
+pub fn foreground_is_elevated() -> bool {
     // SAFETY: Read-only queries on the foreground window.
     let pid = unsafe {
         let window = GetForegroundWindow();
@@ -442,6 +505,63 @@ pub fn close(windows: &[isize]) {
     }
 }
 
+/// Ends the programs the windows belong to at once, as Task Manager does:
+/// for one that does not answer. Returns whether every one could be ended
+/// (Windows' own and those running as administrator cannot).
+#[must_use]
+pub fn end(windows: &[isize]) -> bool {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, PROCESS_TERMINATE, TerminateProcess,
+    };
+    let mut pids: Vec<u32> = windows.iter().filter_map(|&w| window_process(w)).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    // SAFETY: The shell window query has no arguments.
+    let explorer = window_process(unsafe { GetShellWindow() }.0 as isize);
+    let mut ended = !pids.is_empty();
+    for pid in pids {
+        // SAFETY: The handle is closed before the next one. Explorer is the
+        // desktop and the taskbar, and this program is the shell.
+        unsafe {
+            if pid == GetCurrentProcessId() || Some(pid) == explorer {
+                ended = false;
+                continue;
+            }
+            let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+                ended = false;
+                continue;
+            };
+            ended &= TerminateProcess(process, 1).is_ok();
+            let _ = CloseHandle(process);
+        }
+    }
+    ended
+}
+
+/// The program a window belongs to. A Store app's window is a frame of
+/// Windows' that every such app shares: the program is the one of the window
+/// inside, and none is given when it cannot be found.
+fn window_process(window: isize) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetClassNameW};
+    let owner = |hwnd: HWND| {
+        let mut pid = 0u32;
+        // SAFETY: A read-only query on a window that may be gone.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        (pid != 0).then_some(pid)
+    };
+    let hwnd = HWND(window as *mut _);
+    let mut class = [0u16; 64];
+    // SAFETY: Read-only queries into a bounded local buffer.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if String::from_utf16_lossy(&class[..len]) != "ApplicationFrameWindow" {
+        return owner(hwnd);
+    }
+    // SAFETY: As above.
+    let inside =
+        unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }.ok()?;
+    owner(inside)
+}
+
 /// Brings an app's windows to the foreground. `windows` is ordered from front
 /// to back; the first window receives focus.
 ///
@@ -496,11 +616,27 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
     }
 }
 
-/// Requests focus once. A later user action, such as Alt+Tab, must win over
-/// this request; synthetic mouse input must not force it back.
+/// Requests focus, right after the click or key that asked for it. Windows
+/// gives the foreground only to the program behind the last input, and may
+/// refuse it to the dock (which never takes the focus): with a window in
+/// front, often a maximized one, the app then stayed behind it. Refused, the
+/// dock makes an input of its own and asks once more, then switches to it
+/// as Alt+Tab does. Nothing is asked later, so a later user action, such as
+/// Alt+Tab, still wins.
 unsafe fn bring_to_front(hwnd: HWND) -> bool {
     // SAFETY: Calls on another window; they fail without effect if it is gone.
-    unsafe { SetForegroundWindow(hwnd).as_bool() }
+    unsafe {
+        if SetForegroundWindow(hwnd).as_bool() {
+            return true;
+        }
+        claim_input();
+        if SetForegroundWindow(hwnd).as_bool() {
+            return true;
+        }
+        crate::log::line("Windows refused the foreground twice; switching as Alt+Tab does");
+        SwitchToThisWindow(hwnd, true);
+        GetForegroundWindow() == hwnd
+    }
 }
 
 /// Stack peers beneath the confirmed foreground window, never above it.
@@ -571,6 +707,14 @@ mod tests {
         },
         core::BOOL,
     };
+
+    #[test]
+    fn settings_opens_through_its_link() {
+        assert_eq!(target(SETTINGS_APP), "ms-settings:");
+        assert_eq!(target(&SETTINGS_APP.to_uppercase()), "ms-settings:");
+        let other = "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert_eq!(target(other), other);
+    }
 
     struct Desktop {
         windows: Vec<HWND>,

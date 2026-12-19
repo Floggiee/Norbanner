@@ -82,14 +82,18 @@ impl App {
                 if self
                     .screens
                     .iter()
-                    .any(|screen| screen.notifications.wanted)
+                    .any(|screen| screen.notifications_pinned)
                 {
                     self.return_focus();
                     self.close_keyboard_drawers();
+                    for screen in &mut self.screens {
+                        screen.notifications_dismissed = true;
+                    }
                 } else if let Some(i) = self
                     .pointer_screen()
                     .filter(|&i| !self.screens[i].is_fullscreen)
                 {
+                    let was_open = self.screens[i].notifications.wanted;
                     self.close_keyboard_drawers();
                     let now = Instant::now();
                     let scale = self.config.appearance.anim();
@@ -101,7 +105,10 @@ impl App {
                     screen.dashboard.set(false, scale, now);
                     screen.dashboard_pinned = false;
                     screen.notifications.set(true, scale, now);
-                    screen.notification_offset = 0;
+                    screen.notifications_pinned = true;
+                    if !was_open {
+                        screen.notification_offset = 0;
+                    }
                     self.state.notifications.viewed();
                     screen.set_activatable(true);
                     self.keyboard = Some(screen.id());

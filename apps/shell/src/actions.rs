@@ -42,6 +42,12 @@ pub enum Action {
     LauncherView(crate::modules::launcher::View),
     /// Opens a file (a recent document's shortcut) and closes the launcher.
     OpenPath(std::path::PathBuf),
+    /// Takes a file off the dashboard's shelf (the file itself stays).
+    ShelfRemove(std::path::PathBuf),
+    /// Takes every file off the shelf.
+    ShelfClear,
+    /// Shows the shelf's next files (the wheel gives the direction).
+    ShelfScroll(i32),
     /// Windows' screen snip overlay.
     Screenshot,
     /// Windows' clipboard history, for the window that was in front.
@@ -51,6 +57,13 @@ pub enum Action {
     /// Opens a web search for this text.
     WebSearch(String),
     Session(session::Action),
+    /// Starts the control centre's timer for this many minutes.
+    TimerStart(u32),
+    /// Gives the running timer more minutes.
+    TimerAdd(u32),
+    TimerStop,
+    /// Puts away the notice that the timer ended.
+    TimerDismiss,
     /// Brings an app's windows forward (switching desktop if needed); if it
     /// is already in front, cycles its windows or minimizes it, as the
     /// taskbar does.
@@ -168,7 +181,18 @@ pub enum Action {
     /// Something done to the desktop's widgets.
     Desk(Desk),
     CalendarMonth(i32),
+    /// Puts this picture, GIF or video on the desktop.
     SetWallpaper(std::path::PathBuf),
+    /// The wallpaper after the one set now, in the wallpapers folder.
+    NextWallpaper,
+    /// Asks for a GIF or a video to play as the wallpaper.
+    PickLiveWallpaper,
+    /// Takes the animated wallpaper off.
+    StopLiveWallpaper,
+    /// Asks for the folder the wallpaper gallery lists.
+    ChooseWallpaperFolder,
+    /// Shows or hides the desktop's icons.
+    ToggleDesktopIcons,
     SetVariant(String),
     SetMode(bool),
     CopyText(String),
@@ -178,6 +202,8 @@ pub enum Action {
     ReturnToWindows,
     /// Turns the neon frame around the windows on or off.
     ToggleNeon,
+    /// Turns the liquid glass theme on or off.
+    ToggleLiquidGlass,
 }
 
 /// What can be done to the desktop's widgets.
@@ -214,4 +240,22 @@ pub enum Desk {
     TogglePart(usize, String),
     /// Back to the style's designed size.
     ResetSize(usize),
+    /// Puts a clock behind the wallpaper's subject, or back in front.
+    ToggleDepth(usize),
+    /// Takes a clock's date out of it, to be moved, or puts it back.
+    ToggleDate(usize),
+    /// Opens a list of the inspector, scrolled this far.
+    OpenList(DeskList, i32),
+    CloseList,
+    /// Scrolling regions of the inspector, with how far each can go.
+    ScrollPanel(i32),
+    ScrollList(i32),
+}
+
+/// The inspector's lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskList {
+    Style,
+    Font,
+    Background,
 }

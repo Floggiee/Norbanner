@@ -54,10 +54,18 @@ pub enum Event {
     Timer(usize),
     /// The Windows key was tapped on its own.
     SuperTap,
-    /// Win+digit: switch to this workspace (0-based).
+    /// Ctrl+Win+digit: switch to this workspace (0-based).
     Workspace(usize),
     WorkspaceStep(i32),
     Notifications,
+    /// Win+digit: the bar's app with that place (0-based); with Shift,
+    /// another window of it.
+    AppKey {
+        index: usize,
+        new: bool,
+    },
+    /// The Windows key went down or up.
+    WinKey(bool),
     /// Win+Space: the next keyboard language (+1), or the previous (−1).
     LanguageKey(i32),
     /// A volume key the shell took from Windows: +1, −1, or 0 for mute.
@@ -67,8 +75,14 @@ pub enum Event {
     /// The mouse moved somewhere on the screen (raw input): time to look
     /// where the pointer is.
     PointerMoved,
+    /// Files dragged from another program are over the dashboard, or left.
+    FilesOver(bool),
+    /// Files were let go on the dashboard.
+    FilesDropped(Vec<std::path::PathBuf>),
     WindowsChanged,
     TaskbarCreated,
+    /// Time to see whether the graphics card is still there.
+    CheckGpu,
     Quit,
 }
 
