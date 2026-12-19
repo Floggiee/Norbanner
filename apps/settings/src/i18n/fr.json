@@ -302,6 +302,7 @@
   "launcherPinsLoading": "Chargement des applis épinglées à l’accueil…",
   "launcherPinsError": "Impossible de charger les applis épinglées à l’accueil.",
   "launcherPinsEmpty": "Aucune appli épinglée à l’accueil.",
+  "workspacesPerMonitor": "Chaque écran montre ses applis",
   "wallpaperFromPc": "Depuis mon PC",
   "wallpaperFromPcLabel": "Choisir une image, un GIF ou une vidéo de cet ordinateur",
   "desktop": "Bureau",

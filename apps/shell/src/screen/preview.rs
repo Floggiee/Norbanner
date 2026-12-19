@@ -87,6 +87,7 @@ fn preview() -> Result<()> {
             .as_ref()
             .is_some_and(|pins| pins.iter().any(|pin| pin == id)),
         windows: windows.to_vec(),
+        ..Default::default()
     };
     let pins = config.bar.pins.clone().unwrap_or_default();
     let counts: [&[isize]; 6] = [&[], &[0], &[1, 2], &[3], &[4, 5, 6], &[7; 12]];
@@ -98,6 +99,15 @@ fn preview() -> Result<()> {
             .collect(),
         vec![app(r"C:\Windows\regedit.exe", &[30, 31])],
     ];
+    state.pinned_apps = state.desktop_apps[0]
+        .iter()
+        .filter(|app| app.pinned)
+        .map(|app| crate::state::PinnedApp {
+            id: app.app_id.clone(),
+            windows: app.windows.clone(),
+            ..Default::default()
+        })
+        .collect();
     for dark in [true, false] {
         config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
         config.theme.liquid_glass = true;
@@ -137,6 +147,12 @@ fn preview() -> Result<()> {
             "own-beside",
             "own-numbers",
             "own-centre",
+            // Two monitors, with more apps than fit.
+            "own-more",
+            "bottom-more",
+            "own-windows",
+            "side-more",
+            "top-more",
         ] {
             // `NORBANNER_PREVIEW_ONLY=own` draws only some.
             if std::env::var("NORBANNER_PREVIEW_ONLY").is_ok_and(|only| !view.contains(&only)) {
@@ -207,6 +223,25 @@ fn preview() -> Result<()> {
                 } else {
                     norbanner_config::Side::Bottom
                 };
+            }
+            state.monitors = vec![(1, 1), (2, 2)];
+            if let Some(side) = view.strip_suffix("-more").filter(|_| own.is_none()) {
+                config.bar.side = match side {
+                    "top" => norbanner_config::Side::Top,
+                    "bottom" => norbanner_config::Side::Bottom,
+                    _ => norbanner_config::Side::Right,
+                };
+            }
+            if view.ends_with("more") {
+                config.bar.workspaces.max_window_icons = 2;
+                screen.bar_state.folder_open = Some(bar::MORE);
+                screen.folder.set(true, 0.0, Instant::now());
+            }
+            if view == "own-windows" {
+                let app = app(r"C:\Windows\notepad.exe", &[20, 21]);
+                let at = Rect::new(4.0, h as f32 * 0.4, 32.0, 32.0);
+                screen.window_app = Some((at, app));
+                screen.windows.set(true, 0.0, Instant::now());
             }
             state.app_numbers = view == "own-numbers";
             state.engine = view.contains("live");
@@ -631,7 +666,6 @@ fn drip_widget() -> Result<()> {
         media: Some(track),
         ..Default::default()
     };
-    state.drip.levels.insert(0, 0.06);
     let (w, h) = (1920, 1080);
     let rect = RECT {
         left: -20_000,

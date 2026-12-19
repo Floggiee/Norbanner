@@ -1318,17 +1318,20 @@ mod tests {
                     app_id: "open-pinned".into(),
                     windows: vec![1],
                     pinned: true,
+                    ..Default::default()
                 },
                 crate::state::DesktopApp {
                     app_id: "not-open".into(),
                     windows: Vec::new(),
                     pinned: true,
+                    ..Default::default()
                 },
             ],
             vec![crate::state::DesktopApp {
                 app_id: "open-app".into(),
                 windows: vec![2],
                 pinned: false,
+                ..Default::default()
             }],
         ];
         let workspaces = open_workspace_apps(&desktop_apps);
