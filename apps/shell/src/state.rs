@@ -622,6 +622,40 @@ impl SystemState {
         pins
     }
 
+    /// Follow the hovered tile's workspace through a refresh, even if its
+    /// first window just closed or moved to another desktop.
+    pub fn preview_app(
+        &self,
+        config: &norbanner_config::Config,
+        monitor: isize,
+        previous: &[Vec<DesktopApp>],
+        shown: &DesktopApp,
+    ) -> Option<DesktopApp> {
+        let hwnd = shown.windows.first()?;
+        let (desktop, old) = previous.iter().enumerate().find_map(|(i, apps)| {
+            apps.iter()
+                .find(|app| app.windows.contains(hwnd))
+                .map(|app| (i, app))
+        })?;
+        let app = self
+            .desktop_apps
+            .get(desktop)?
+            .iter()
+            .find(|app| app.app_id == old.app_id)?;
+        let (windows, elsewhere) = if self.bars_differ(config) {
+            split_windows(&app.windows, &self.window_monitors, monitor)
+        } else {
+            (app.windows.clone(), Vec::new())
+        };
+        (!windows.is_empty()).then(|| DesktopApp {
+            // A pinned shortcut's icon can use a different ID from the running app.
+            app_id: shown.app_id.clone(),
+            pinned: app.pinned,
+            windows,
+            elsewhere,
+        })
+    }
+
     pub fn window_workspace(&self, hwnd: isize) -> Option<usize> {
         self.desktop_apps
             .iter()
@@ -638,6 +672,38 @@ impl SystemState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_stays_on_the_hovered_workspace_and_monitor() {
+        let editor = |windows: &[isize]| DesktopApp {
+            app_id: "editor".into(),
+            windows: windows.to_vec(),
+            ..Default::default()
+        };
+        let previous = vec![vec![editor(&[1])], vec![editor(&[2, 3, 4])]];
+        let mut state = SystemState {
+            desktop_apps: vec![vec![editor(&[1, 2])], vec![editor(&[3, 4])]],
+            monitors: vec![(10, 1), (20, 2)],
+            window_monitors: [(1, 10), (2, 10), (3, 10), (4, 20)].into(),
+            ..Default::default()
+        };
+        let mut config = norbanner_config::Config::default();
+        config.bar.workspaces.per_monitor = true;
+        let shown = editor(&[2, 3]);
+        assert_eq!(
+            state
+                .preview_app(&config, 10, &previous, &shown)
+                .map(|app| app.windows),
+            Some(vec![3])
+        );
+        config.bar.workspaces.per_monitor = false;
+        assert_eq!(
+            state.preview_app(&config, 10, &previous, &shown),
+            Some(editor(&[3, 4]))
+        );
+        state.desktop_apps[1].clear();
+        assert_eq!(state.preview_app(&config, 10, &previous, &shown), None);
+    }
 
     #[test]
     fn each_bar_shows_its_monitors_apps() {
