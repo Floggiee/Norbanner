@@ -38,7 +38,7 @@ pub struct BarState {
     desktop_pill: Anim,
     desktop_pill_init: bool,
     last_desktop: Option<usize>,
-    /// The current workspace's app tiles last frame, for the windows panel.
+    /// All visible app tiles last frame, including those on other workspaces.
     pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
     pub tray: Option<Rect>,
@@ -1104,9 +1104,6 @@ fn workspaces(
     for (i, tile, app) in tiles {
         let here = i == current;
         let is_front = front.is_some_and(|hwnd| app.windows.contains(&hwnd));
-        if app.pinned || here {
-            state.app_tiles.push((tile, app.clone()));
-        }
         // A pinned app with no window opens it.
         let action = app.action(i);
         let open = !app.windows.is_empty();
@@ -1171,6 +1168,7 @@ fn workspaces(
                 corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
             }
         }
+        state.app_tiles.push((tile, app));
     }
     folders(ui, state, &folder_tiles, side, a, along);
 }

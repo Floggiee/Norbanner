@@ -2102,7 +2102,7 @@ impl App {
         self.first_seen.retain(|id, _| alive_apps.contains(id));
         self.window_seen
             .retain(|hwnd, _| alive_windows.contains(hwnd));
-        self.state.desktop_apps = apps;
+        let previous_apps = std::mem::replace(&mut self.state.desktop_apps, apps);
         self.refresh_pinned_apps();
         for list in &self.state.desktop_apps {
             for app in list {
@@ -2113,7 +2113,7 @@ impl App {
             let _ = self.state.icons.get(&pin.id);
         }
         self.state.window_monitors = self.window_monitors();
-        self.sync_window_panels();
+        self.sync_window_panels(&previous_apps);
         self.mark_all_dirty();
     }
 
@@ -2178,25 +2178,18 @@ impl App {
     /// Keeps each open windows panel in step with the app's windows: a
     /// closed window leaves its list, and the panel closes with the app's
     /// last window. Pictures of windows that closed are dropped.
-    fn sync_window_panels(&mut self) {
+    fn sync_window_panels(&mut self, previous_apps: &[Vec<DesktopApp>]) {
         let now = Instant::now();
         let scale = self.config.appearance.anim();
         let state = &self.state;
         let config = &self.config;
-        let find = |app_id: &str, monitor: isize| {
-            state
-                .bar_apps(config, monitor)
-                .into_iter()
-                .flatten()
-                .find(|app| app.app_id == app_id && !app.windows.is_empty())
-        };
         for screen in &mut self.screens {
             let Some((rect, shown)) = screen.window_app.clone() else {
                 continue;
             };
-            match find(&shown.app_id, screen.monitor) {
+            match state.preview_app(config, screen.monitor, previous_apps, &shown) {
                 Some(app) => {
-                    if app.windows != shown.windows {
+                    if app != shown {
                         screen.window_app = Some((rect, app));
                         screen.dirty = true;
                     }
@@ -5433,7 +5426,15 @@ impl App {
                 self.update_done = None;
                 self.mark_all_dirty();
             }
-            Action::FocusWindow(hwnd) => shell_launcher::activate(&[hwnd]),
+            Action::FocusWindow(hwnd) => {
+                if let Some(desktop) = self.state.window_workspace(hwnd)
+                    && desktop != self.state.desktops.current
+                {
+                    self.go_to_desktop(desktop, vec![hwnd]);
+                } else {
+                    shell_launcher::activate(&[hwnd]);
+                }
+            }
             Action::CloseWindow(hwnd) => shell_launcher::close(&[hwnd]),
             // The bars follow within a second (see `tick`).
             Action::ScrollDestinations {
@@ -7798,7 +7799,7 @@ impl App {
                     let changed = screen
                         .window_app
                         .as_ref()
-                        .is_none_or(|(_, shown)| shown.app_id != app.app_id);
+                        .is_none_or(|(anchor, shown)| anchor != rect || shown != app);
                     if changed {
                         screen.destination_scroll = Default::default();
                         screen.window_app = Some((*rect, app.clone()));
