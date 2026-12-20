@@ -59,13 +59,6 @@ fn button_height(ui: &Ctx) -> f32 {
 pub fn size(ui: &Ctx, monitor: isize) -> (f32, f32) {
     let t = ui.t;
     let n = sliders(ui, monitor) as f32;
-    if t.material {
-        let w = n * t.osd_slider_width + (n - 1.0) * t.padding.medium + t.padding.large * 2.0;
-        return (
-            w,
-            t.osd_slider_height + button_height(ui) + t.padding.large * 2.0,
-        );
-    }
     let w = column_width(t) + t.padding.medium * 2.0;
     let h = n * column_height(t)
         + (n - 1.0) * t.spacing.large
@@ -99,7 +92,7 @@ fn slider(ui: &mut Ui, column: Rect, value: f32, glyph: char, target: Slider, sc
             glyph,
             cx,
             column.bottom() - column.w / 2.0,
-            t.icon.medium,
+            t.icon.medium.min(column.w * 0.8),
             1.0,
             500.0,
             ink,
@@ -174,21 +167,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, monitor: isize, mixer_open: bool) {
     let t = *ui.t;
     let x = rect.x + t.padding.medium;
     let column = |index: f32| {
-        if t.material {
-            Rect::new(
-                rect.x + t.padding.large + index * (t.osd_slider_width + t.padding.medium),
-                rect.y + t.padding.large,
-                t.osd_slider_width,
-                t.osd_slider_height,
-            )
-        } else {
-            Rect::new(
-                x,
-                rect.y + t.padding.medium + index * (column_height(&t) + t.spacing.large),
-                column_width(&t),
-                column_height(&t),
-            )
-        }
+        Rect::new(
+            x,
+            rect.y + t.padding.medium + index * (column_height(&t) + t.spacing.large),
+            column_width(&t),
+            column_height(&t),
+        )
     };
     let (volume, muted) = ui
         .state

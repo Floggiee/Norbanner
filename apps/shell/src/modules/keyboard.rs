@@ -32,10 +32,10 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     let rows = ctx.state.keyboard.layouts.len().clamp(1, MAX_ROWS) as f32;
     (
-        t.panel_base * 6.2 + t.padding.medium * 2.0,
+        t.bar_inner * 6.2 + t.padding.medium * 2.0,
         header_height(ctx)
             + rows * row_height(ctx)
-            + t.spacing.medium
+            + t.panel_gap
             + button_height(ctx)
             + t.padding.medium * 2.0,
     )

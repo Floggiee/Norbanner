@@ -25,39 +25,19 @@ fn width(t: &Tokens) -> f32 {
 }
 
 fn header_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 3.0;
-    if t.material {
-        h.max(t.icon.small * 1.65)
-    } else {
-        h
-    }
+    t.panel_unit * 3.0
 }
 
 fn row_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 3.3;
-    if t.material {
-        h.max(t.icon.small * 1.86)
-    } else {
-        h
-    }
+    t.panel_unit * 3.3
 }
 
 fn field_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 2.8;
-    if t.material {
-        h.max(t.font.smaller * 2.3)
-    } else {
-        h
-    }
+    t.panel_unit * 2.8
 }
 
 fn button_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 2.5;
-    if t.material {
-        h.max(t.font.smaller * 2.1)
-    } else {
-        h
-    }
+    t.panel_unit * 2.5
 }
 
 fn note_height(t: &Tokens) -> f32 {
@@ -65,12 +45,7 @@ fn note_height(t: &Tokens) -> f32 {
 }
 
 fn footer_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 2.8;
-    if t.material {
-        h.max(t.font.smaller * 2.3)
-    } else {
-        h
-    }
+    t.panel_unit * 2.8
 }
 
 /// What shows instead of the list, if anything.
@@ -137,7 +112,7 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
     if let Some((_, button)) = message(ctx) {
         body += row_height(t) * 1.4;
         if button.is_some() {
-            body += button_height(t) + t.spacing.medium;
+            body += button_height(t) + t.panel_gap;
         }
     } else {
         let selected = ctx.state.wifi.selected.as_deref();

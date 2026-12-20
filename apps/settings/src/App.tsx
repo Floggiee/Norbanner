@@ -1,4 +1,5 @@
 import schemes from "../../../assets/material-schemes.json";
+import { baseRoles, lightness, relatedColours, shade } from "./scheme";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -77,6 +78,81 @@ function schemeLabel(id: string) {
   const names: Record<string, string> = { darkgreen: "Dark Green", onedark: "One Dark", rosepine: "Rosé Pine", tokyonight: "Tokyo Night", frappe: "Frappé" };
   const display = (key: string) => names[key] ?? key[0].toUpperCase() + key.slice(1);
   return [display(family), ...(["default", "medium"].includes(flavour) ? [] : [display(flavour)])].join(" ");
+}
+
+type MaterialSettings = Config["appearance"]["materialYou"];
+const presets: Record<string, Partial<Record<"dark" | "light", Palette>>> = schemes;
+
+// Patches merge recursively. An empty value removes just that role on save.
+function clearRoles(roles: Palette): Palette {
+  return Object.fromEntries(Object.keys(roles).map(role => [role, ""]));
+}
+
+function SchemeEditor({ material, t, change }: { material: MaterialSettings; t: Texts; change: ChangeConfig }) {
+  const [level, setLevel] = useState<"simple" | "advanced">("simple");
+  const sliderStart = useRef<string | null>(null);
+  const id = material.scheme;
+  const preset = presets[id];
+  if (!preset) return null;
+  return <div className="scheme-editor">
+    {(["dark", "light"] as const).map(mode => {
+      const base = preset[mode];
+      if (!base) return null;
+      const key = id + "/" + mode;
+      const edits = material.overrides[key] ?? {};
+      const update = (roles: Palette) => change({ appearance: { materialYou: { overrides: { [key]: roles } } } });
+      const simple = level === "simple";
+      const surface = edits.surface || base.surface;
+      const changed = Object.keys(base).some(role => edits[role] && edits[role] !== base[role]);
+      return <details key={key}>
+        <summary>{t.editScheme} · {schemeLabel(id)} · {mode === "dark" ? t.modeDark : t.modeLight}</summary>
+        <Segmented label={t.editScheme} value={level}
+          options={[{ value: "simple", label: t.schemeSimple }, { value: "advanced", label: t.schemeAdvanced }]}
+          onChange={setLevel} />
+        {simple && <div className="surface-lightness"
+          onKeyDownCapture={() => { sliderStart.current ??= surface; }}
+          onPointerDownCapture={() => { sliderStart.current = surface; }}
+          onPointerUp={() => { sliderStart.current = null; }}
+          onPointerCancel={() => { sliderStart.current = null; }}
+          onBlur={() => { sliderStart.current = null; }}>
+          <span>{t.barLightness}</span>
+          <Slider label={t.barLightness} min={0} max={100} unit="%" value={lightness(surface)}
+            onChange={value => update(relatedColours(base, "surface", shade(sliderStart.current ?? surface, value)))} />
+        </div>}
+        <div className="role-grid">
+          {(simple ? baseRoles : Object.keys(base)).map(role => {
+            const original = base[role];
+            const colour = edits[role] || original;
+            const label = simple && role === "surface" ? t.barBackground : t.schemeRoles[role as keyof typeof t.schemeRoles] ?? role;
+            const set = (value: string) => update(simple ? relatedColours(base, role, value)
+              : { [role]: value === original ? "" : value });
+            return <div className="role-field" key={role}>
+              <label>
+                <input type="color" value={colour} onChange={event => set(event.target.value)} />
+                <span>{label}</span>
+              </label>
+              <input key={colour} type="text" className="text-input" dir="ltr" spellCheck={false}
+                aria-label={label + " (HEX)"} defaultValue={colour} maxLength={7}
+                onKeyDown={event => {
+                  if (event.key === "Escape") event.currentTarget.value = colour;
+                  if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+                }}
+                onBlur={event => {
+                  const hex = event.target.value.trim().replace(/^#/, "").toLowerCase();
+                  if (/^[0-9a-f]{6}$/.test(hex) && "#" + hex !== colour) set("#" + hex);
+                  else event.target.value = colour;
+                }} />
+              <button type="button" className="role-reset" disabled={colour === original}
+                title={t.restoreColour + " " + original} aria-label={t.restoreColour + " " + label}
+                onClick={() => set(original)}>↺</button>
+            </div>;
+          })}
+        </div>
+        <button type="button" className="tonal-button" disabled={!changed}
+          onClick={() => update(clearRoles(edits))}>{t.restoreScheme}</button>
+      </details>;
+    })}
+  </div>;
 }
 
 function QuickActions({ t, config, change }: { t: Texts; config: Config; change: ChangeConfig }) {
@@ -300,7 +376,7 @@ export function App() {
     let alive = true;
     schemePreview(theme, liveWallpaper, material).then((p) => { if (alive) setPalette(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, material?.scheme, material?.smartScheme, wallpaper, liveWallpaper]);
+  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, material?.scheme, material?.smartScheme, material?.overrides, wallpaper, liveWallpaper]);
 
   // Liquid glass: the wallpaper bent through every pane.
   const app = useRef<HTMLDivElement>(null);
@@ -434,8 +510,11 @@ export function App() {
     saveQueue.current = saveQueue.current.then(async () => {
       try {
         const defaults = await defaultConfig();
-        // A patch merges: shortcuts go only if each is emptied.
-        const { launcher } = await loadConfig();
+        // Clear merged maps explicitly, including edits to inactive schemes.
+        const { launcher, appearance } = await loadConfig();
+        defaults.appearance.materialYou.overrides = Object.fromEntries(
+          Object.entries(appearance.materialYou.overrides).map(([key, roles]) => [key, clearRoles(roles)]),
+        );
         const shortcuts = Object.fromEntries(Object.keys(launcher.shortcuts ?? {}).map((id) => [id, ""]));
         const saved = await saveConfig({ ...defaults, launcher: { ...defaults.launcher, shortcuts } } as Patch<Config>);
         setConfigState(saved);
@@ -473,6 +552,10 @@ export function App() {
   // Spanish names so a query still finds the setting in either language.
   const searchEntries: SearchEntry[] = [
     { section: "style", label: t.design, target: "design", keywords: "design material you norbanner stellaria palette" },
+    ...(material ? [{
+      section: "style" as const, label: t.editScheme, target: "schemes",
+      keywords: [t.barLightness, t.barBackground, t.schemeSimple, t.schemeAdvanced, "customize palette scheme color colour hex lighter darker"].join(" "),
+    }] : []),
     { section: "style", label: t.quickActions, target: "quick-actions", keywords: "quick actions accesos rapidos atajos" },
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
@@ -685,15 +768,19 @@ export function App() {
         <div className="scheme-grid" role="radiogroup" aria-label={t.palette}>
           <button type="button" className="scheme" role="radio" aria-checked={!material.scheme}
             onClick={() => change({ appearance: { materialYou: { scheme: "" } } })}>{t.dynamicScheme}</button>
-          {Object.entries(schemes).map(([id, modes]) => {
-            const roles = "dark" in modes ? modes.dark : modes.light;
+          {Object.entries(presets).map(([id, modes]) => {
+            const light = config.theme.mode === "light" || (config.theme.mode === "system" && lightScheme);
+            const mode = modes.light && (light || !modes.dark) ? "light" : "dark";
+            const roles = modes[mode]!;
+            const edits = material.overrides[id + "/" + mode];
             return <button key={id} type="button" className="scheme" role="radio" aria-checked={material.scheme === id}
               onClick={() => change({ appearance: { materialYou: { scheme: id } } })}>
-              <span className="scheme-colors">{[roles.primary, roles.secondary, roles.tertiary].map((background, i) =>
-                <span key={i} style={{ background }} />)}</span>{schemeLabel(id)}
+              <span className="scheme-colors">{["primary", "secondary", "tertiary"].map(role =>
+                <span key={role} style={{ background: edits?.[role] || roles[role] }} />)}</span>{schemeLabel(id)}
             </button>;
           })}
         </div>
+        {material.scheme && <SchemeEditor material={material} t={t} change={change} />}
         {!material.scheme && config.theme.source === "wallpaper" && <Row label={t.smartScheme}>
           <Toggle label={t.smartScheme} checked={material.smartScheme}
             onChange={(smartScheme) => change({ appearance: { materialYou: { smartScheme } } })} />

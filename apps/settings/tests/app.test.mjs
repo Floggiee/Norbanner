@@ -24,6 +24,45 @@ async function load(file, stubs = {}) {
 
 const tauri = { "@tauri-apps/api/core": { invoke: async () => null } };
 
+test("Simple edits adjust one family and leave unrelated Advanced colours alone", async () => {
+  const { baseRoles, relatedColours, shade, lightness } = await load("scheme.ts");
+  const schemes = JSON.parse(readFileSync(path.join(source, "../../../assets/material-schemes.json"), "utf8"));
+  for (const modes of Object.values(schemes)) {
+    for (const base of Object.values(modes)) {
+      const updated = relatedColours(base, "surface", shade(base.surface, 70));
+      assert.equal(lightness(updated.surface), 70);
+      assert.ok(updated.surfaceContainer && updated.onSurface && updated.outline);
+      assert.ok(!("primary" in updated));
+      const seen = new Set();
+      for (const role of baseRoles) {
+        const changes = relatedColours(base, role, "#5a3482");
+        assert.equal(changes[role], "#5a3482");
+        for (const [key, colour] of Object.entries(changes)) {
+          assert.ok(key in base);
+          assert.match(colour, /^#[0-9a-f]{6}$/);
+          assert.ok(!seen.has(key));
+          seen.add(key);
+        }
+        const reset = relatedColours(base, role, base[role]);
+        assert.deepEqual(Object.keys(reset), Object.keys(changes));
+        assert.ok(Object.values(reset).every(value => value === ""));
+      }
+    }
+  }
+});
+
+test("bar lightness maintains hue and adapts the text to the new background", async () => {
+  const { shade, relatedColours } = await load("scheme.ts");
+  const base = { surface: "#102030", surfaceContainer: "#203040" };
+  assert.equal(shade("#204060", 50), "#4080bf");
+  const dark = relatedColours(base, "surface", "#000000");
+  const light = relatedColours(base, "surface", "#ffffff");
+  assert.ok(dark.onSurface > dark.surfaceContainer);
+  assert.ok(light.onSurface < light.surfaceContainer);
+  assert.equal(dark.surface, "#000000");
+  assert.equal(light.surface, "#ffffff");
+});
+
 test("every language has exactly the English keys", () => {
   const dir = path.join(source, "i18n");
   const english = JSON.parse(readFileSync(path.join(dir, "en.json"), "utf8"));

@@ -95,7 +95,7 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
     let outputs = ctx.state.outputs.len().min(MAX_DEVICES) as f32;
     let inputs = ctx.state.inputs.len().min(MAX_DEVICES) as f32;
     let body = header_height(t)
-        + t.spacing.medium
+        + t.panel_gap
         + section_height(t)
         + apps
         + t.spacing.large
@@ -116,7 +116,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     let mut y = area.y;
 
     header(ui, Rect::new(area.x, y, area.w, header_height(&t)));
-    y += header_height(&t) + t.spacing.medium;
+    y += header_height(&t) + t.panel_gap;
 
     let apps: Vec<MixerEntry> = ui.state.mixer.iter().take(MAX_ROWS).cloned().collect();
     let grid_h = apps_height(ui.state.mixer.len(), &t);

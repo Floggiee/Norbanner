@@ -189,6 +189,10 @@ async fn scheme_preview(
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut mono = false;
         let source = match theme.source {
+            // Editing a preset never needs to sample a wallpaper for each colour change.
+            SchemeSource::Wallpaper if material.as_ref().is_some_and(|m| !m.scheme.is_empty()) => {
+                None
+            }
             SchemeSource::Wallpaper => norbanner_shell::wallpaper::visible(&live)
                 .iter()
                 .find_map(|path| norbanner_shell::wallpaper::pixels(path))
@@ -216,7 +220,9 @@ async fn scheme_preview(
             .find(|v| v.id() == theme.variant)
             .unwrap_or_default();
         let scheme = material.as_ref().map_or("", |m| m.scheme.as_str());
-        let p = norbanner_theme::Theme::resolve(source, dark, variant, scheme, mono).palette;
+        let overrides = material.as_ref().map(|m| &m.overrides);
+        let p =
+            norbanner_theme::Theme::resolve(source, dark, variant, scheme, mono, overrides).palette;
         let roles = [
             ("source", norbanner_theme::Color::from_u32(source)),
             ("primary", p.primary),

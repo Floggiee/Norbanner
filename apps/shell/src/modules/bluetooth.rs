@@ -25,12 +25,7 @@ fn width(t: &Tokens) -> f32 {
 }
 
 fn header_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 3.0;
-    if t.material {
-        h.max(t.icon.small * 1.65)
-    } else {
-        h
-    }
+    t.panel_unit * 3.0
 }
 
 fn section_height(t: &Tokens) -> f32 {
@@ -38,12 +33,7 @@ fn section_height(t: &Tokens) -> f32 {
 }
 
 fn row_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 3.3;
-    if t.material {
-        h.max(t.icon.small * 1.86)
-    } else {
-        h
-    }
+    t.panel_unit * 3.3
 }
 
 fn detail_height(t: &Tokens) -> f32 {
@@ -51,12 +41,7 @@ fn detail_height(t: &Tokens) -> f32 {
 }
 
 fn footer_height(t: &Tokens) -> f32 {
-    let h = t.panel_unit * 2.8;
-    if t.material {
-        h.max(t.font.smaller * 2.3)
-    } else {
-        h
-    }
+    t.panel_unit * 2.8
 }
 
 /// What shows instead of the list, if anything.

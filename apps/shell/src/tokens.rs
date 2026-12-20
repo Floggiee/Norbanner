@@ -62,8 +62,8 @@ pub struct Tokens {
     pub dash_progress: f32,
     /// Baseline for panel geometry, independent of the volume overlay.
     pub panel_unit: f32,
-    /// Legacy popups use bar thickness as their base. Material uses a fixed logical size.
-    pub panel_base: f32,
+    /// Shared gap for taskbar popouts, before design-specific spacing adjustments.
+    pub panel_gap: f32,
     pub osd_slider_width: f32,
     pub osd_slider_height: f32,
 }
@@ -108,6 +108,7 @@ impl Tokens {
         let font = a.font.size.scale * 4.0 / 3.0 * d;
         let mut rounding = Steps::scaled(a.rounding.scale * d);
         let mut spacing = Steps::scaled(a.spacing.scale * d);
+        let panel_gap = spacing.medium;
         if material {
             rounding.extra_large = 25.0 * a.rounding.scale * d;
             spacing.medium = 10.0 * a.spacing.scale * d;
@@ -137,9 +138,9 @@ impl Tokens {
             dash_cover: 150.0 * d,
             dash_progress: 6.0 * d,
             panel_unit: 14.0 * d,
-            panel_base: if material { 44.0 } else { config.bar.thickness } * d,
-            osd_slider_width: if material { 34.0 } else { 14.0 } * d,
-            osd_slider_height: if material { 180.0 } else { 120.0 } * d,
+            panel_gap,
+            osd_slider_width: 14.0 * d,
+            osd_slider_height: 120.0 * d,
         }
     }
 }
@@ -167,10 +168,10 @@ mod tests {
             assert_eq!(t.icon.small, base.icon.small);
             assert!((t.rounding.extra_large - 30.0 * density(scale)).abs() < 0.001);
             assert!((t.spacing.medium - 12.5 * density(scale)).abs() < 0.001);
-            assert_eq!(t.panel_base, 44.0 * density(scale));
-            assert_eq!(base.panel_base, base.bar_inner);
+            assert_eq!(t.panel_gap, base.spacing.medium);
             assert_eq!(t.panel_unit, base.panel_unit);
-            assert!(t.osd_slider_width > base.osd_slider_width);
+            assert_eq!(t.osd_slider_width, base.osd_slider_width);
+            assert_eq!(t.osd_slider_height, base.osd_slider_height);
         }
     }
 

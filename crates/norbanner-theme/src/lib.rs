@@ -134,7 +134,10 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
-type Schemes = std::collections::BTreeMap<String, std::collections::BTreeMap<String, Palette>>;
+type Schemes =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>;
+pub type SchemeOverrides =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
 
 fn schemes() -> &'static Schemes {
     static DATA: std::sync::OnceLock<Schemes> = std::sync::OnceLock::new();
@@ -313,15 +316,32 @@ impl Theme {
         variant: Variant,
         scheme: &str,
         monochrome: bool,
+        overrides: Option<&SchemeOverrides>,
     ) -> Self {
         if !scheme.is_empty()
             && let Some(modes) = schemes().get(scheme)
         {
             let mode = if dark { "dark" } else { "light" };
-            if let Some((key, &palette)) = modes
+            if let Some((key, preset)) = modes
                 .get_key_value(mode)
                 .or_else(|| modes.first_key_value())
             {
+                // Use the actual mode, including presets supplied in just one mode.
+                let mut roles = std::borrow::Cow::Borrowed(preset);
+                if let Some(edits) = overrides.and_then(|map| map.get(&format!("{scheme}/{key}"))) {
+                    for (role, colour) in edits {
+                        if preset.get(role).is_some()
+                            && colour.len() == 7
+                            && colour.starts_with('#')
+                            && colour[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                        {
+                            roles.to_mut()[role] = serde_json::Value::String(colour.clone());
+                        }
+                    }
+                }
+                let Ok(palette) = Palette::deserialize(roles.as_ref()) else {
+                    return Self::from_source(source, dark, variant);
+                };
                 return Self {
                     source: palette.primary,
                     dark: key == "dark",
@@ -405,19 +425,60 @@ mod tests {
         assert_eq!(schemes().len(), 24);
         for (name, modes) in schemes() {
             for dark in [true, false] {
-                let t = Theme::resolve(0, dark, Variant::Neutral, name, true);
+                let t = Theme::resolve(0, dark, Variant::Neutral, name, true, None);
                 let key = if t.dark { "dark" } else { "light" };
-                assert_eq!(t.palette, modes[key]);
+                assert_eq!(Some(t.palette), Palette::deserialize(&modes[key]).ok());
                 assert!(t.dark == dark || modes.len() == 1);
             }
         }
         assert_eq!(
-            Theme::resolve(0, true, Variant::Neutral, "nord/medium", false)
+            Theme::resolve(0, true, Variant::Neutral, "nord/medium", false, None)
                 .palette
                 .primary
                 .hex(),
             "88c0d0"
         );
+    }
+
+    #[test]
+    fn overrides_follow_the_preset_and_resolved_mode() {
+        let overrides = SchemeOverrides::from([
+            (
+                "caelestia/default/light".into(),
+                [
+                    ("primary".into(), "#012345".into()),
+                    ("surface".into(), "invalid".into()),
+                ]
+                .into(),
+            ),
+            (
+                "nord/medium/dark".into(),
+                [("onSurface".into(), "#abcdef".into())].into(),
+            ),
+        ]);
+        let resolve =
+            |scheme, dark, edits| Theme::resolve(0, dark, Variant::Neutral, scheme, false, edits);
+        let id = "caelestia/default";
+        let light = resolve(id, false, Some(&overrides));
+        assert_eq!(light.palette.primary.hex(), "012345");
+        assert_eq!(light.source, light.palette.primary);
+        assert_eq!(
+            light.palette.surface,
+            resolve(id, false, None).palette.surface
+        );
+        assert_eq!(resolve(id, true, Some(&overrides)), resolve(id, true, None));
+        assert_ne!(
+            resolve(id, false, None).palette.primary,
+            light.palette.primary
+        );
+        assert_eq!(
+            resolve("nord/medium", false, Some(&overrides))
+                .palette
+                .on_surface
+                .hex(),
+            "abcdef"
+        );
+        assert_eq!(resolve("", true, Some(&overrides)), resolve("", true, None));
     }
 
     #[test]
@@ -445,7 +506,7 @@ mod tests {
         ];
         for (v, (dp, lp, dc, lc)) in Variant::ALL.into_iter().zip(expected) {
             for (dark, primary, container) in [(true, dp, dc), (false, lp, lc)] {
-                let p = Theme::resolve(0x7e57c2, dark, v, "", false).palette;
+                let p = Theme::resolve(0x7e57c2, dark, v, "", false, None).palette;
                 assert_eq!(p.primary.hex(), primary, "{v:?}");
                 assert_eq!(p.surface_container.hex(), container, "{v:?}");
             }

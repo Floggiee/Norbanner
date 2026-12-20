@@ -241,6 +241,8 @@ section!(MaterialYou {
         ..ThemeConfig::default()
     },
     scheme: String = String::new(),
+    /// Only changed colour roles, keyed by preset ID and its light or dark mode.
+    overrides: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> = Default::default(),
     smart_scheme: bool = true,
     mono: String = "Cascadia Mono".into(),
 });
@@ -1070,6 +1072,13 @@ impl Config {
         b.rounding = b.rounding.clamp(0.0, 80.0);
         b.smoothing = b.smoothing.clamp(0.0, 80.0);
         let a = &mut self.appearance;
+        // Settings clears individual roles with an empty value in its nested patch.
+        a.material_you.overrides.retain(|_, roles| {
+            roles.retain(|_, value| {
+                value.starts_with('#') && value.len() == 7 && parse_hex(value).is_some()
+            });
+            !roles.is_empty()
+        });
         a.anim_scale = a.anim_scale.clamp(0.0, 5.0);
         a.neon_speed = a.neon_speed.clamp(0.25, 4.0);
         a.neon_width = a.neon_width.clamp(0.25, 4.0);
@@ -1792,6 +1801,38 @@ mod tests {
         let without = saved(3, false);
         assert_eq!(on(&without).len(), 8);
         assert!(!power(&without));
+    }
+
+    #[test]
+    fn scheme_edits_survive_reload_and_reset_individually() -> serde_json::Result<()> {
+        let mut value = serde_json::to_value(Config::default())?;
+        let edit = |roles| serde_json::json!({"appearance":{"materialYou":{"overrides":{"nord/medium/dark": roles}}}});
+        merge(
+            &mut value,
+            edit(serde_json::json!({"primary":"#012345","surface":"#111111"})),
+        );
+        merge(
+            &mut value,
+            edit(serde_json::json!({"primary":"","onSurface":"not a colour"})),
+        );
+        let config: Config = serde_json::from_value(value)?;
+        let config = config.sanitized();
+        let edits = &config.appearance.material_you.overrides["nord/medium/dark"];
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits["surface"], "#111111");
+        assert_eq!(config.clone().for_shell().theme, Config::default().theme);
+        let mut value = serde_json::to_value(config)?;
+        merge(&mut value, edit(serde_json::json!({"surface":""})));
+        let cleared: Config = serde_json::from_value(value)?;
+        assert!(
+            cleared
+                .sanitized()
+                .appearance
+                .material_you
+                .overrides
+                .is_empty()
+        );
+        Ok(())
     }
 
     #[test]

@@ -2276,6 +2276,55 @@ mod tests {
     }
 
     #[test]
+    fn taskbar_popouts_match_across_designs() {
+        let mut state = devices(8);
+        state.brightness.insert(1, 0.6);
+        for dpi in [1.0, 1.5, 2.0] {
+            for thickness in [32., 44., 70., 96.] {
+                let sizes = |design| {
+                    let mut cfg = Config::default();
+                    cfg.appearance.design = design;
+                    cfg.appearance.font.size.scale = 1.25;
+                    cfg.appearance.spacing.scale = 1.1;
+                    cfg.bar.thickness = thickness;
+                    cfg.bar.drawer_icon_scale = 1.3;
+                    cfg.osd.enable_brightness = true;
+                    let cfg = cfg.for_shell();
+                    let t = Tokens::for_scale(&cfg, dpi);
+                    let ctx = Ctx {
+                        t: &t,
+                        config: &cfg,
+                        state: &state,
+                    };
+                    [
+                        wifi::size(&ctx),
+                        bluetooth::size(&ctx),
+                        tray::size(&ctx),
+                        battery::size(&ctx),
+                        crate::modules::keyboard::size(&ctx),
+                        mixer::size(&ctx),
+                        osd::size(&ctx, 1),
+                        osd::size(&ctx, 2),
+                        window_list::size(&ctx, None),
+                        update::size(&ctx),
+                        crate::modules::folder::size(&ctx, 6),
+                        session::size(&ctx, 1080.),
+                        crate::notifications::drawer_size(
+                            &t,
+                            Rect::new(0., 0., 1920., 1080.),
+                            &state.notifications,
+                        ),
+                    ]
+                };
+                assert_eq!(
+                    sizes(norbanner_config::Design::Norbanner),
+                    sizes(norbanner_config::Design::MaterialYou)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn panel_sizes_are_independent_of_osd_for_empty_and_full_lists() {
         let mut cfg = Config::default();
         cfg.appearance.design = norbanner_config::Design::MaterialYou;

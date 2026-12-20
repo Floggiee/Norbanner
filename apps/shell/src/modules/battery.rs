@@ -134,7 +134,7 @@ fn saver_key(battery: Battery) -> &'static str {
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     (
-        t.panel_base * 6.0 + t.padding.large * 2.0,
+        t.bar_inner * 6.0 + t.padding.large * 2.0,
         t.font.normal * 12.0 + t.padding.large * 2.0,
     )
 }

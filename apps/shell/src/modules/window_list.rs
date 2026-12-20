@@ -22,7 +22,7 @@ const MAX_ROWS: usize = 6;
 
 /// The window pictures' size, 16:9.
 fn thumb_size(ui: &Ctx) -> (f32, f32) {
-    let k = ui.t.panel_base / 44.0;
+    let k = ui.t.bar_inner / 44.0;
     (136.0 * k, 76.5 * k)
 }
 
@@ -42,14 +42,14 @@ fn header_height(ui: &Ctx, player: bool) -> f32 {
                     0
                 });
         if count > 2 {
-            return ui.t.panel_base * if count > 3 { 1.85 } else { 1.3 };
+            return ui.t.bar_inner * if count > 3 { 1.85 } else { 1.3 };
         }
     }
-    ui.t.panel_base * 0.85
+    ui.t.bar_inner * 0.85
 }
 
 fn controls_height(ui: &Ctx) -> f32 {
-    ui.t.panel_base * 2.5
+    ui.t.bar_inner * 2.5
 }
 
 /// What `app` is playing, when it is the app the player controls belong to.
@@ -227,8 +227,8 @@ pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
         + usize::from(
             ui.config.bar.workspaces.show_workspace_buttons && ui.state.desktops.list.len() > 1,
         );
-    let w = count.saturating_sub(1) as f32 * t.panel_base * 0.6
-        + base * (t.panel_base / 44.0)
+    let w = count.saturating_sub(1) as f32 * t.bar_inner * 0.6
+        + base * (t.bar_inner / 44.0)
         + t.padding.medium * 2.0;
     // The playing app: its name and the player, no window pictures.
     let player = app.and_then(|a| playing(ui.state, a)).is_some();
@@ -274,7 +274,7 @@ pub fn draw(
     let area = rect.inset(t.padding.medium);
 
     // Header: icon and the app's name.
-    let icon_side = t.panel_base * 0.85 * 0.62;
+    let icon_side = t.bar_inner * 0.85 * 0.62;
     let icon = Rect::new(
         area.x + t.padding.small,
         area.y + (header_h - icon_side) / 2.0,
@@ -297,7 +297,7 @@ pub fn draw(
     if track.is_some()
         && let Some(&hwnd) = app.windows.first()
     {
-        let side = t.panel_base * 0.6;
+        let side = t.bar_inner * 0.6;
         let close = Rect::new(
             area.right() - side - t.padding.small,
             area.y + (header_h - side) / 2.0,
@@ -365,7 +365,7 @@ pub fn draw(
         };
         // Close button at the row's end, pushed after the row so it wins
         // the click.
-        let close_side = (t.panel_base * 0.6).min(row.h / 3.0);
+        let close_side = (t.bar_inner * 0.6).min(row.h / 3.0);
         let close = Rect::new(
             row.right() - close_side - (row.h - close_side) / 2.0,
             row.y + (row.h - close_side) / 2.0,

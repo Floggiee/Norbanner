@@ -1897,8 +1897,9 @@ impl App {
             && a.material_you.smart_scheme
             && self.achromatic
             && self.config.theme.source == SchemeSource::Wallpaper;
-        self.theme = Theme::resolve(source, dark, variant, scheme, mono);
-        self.theme_other = Theme::resolve(source, !dark, variant, scheme, mono);
+        let overrides = a.material().then_some(&a.material_you.overrides);
+        self.theme = Theme::resolve(source, dark, variant, scheme, mono, overrides);
+        self.theme_other = Theme::resolve(source, !dark, variant, scheme, mono, overrides);
         if self.config.theme.liquid_glass {
             self.theme.palette = self.theme.palette.liquid(dark);
             self.theme_other.palette = self.theme_other.palette.liquid(!dark);

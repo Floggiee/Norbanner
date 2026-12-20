@@ -39,7 +39,7 @@ export interface Config {
   version: number;
   appearance: {
     design: "norbanner" | "materialYou";
-    materialYou: { theme: Config["theme"]; scheme: string; smartScheme: boolean; mono: string };
+    materialYou: { theme: Config["theme"]; scheme: string; overrides: Record<string, Palette>; smartScheme: boolean; mono: string };
     rounding: Scale;
     spacing: Scale;
     padding: Scale;
