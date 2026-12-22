@@ -23,7 +23,7 @@ use std::{
 use norbanner_config::Config;
 use norbanner_shell::{autostart, launcher, pins, shell_link};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, window::Color};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The shell is installed next to this app.
@@ -205,7 +205,20 @@ async fn scheme_preview(
             .into_iter()
             .find(|v| v.id() == theme.variant)
             .unwrap_or_default();
-        let p = norbanner_theme::Theme::from_source(source, dark, variant).palette;
+        let custom = if theme.source == SchemeSource::Custom {
+            norbanner_theme::Custom {
+                primary: norbanner_config::parse_hex(&theme.source_color),
+                secondary: norbanner_config::parse_hex(&theme.custom_secondary),
+                tertiary: norbanner_config::parse_hex(&theme.custom_tertiary),
+                surface: norbanner_config::parse_hex(&theme.custom_surface),
+                text: norbanner_config::parse_hex(&theme.custom_text),
+            }
+        } else {
+            norbanner_theme::Custom::default()
+        };
+        let p = norbanner_theme::Theme::from_source(source, dark, variant)
+            .customized(&custom)
+            .palette;
         let roles = [
             ("source", norbanner_theme::Color::from_u32(source)),
             ("primary", p.primary),
@@ -383,29 +396,6 @@ async fn wallpaper_preview() -> Option<String> {
     .await
     .ok()
     .flatten()
-}
-
-/// The wallpaper behind the window, for its glass: width and height (four
-/// bytes each), then its pixels. Empty when it is not a picture that stays
-/// still, which would not match what is on the screen.
-#[tauri::command]
-async fn wallpaper_picture(window: tauri::WebviewWindow) -> tauri::ipc::Response {
-    let picture = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        if norbanner_shell::wallpaper::engine_showing().is_some() {
-            return None;
-        }
-        let image = norbanner_shell::imagery::wallpaper_behind(picture?, 1600)?;
-        let mut bytes = Vec::with_capacity(image.bgra.len() + 8);
-        bytes.extend(image.width.to_le_bytes());
-        bytes.extend(image.height.to_le_bytes());
-        for [b, g, r, _] in image.bgra.as_chunks::<4>().0 {
-            bytes.extend([*r, *g, *b, 255]);
-        }
-        Some(bytes)
-    })
-    .await;
-    tauri::ipc::Response::new(bytes.ok().flatten().unwrap_or_default())
 }
 
 /// Asks for an image with Windows' own open dialog; the chosen file's path,
@@ -721,11 +711,52 @@ fn show_window(app: &AppHandle) {
     let Some(config) = app.config().app.windows.first() else {
         return;
     };
-    if let Err(error) =
-        WebviewWindowBuilder::from_config(app, config).and_then(|window| window.build())
+    // Until the page is there, no flash of the other theme's colour.
+    let mode = get_config().unwrap_or_default().theme.mode;
+    let light = match mode {
+        norbanner_config::Mode::Light => true,
+        norbanner_config::Mode::Dark => false,
+        norbanner_config::Mode::System => norbanner_shell::system::uses_light_theme(),
+    };
+    let blank = if light {
+        Color(250, 248, 255, 255)
+    } else {
+        Color(18, 19, 24, 255)
+    };
+    if let Err(error) = WebviewWindowBuilder::from_config(app, config)
+        .and_then(|window| window.background_color(blank).build())
     {
         eprintln!("norbanner-settings: {error}");
     }
+}
+
+/// While the window is not the one in use, WebView2 gives back the memory it
+/// keeps to be quicker. The page goes on as it was.
+fn spare_memory(window: &tauri::Window, used: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows::core::Interface;
+    let Some(window) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
+    let _ = window.with_webview(move |webview| {
+        let level = if used {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        };
+        // SAFETY: Plain calls on the window's own webview, on its thread. An
+        // older WebView2 does not have the interface, and stays as it is.
+        unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2()
+                && let Ok(core) = core.cast::<ICoreWebView2_19>()
+            {
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
 }
 
 fn main() {
@@ -762,6 +793,11 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(used) = event {
+                spare_memory(window, *used);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_config,
             get_bar_pins,
@@ -779,7 +815,6 @@ fn main() {
             open_repository,
             edit_desktop,
             wallpaper_preview,
-            wallpaper_picture,
             pick_logo,
             pick_wallpaper,
             pick_animation,

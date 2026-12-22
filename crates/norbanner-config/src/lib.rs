@@ -208,6 +208,12 @@ section!(
         source: SchemeSource = SchemeSource::Wallpaper,
         /// `#rrggbb`, used when `source` is `custom`.
         source_color: String = "#9ccbfb".into(),
+        /// More `#rrggbb` colours for the `custom` source; empty ones come
+        /// from `source_color`.
+        custom_secondary: String = String::new(),
+        custom_tertiary: String = String::new(),
+        custom_surface: String = String::new(),
+        custom_text: String = String::new(),
         mode: Mode = Mode::Dark,
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
@@ -369,6 +375,13 @@ section!(
         centered: bool = false,
         /// Always shown and reserved; otherwise it slides out on hover.
         persistent: bool = true,
+        /// Size of the bar, 1 = normal.
+        scale: f32 = 1.0,
+        /// How large its app icons are: `small`, `medium`, `large` or
+        /// `custom` (`custom_icon_size`).
+        icon_size: String = "medium".into(),
+        /// 20 to 100; 50 is `medium`.
+        custom_icon_size: u32 = 50,
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
@@ -428,6 +441,19 @@ section!(
     }
 );
 
+impl Bar {
+    /// How large the app icons are, from 20 to 100.
+    #[must_use]
+    pub fn icon_step(&self) -> u32 {
+        match self.icon_size.as_str() {
+            "small" => 35,
+            "large" => 75,
+            "custom" => self.custom_icon_size,
+            _ => 50,
+        }
+    }
+}
+
 /// An app folder in the bar: a name the user gave it and its apps' ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -440,6 +466,9 @@ section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
         enabled: bool = true,
+        /// The sections it shows: `dashboard`, `media`, `performance` and
+        /// `weather`. Other ids, like the old `workspaces`, are ignored.
+        sections: Vec<String> = vec!["dashboard".into(), "media".into(), "performance".into(), "weather".into(), "workspaces".into()],
         show_on_hover: bool = true,
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: top (the default), bottom, left or right.
@@ -463,6 +492,15 @@ section!(
         scale: f32 = 1.0,
     }
 );
+
+impl Dashboard {
+    /// Whether it shows `section`: `dashboard` (the user, the date and the
+    /// calendar), `media`, `performance` or `weather`.
+    #[must_use]
+    pub fn shows(&self, section: &str) -> bool {
+        self.sections.iter().any(|id| id == section)
+    }
+}
 
 section!(
     /// The app launcher at the bottom.
@@ -1065,6 +1103,7 @@ impl Config {
                 },
             );
         }
+        self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -1163,6 +1202,13 @@ impl Config {
             }
         }
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
+        self.bar.scale = self.bar.scale.clamp(0.7, 1.5);
+        if !["dashboard", "media", "performance", "weather"]
+            .iter()
+            .any(|section| self.dashboard.shows(section))
+        {
+            self.dashboard.sections.push("dashboard".into());
+        }
         if !matches!(
             self.dashboard.lyrics_animation.as_str(),
             "beautiful" | "sweep" | "word" | "line" | "fade"
@@ -1462,6 +1508,7 @@ mod tests {
         assert_eq!(config.border.rounding, 25.0);
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
+        assert_eq!(config.bar.scale, 1.0);
         assert_eq!(config.desktop.icon_size, "medium");
         assert_eq!(config.desktop.icon_size_px(), 46);
         assert_eq!(
@@ -1496,19 +1543,74 @@ mod tests {
     }
 
     #[test]
-    fn legacy_dashboard_sections_do_not_affect_folder_button_or_dashboard()
-    -> Result<(), serde_json::Error> {
+    fn dashboard_sections_and_folder_button_are_independent() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(
             r#"{"bar":{"showAddFolder":false},"dashboard":{"sections":["media"],"showOnHover":false}}"#,
         )?;
         assert!(!config.bar.show_add_folder);
         assert!(!config.dashboard.show_on_hover);
-        assert!(
-            serde_json::to_value(config.dashboard)?
-                .get("sections")
-                .is_none()
-        );
+        assert_eq!(config.dashboard.sections, ["media"]);
         Ok(())
+    }
+
+    #[test]
+    fn the_dashboard_shows_only_the_sections_in_its_list() {
+        let dashboard = Dashboard {
+            sections: vec!["media".into(), "weather".into()],
+            ..Dashboard::default()
+        };
+        assert!(dashboard.shows("media"));
+        assert!(dashboard.shows("weather"));
+        assert!(!dashboard.shows("dashboard"));
+        assert!(!dashboard.shows("performance"));
+    }
+
+    #[test]
+    fn a_dashboard_without_a_known_section_gets_the_dashboard_one() {
+        let sanitized = |sections: &[&str]| {
+            let mut config = Config::default();
+            config.dashboard.sections = sections.iter().map(|id| (*id).to_string()).collect();
+            config.sanitized().dashboard.sections
+        };
+        assert_eq!(sanitized(&[]), ["dashboard"]);
+        assert_eq!(
+            sanitized(&["workspaces", "terminal"]),
+            ["workspaces", "terminal", "dashboard"]
+        );
+        assert_eq!(sanitized(&["performance"]), ["performance"]);
+    }
+
+    #[test]
+    fn old_dashboard_lists_with_workspaces_or_terminal_still_load() -> Result<(), serde_json::Error>
+    {
+        let config: Config = serde_json::from_str(
+            r#"{"dashboard":{"sections":["media","workspaces","terminal"]}}"#,
+        )?;
+        let config = config.sanitized();
+        assert_eq!(
+            config.dashboard.sections,
+            ["media", "workspaces", "terminal"]
+        );
+        assert!(config.dashboard.shows("media"));
+        assert!(!config.dashboard.shows("dashboard"));
+        Ok(())
+    }
+
+    #[test]
+    fn bar_icons_have_three_sizes_or_one_from_20_to_100() {
+        let step = |name: &str, custom| {
+            let mut config = Config::default();
+            config.bar.icon_size = name.into();
+            config.bar.custom_icon_size = custom;
+            config.sanitized().bar.icon_step()
+        };
+        let sizes = ["small", "medium", "large", "?"].map(|name| step(name, 90));
+        assert_eq!(sizes, [35, 50, 75, 50]);
+        assert_eq!(
+            [5, 20, 64, 300].map(|n| step("custom", n)),
+            [20, 20, 64, 100]
+        );
+        assert_eq!(Config::default().bar.icon_step(), 50);
     }
 
     #[test]
@@ -1658,6 +1760,16 @@ mod tests {
         let mut config = config;
         config.bar.workspaces.app_icon_scale = 0.0;
         assert_eq!(config.sanitized().bar.workspaces.app_icon_scale, 0.75);
+    }
+
+    #[test]
+    fn the_bar_size_stays_between_seventy_and_a_hundred_and_fifty_percent() {
+        assert_eq!(Bar::default().scale, 1.0);
+        for (asked, kept) in [(0.1, 0.7), (0.7, 0.7), (1.2, 1.2), (1.5, 1.5), (9.0, 1.5)] {
+            let mut config = Config::default();
+            config.bar.scale = asked;
+            assert_eq!(config.sanitized().bar.scale, kept, "{asked}");
+        }
     }
 
     #[test]

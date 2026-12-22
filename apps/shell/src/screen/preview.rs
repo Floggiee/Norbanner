@@ -32,6 +32,7 @@ fn preview() -> Result<()> {
     register_class()?;
     let gpu = Gpu::new()?;
     let (mut config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    crate::strings::set_language(config.general.language);
     config.appearance.neon_frame = false;
     let saved = config.clone();
     let wall = wallpaper::full(&folder.join("wall.png"), 4096);
@@ -139,16 +140,25 @@ fn preview() -> Result<()> {
             // As the settings have the frame and the bar.
             "own-bar",
             "own-dashboard",
+            "own-dashboard-empty",
             "own-launcher",
             "own-launcher-live",
             "own-dashboard-live",
             "own-commands",
             "own-gallery",
             "own-beside",
+            // The bar's app icons, by size.
+            "own-icons-20",
+            "own-icons-35",
+            "own-icons-50",
+            "own-icons-75",
+            "own-icons-100",
             "own-numbers",
             "own-centre",
             // Two monitors, with more apps than fit.
             "own-more",
+            "own-many-more",
+            "own-update-more",
             "bottom-more",
             "own-windows",
             "side-more",
@@ -179,6 +189,10 @@ fn preview() -> Result<()> {
                 if view == "own-beside" {
                     config.launcher.side = config.bar.side;
                 }
+            }
+            if let Some(step) = view.strip_prefix("own-icons-") {
+                config.bar.icon_size = "custom".into();
+                config.bar.custom_icon_size = step.parse()?;
             }
             launcher.clear();
             launcher.query = match view {
@@ -237,6 +251,14 @@ fn preview() -> Result<()> {
                 screen.bar_state.folder_open = Some(bar::MORE);
                 screen.folder.set(true, 0.0, Instant::now());
             }
+            if view == "own-many-more" {
+                let list = &mut state.desktop_apps[0];
+                let ids: Vec<String> = state.apps.iter().take(24).map(|a| a.id.clone()).collect();
+                list.extend(ids.iter().map(|id| app(id, &[40])));
+            }
+            if view == "own-update-more" {
+                screen.update.set(true, 0.0, Instant::now());
+            }
             if view == "own-windows" {
                 let app = app(r"C:\Windows\notepad.exe", &[20, 21]);
                 let at = Rect::new(4.0, h as f32 * 0.4, 32.0, 32.0);
@@ -246,7 +268,14 @@ fn preview() -> Result<()> {
             state.app_numbers = view == "own-numbers";
             state.engine = view.contains("live");
             let now = Instant::now();
-            match own.unwrap_or(view).trim_end_matches("-live") {
+            let kept = view
+                .ends_with("-empty")
+                .then(|| std::mem::take(&mut state.shelf.items));
+            match own
+                .unwrap_or(view)
+                .trim_end_matches("-live")
+                .trim_end_matches("-empty")
+            {
                 "dashboard" => screen.dashboard.set(true, 0.0, now),
                 "launcher" | "commands" | "gallery" | "beside" => {
                     screen.launcher.set(true, 0.0, now)
@@ -271,6 +300,9 @@ fn preview() -> Result<()> {
                     Instant::now() + Duration::from_secs(5),
                 )?;
                 std::thread::sleep(Duration::from_millis(60));
+            }
+            if let Some(items) = kept {
+                state.shelf.items = items;
             }
             let image = screen.surface.pixels(&gpu)?;
             let name = format!("{view}-{}.bgra", if dark { "dark" } else { "light" });

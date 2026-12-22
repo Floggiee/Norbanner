@@ -72,6 +72,7 @@ use crate::{
     bluetooth, events,
     events::Event,
     hotkeys::{self, Hooks},
+    live_wallpaper::Live,
     media::{self, Control},
     modules::{Edge, bar, launcher::LauncherState, session::SessionState},
     render::{Gpu, paint},
@@ -129,6 +130,11 @@ const TIMER_WAVE: usize = 7;
 pub(crate) const TIMER_DESK_ANIM: usize = 8;
 /// How long nothing must have been open before memory is given back.
 const REST_AFTER: Duration = Duration::from_secs(12);
+/// At rest with more RAM than this, what is not in use goes too.
+const REST_RAM: usize = 64 * 1024 * 1024;
+/// How often it is given back anyway while nothing is open: songs, notices
+/// and menus take some too.
+const REST_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A look at the pointer, a moment after a burst of mouse movement.
 const TIMER_POINTER: usize = 10;
 /// The pointer may have rested long enough on an edge shared with another
@@ -223,6 +229,8 @@ enum Work {
     Claude(norbanner_shell::claude_usage::Usage),
     /// A picture of a file on the dashboard's shelf.
     ShelfThumb(PathBuf, Option<IconImage>),
+    /// A picture for the shelf was fetched from its link.
+    ShelfKept(Vec<PathBuf>),
     /// A wallpaper's picture for the launcher's gallery.
     WallThumb(PathBuf, Option<IconImage>),
     /// A wallpaper was set (or not).
@@ -1323,7 +1331,7 @@ pub struct App {
     /// its menu; a new folder otherwise.
     renaming_folder: Option<usize>,
     /// The animated wallpaper playing behind the desktop, if any.
-    live: Option<crate::live_wallpaper::Live>,
+    live: Option<Live>,
     /// The launcher commands with a shortcut (id, keys), in the order they
     /// were registered, and the shortcuts Windows refused.
     shortcuts: Vec<(String, String)>,
@@ -1629,6 +1637,7 @@ impl App {
                     let _ = tx.send(Work::Avatar(avatar));
                 }
                 notify();
+                crate::pace::in_background();
                 let apps = norbanner_shell::apps::list();
                 // The bar's own pins once it has them, else the taskbar's.
                 let pins = match &own_pins {
@@ -1876,11 +1885,31 @@ impl App {
             SchemeSource::Custom => norbanner_config::parse_hex(&self.config.theme.source_color),
         }
         .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
-        self.theme = Theme::from_source(source, dark, variant);
-        self.theme_other = Theme::from_source(source, !dark, variant);
+        let picked = &self.config.theme;
+        let custom = if picked.source == SchemeSource::Custom {
+            norbanner_theme::Custom {
+                primary: norbanner_config::parse_hex(&picked.source_color),
+                secondary: norbanner_config::parse_hex(&picked.custom_secondary),
+                tertiary: norbanner_config::parse_hex(&picked.custom_tertiary),
+                surface: norbanner_config::parse_hex(&picked.custom_surface),
+                text: norbanner_config::parse_hex(&picked.custom_text),
+            }
+        } else {
+            norbanner_theme::Custom::default()
+        };
+        // The opposite theme is for what needs the other contrast: it takes
+        // the accents, not the background and its text.
+        let accents = norbanner_theme::Custom {
+            surface: None,
+            text: None,
+            ..custom
+        };
+        self.theme = Theme::from_source(source, dark, variant).customized(&custom);
+        self.theme_other =
+            Theme::from_source(source, !self.theme.dark, variant).customized(&accents);
         if self.config.theme.liquid_glass {
-            self.theme.palette = self.theme.palette.liquid(dark);
-            self.theme_other.palette = self.theme_other.palette.liquid(!dark);
+            self.theme = self.theme.liquid(&custom);
+            self.theme_other = self.theme_other.liquid(&accents);
         }
         // The glass bends the sharp wallpaper, which is otherwise loaded
         // only for Norbanner's own desktop.
@@ -1950,9 +1979,8 @@ impl App {
         let enabled = self.config.general.reserve_space;
         let border = self.config.border.thickness;
         for screen in &mut self.screens {
-            let t = Tokens::for_scale(&self.config, screen.scale);
             let bar = if self.config.bar.persistent {
-                bar::width(t.bar_inner, border, t.padding.small)
+                bar::width_for(&self.config, screen.scale)
             } else {
                 border
             };
@@ -2050,6 +2078,14 @@ impl App {
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
         for window in self.tracker.list_with_workspaces(true) {
+            if tracker::is_empty_frame(window.hwnd)
+                && self
+                    .window_desktops
+                    .as_ref()
+                    .is_none_or(|d| d.is_on_current(window.hwnd))
+            {
+                continue;
+            }
             let index = self
                 .window_desktops
                 .as_ref()
@@ -2594,6 +2630,7 @@ impl App {
         let _ = thread::Builder::new().name("apps".into()).spawn(move || {
             // SAFETY: COM for this worker thread only.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            crate::pace::in_background();
             let apps = norbanner_shell::apps::list();
             let pins = match &own_pins {
                 Some(ids) => norbanner_shell::pins::configured(ids),
@@ -3008,6 +3045,40 @@ impl App {
     pub fn drag_ended(&mut self) {
         self.state.shelf.receiving = false;
         self.poll_pointer();
+        self.mark_all_dirty();
+    }
+
+    /// Puts what was dropped or pasted on the shelf; a picture that is only
+    /// a link is fetched first, on a worker.
+    fn keep_on_shelf(&mut self, taken: crate::draft::Taken) {
+        let crate::draft::Taken { files, picture } = taken;
+        if let Some(link) = picture {
+            let tx = self.work_tx.clone();
+            let control = self.control.0 as isize;
+            let _ = thread::Builder::new()
+                .name("shelf-picture".into())
+                .spawn(move || {
+                    let kept = match crate::draft::fetch(&link) {
+                        Some(path) => {
+                            // Made for the shelf, and not needed now.
+                            for file in files {
+                                let _ = std::fs::remove_file(file);
+                            }
+                            vec![path]
+                        }
+                        None => files,
+                    };
+                    let _ = tx.send(Work::ShelfKept(kept));
+                    wake(control);
+                });
+            return;
+        }
+        if files.is_empty() {
+            return;
+        }
+        self.state.shelf.add(files);
+        self.state.shelf.save();
+        self.request_shelf_thumbs();
         self.mark_all_dirty();
     }
 
@@ -3452,6 +3523,7 @@ impl App {
             glass: crate::ui::glass(&self.config, &self.theme.palette)
                 .map(|(_, c)| (self.config.theme.glass_tint, c)),
             moving: crate::ui::desktop_moves(&self.config, &self.state),
+            rounding: self.config.appearance.rounding.scale,
         }
     }
 
@@ -4837,6 +4909,7 @@ impl App {
                 self.state.shelf.save();
                 self.mark_all_dirty();
             }
+            Action::ShelfPaste => self.keep_on_shelf(crate::draft::take_clipboard()),
             Action::ShelfClear => {
                 self.state.shelf.clear();
                 self.state.shelf.save();
@@ -5469,8 +5542,12 @@ impl App {
                     let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
                     screen.bar_state.folder_open = Some(k);
-                    screen.folder.set(true, scale, Instant::now());
                     screen.dirty = true;
+                    // Opened below, unless another panel is in its place.
+                    if k != bar::MORE {
+                        screen.folder.set(true, scale, Instant::now());
+                    }
+                    self.hover(Instant::now());
                 }
             }
             Action::CreateFolder(name) => {
@@ -5484,6 +5561,12 @@ impl App {
                 });
                 self.close_keyboard_drawers();
                 self.mark_all_dirty();
+            }
+            Action::RenameItem(name) => {
+                // A name that is taken leaves the field open for another.
+                if self.rename_icon(&name) {
+                    self.close_keyboard_drawers();
+                }
             }
             Action::Desk(action) => self.desk_perform(action),
             Action::CalendarMonth(delta) => {
@@ -5952,22 +6035,15 @@ impl App {
                 };
                 // An app in the launcher may be dragged onto the bar.
                 screen.launch_drag = match hit.as_ref().map(|h| &h.kind) {
-                    Some(HitKind::Click(Action::LauncherRun(index))) => self
-                        .launcher
-                        .items
-                        .get(*index)
-                        .and_then(|item| match &item.kind {
-                            crate::modules::launcher::Kind::App(id) => Some(id.clone()),
-                            _ => None,
-                        })
-                        .map(|app_id| crate::screen::LaunchDrag {
-                            app_id,
-                            from: (lx, ly),
-                            at: (lx, ly),
-                            moving: false,
-                        }),
+                    Some(HitKind::Click(action)) => self.launcher.app_of(action),
                     _ => None,
-                };
+                }
+                .map(|app_id| crate::screen::LaunchDrag {
+                    app_id,
+                    from: (lx, ly),
+                    at: (lx, ly),
+                    moving: false,
+                });
                 match hit.map(|h| (h.rect, h.kind)) {
                     Some((_, HitKind::Click(action))) => screen.pressed = Some(action),
                     Some((rect, HitKind::VSlider(slider))) => {
@@ -6233,11 +6309,8 @@ impl App {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
             }
-            Event::FilesDropped(paths) => {
-                self.state.shelf.add(paths);
-                self.state.shelf.save();
-                self.request_shelf_thumbs();
-                self.mark_all_dirty();
+            Event::FilesDropped(taken) => {
+                self.keep_on_shelf(taken);
             }
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
@@ -6862,7 +6935,7 @@ impl App {
                         self.drop_old_wallpaper();
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
-                    self.rest_at = Some(now + REST_AFTER);
+                    self.rest_soon();
                     // The animated one it replaces can go now.
                     self.wall_reading = None;
                     self.sync_live();
@@ -6877,7 +6950,7 @@ impl App {
                         self.forget_subject();
                         self.state.subject = Some((number, image.map(Arc::new)));
                         // Looking for it took a lot of memory.
-                        self.rest_at = Some(now + REST_AFTER);
+                        self.rest_soon();
                         self.mark_desks_dirty();
                     }
                 }
@@ -6885,6 +6958,10 @@ impl App {
                 Work::Notifications(generation, history) => {
                     self.notifications_arrived(generation, history)
                 }
+                Work::ShelfKept(files) => self.keep_on_shelf(crate::draft::Taken {
+                    files,
+                    picture: None,
+                }),
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
                         && self.state.shelf.items.contains(&path)
@@ -7186,28 +7263,34 @@ impl App {
         }
     }
 
+    /// Something large is gone: its memory goes back after the usual wait.
+    fn rest_soon(&mut self) {
+        self.rest_at = Some(Instant::now() + REST_AFTER);
+    }
+
     /// A while after the last panel closed, the memory they took goes back
     /// to Windows: the pictures Direct2D and the graphics driver keep in
     /// case they are drawn again, and the holes in the heap.
     fn rest(&mut self) {
         let now = Instant::now();
         let open = self.state.overlay.is_some()
-            || self.screens.iter().any(|s| {
-                s.launcher.wanted
-                    || s.dashboard.wanted
-                    || s.session.wanted
-                    || s.notifications.wanted
-                    || s.animating(now)
-            });
+            || self
+                .screens
+                .iter()
+                .any(|s| s.panel_wanted() || s.animating(now));
         if open {
-            self.rest_at = Some(now + REST_AFTER);
+            self.rest_soon();
         } else if self.rest_at.is_some_and(|at| now >= at) {
-            self.rest_at = None;
+            self.rest_at = Some(now + REST_EVERY);
             // A video needs what it has.
-            if self.live.is_none() {
+            let still = self.live.as_ref().is_none_or(Live::idle);
+            if still {
                 self.gpu.rest();
             }
             norbanner_shell::power::release_heap();
+            if still {
+                norbanner_shell::power::trim_memory_over(REST_RAM);
+            }
         }
     }
 
@@ -7299,13 +7382,14 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let resources_visible = self.screens.iter().any(|screen| {
-            screen.dashboard.wanted
-                && matches!(
-                    screen.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        let resources_visible = self.config.dashboard.shows("performance")
+            && self.screens.iter().any(|screen| {
+                screen.dashboard.wanted
+                    && matches!(
+                        screen.dash_state.page,
+                        crate::modules::dashboard::Page::Dashboard
+                    )
+            });
         if resources_visible {
             let usage = self.sampler.sample();
             if usage != self.state.usage {
@@ -7435,8 +7519,7 @@ impl App {
         // take it.
         let carrying = self.desk_icon_drag.as_ref().is_some_and(|d| d.moved);
         for screen in &mut self.screens {
-            let t = Tokens::for_scale(config, screen.scale);
-            let full_bar = bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+            let full_bar = bar::width_for(config, screen.scale);
             let pointer = screen.pointer;
             let bar_edge = Edge::from(config.bar.side);
             let p = screen.placements;
@@ -7464,9 +7547,16 @@ impl App {
                 // Not over an open launcher: the two would collide. Only the
                 // top edge knows whether another monitor shares it.
                 let shared = matches!(edge, Edge::Top) && screen.top_shared;
+                // Nor over the second bar, or its button.
+                let strip = screen.folder.wanted && screen.strip_over(open)
+                    || pointer.is_some_and(|(x, y)| {
+                        let mut tiles = screen.bar_state.folder_tiles.iter();
+                        tiles.any(|(r, k)| *k == bar::MORE && r.contains(x, y))
+                    });
                 let reachable = (screen.dashboard.wanted || !shared)
                     && !screen.launcher.wanted
-                    && !screen.notifications.wanted;
+                    && !screen.notifications.wanted
+                    && (screen.dashboard.wanted || !strip);
                 let over_notch = p
                     .dashboard_notch
                     .is_some_and(|n| pointer.is_some_and(|(x, y)| n.hit.contains(x, y)));
@@ -7845,18 +7935,37 @@ impl App {
                 // The last hidden app closed, or there is room again.
                 let gone = screen.bar_state.folder_open == Some(crate::modules::bar::MORE)
                     && screen.bar_state.hidden.is_empty();
+                // The second bar may stand a little off its button: what is
+                // between them is part of it.
+                let mut reach = p.folder.content;
+                if let (Some(_), Some(r)) = (p.strip_open, anchor) {
+                    if matches!(bar_edge, Edge::Left | Edge::Right) {
+                        let end = reach.bottom().max(r.bottom());
+                        reach.y = reach.y.min(r.y);
+                        reach.h = end - reach.y;
+                    } else {
+                        let end = reach.right().max(r.right());
+                        reach.x = reach.x.min(r.x);
+                        reach.w = end - reach.x;
+                    }
+                }
                 let over_bubble = !gone
                     && screen.folder.wanted
                     && free_for(BarSpot::Folder)
-                    && bubble_reached(pointer, p.folder.content, anchor, bar_edge);
+                    && bubble_reached(pointer, reach, anchor, bar_edge);
                 if let Some((_, k)) = tile
                     && screen.bar_state.folder_open != Some(k)
                 {
                     screen.bar_state.folder_open = Some(k);
                     screen.dirty = true;
                 }
-                let want =
-                    (tile.is_some() || over_bubble) && !panel_open && !screen.launcher.wanted;
+                // The second bar gives way to any panel it would be over.
+                let blocked =
+                    screen.bar_state.folder_open == Some(bar::MORE) && screen.strip_blocked();
+                let want = (tile.is_some() || over_bubble)
+                    && !panel_open
+                    && !screen.launcher.wanted
+                    && !blocked;
                 if want != screen.folder.wanted {
                     screen.folder.set(want, scale, now);
                     screen.dirty = true;
@@ -7989,7 +8098,13 @@ impl App {
             .as_ref()
             .is_some_and(|view| crate::modules::lyrics::moving(view, anim_scale, now));
         for screen in &mut self.screens {
-            let want = lyrics_on && on_desktop && !screen.dashboard.wanted && !screen.is_fullscreen;
+            // The second bar goes before the lyrics where both would be.
+            let strip = screen.folder.wanted && screen.strip_over(screen.placements.lyrics_open);
+            let want = lyrics_on
+                && on_desktop
+                && !screen.dashboard.wanted
+                && !screen.is_fullscreen
+                && !strip;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;
@@ -8011,6 +8126,10 @@ impl App {
                     now,
                     anim_scale,
                 );
+            // Noted here too: a bubble may come and go within a second.
+            if moving {
+                self.rest_at = Some(now + REST_AFTER);
+            }
             if !(screen.dirty || screen.tick || moving) {
                 continue;
             }
