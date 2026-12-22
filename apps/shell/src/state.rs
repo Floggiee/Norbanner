@@ -571,6 +571,9 @@ pub struct Logo {
     pub delays: Vec<u32>,
     /// When it started moving.
     pub start: Instant,
+    /// Norbanner's own, which is drawn as it is: only the user's image takes
+    /// the corners chosen in Settings.
+    pub own: bool,
 }
 
 impl Logo {

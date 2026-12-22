@@ -749,9 +749,9 @@ impl Drop for HiddenLayers {
 }
 
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
-/// with transparency included), or Norbanner's own when empty or unreadable.
-/// Requires COM on the calling thread.
-fn load_logo(path: &str) -> Option<Logo> {
+/// with transparency included) as a square, filled with `cover` or else whole;
+/// Norbanner's own when empty or unreadable. Requires COM on the calling thread.
+fn load_logo(path: &str, cover: bool) -> Option<Logo> {
     static BUNDLED: &[u8] = include_bytes!("../../../assets/brand/norbanner-1024.png");
     let path = Path::new(path.trim());
     let (frames, delays): (Vec<IconImage>, Vec<u32>) = if path.as_os_str().is_empty() {
@@ -768,40 +768,21 @@ fn load_logo(path: &str) -> Option<Logo> {
                 path.file_name().unwrap_or_default().display()
             ));
         }
-        let still = norbanner_shell::wallpaper::thumbnail(path, 256);
+        let still = norbanner_shell::wallpaper::thumbnail(path, 512);
         (still.into_iter().collect(), Vec::new())
     };
-    let frames = if frames.is_empty() {
+    let own = frames.is_empty();
+    let frames = if own {
         vec![norbanner_shell::imagery::decode(BUNDLED, 128, 4_000_000)?]
     } else {
-        trim_transparent(frames)
+        norbanner_shell::imagery::squared(frames, cover)
     };
     Some(Logo {
+        own,
         frames,
         delays,
         start: Instant::now(),
     })
-}
-
-/// Crops transparent margins (logos often come with a wide empty border),
-/// keeping the result square so it centres in its slot.
-fn trim_transparent(frames: Vec<IconImage>) -> Vec<IconImage> {
-    let Some(first) = frames.first() else {
-        return frames;
-    };
-    let (width, height, frames) = norbanner_core::crop::trim_transparent(
-        first.width,
-        first.height,
-        frames.into_iter().map(|image| image.bgra).collect(),
-    );
-    frames
-        .into_iter()
-        .map(|bgra| IconImage {
-            width,
-            height,
-            bgra,
-        })
-        .collect()
 }
 
 fn shows_logo(screen: &Screen, border: f32) -> bool {
@@ -1570,6 +1551,7 @@ impl App {
         // Apps, the account picture and the logo, once.
         let tx = self.work_tx.clone();
         let logo_path = self.config.bar.logo.clone();
+        let logo_covers = self.config.bar.logo_covers();
         let logo_generation = self.logo_generation;
         let own_pins = self.config.bar.pins.clone();
         let _ = thread::Builder::new()
@@ -1577,7 +1559,7 @@ impl App {
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                if let Some(logo) = load_logo(&logo_path) {
+                if let Some(logo) = load_logo(&logo_path, logo_covers) {
                     let _ = tx.send(Work::Logo(logo_generation, logo));
                 }
                 if let Some(avatar) = norbanner_shell::user::picture()
@@ -2197,7 +2179,7 @@ impl App {
         let _ = thread::Builder::new().name("tray".into()).spawn(move || {
             // SAFETY: COM for this worker thread only (icons decode with WIC).
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Tray(norbanner_shell::tray_apps::running()));
+            let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
             // SAFETY: As in `start_workers`.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2423,7 +2405,8 @@ impl App {
             return;
         }
         let theme_changed = config.theme != self.config.theme;
-        if config.bar.logo != self.config.bar.logo {
+        let cover = config.bar.logo_covers();
+        if config.bar.logo != self.config.bar.logo || cover != self.config.bar.logo_covers() {
             self.logo_generation = self.logo_generation.wrapping_add(1);
             let generation = self.logo_generation;
             let tx = self.work_tx.clone();
@@ -2432,7 +2415,7 @@ impl App {
             let _ = thread::Builder::new().name("logo".into()).spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                if let Some(logo) = load_logo(&path) {
+                if let Some(logo) = load_logo(&path, cover) {
                     let _ = tx.send(Work::Logo(generation, logo));
                     // SAFETY: Posting to a possibly destroyed window is harmless.
                     unsafe {
@@ -4853,7 +4836,7 @@ impl App {
                         norbanner_shell::tray_apps::quit(&path);
                         // SAFETY: COM for this worker thread only (icons decode with WIC).
                         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                        let _ = tx.send(Work::Tray(norbanner_shell::tray_apps::running()));
+                        let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
                         // SAFETY: As in `start_workers`.
                         unsafe {
                             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(

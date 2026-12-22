@@ -31,6 +31,8 @@ export interface DeskTheme {
 }
 export interface Scale { scale: number }
 
+export type LogoFit = "cover" | "contain";
+
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
   version: number;
@@ -84,6 +86,10 @@ export interface Config {
     scale?: number;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;
+    /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
+    logoFit?: LogoFit;
+    /** 0 (square) to 100 (circle). */
+    logoRounding?: number;
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];
@@ -207,7 +213,7 @@ export const clearWallpaper = async () => {
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
-export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
+export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 

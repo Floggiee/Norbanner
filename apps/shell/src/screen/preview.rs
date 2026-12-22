@@ -139,6 +139,13 @@ fn preview() -> Result<()> {
             "own-icons-50",
             "own-icons-75",
             "own-icons-100",
+            // The user's logo: square, rounded, a circle, and shown whole.
+            "own-logo-0",
+            "own-logo-30",
+            "own-logo-100",
+            "own-logo-whole",
+            // The background apps, which arrive once the bubble is open.
+            "own-tray",
             "own-numbers",
             "own-centre",
             // Two monitors, with more apps than fit.
@@ -179,6 +186,20 @@ fn preview() -> Result<()> {
             if let Some(step) = view.strip_prefix("own-icons-") {
                 config.bar.icon_size = "custom".into();
                 config.bar.custom_icon_size = step.parse()?;
+            }
+            if let Some(shape) = view.strip_prefix("own-logo-") {
+                config.bar.logo_rounding = shape.parse().unwrap_or(30);
+                let cover = shape != "whole";
+                let path = std::path::Path::new(&config.bar.logo);
+                state.logo = norbanner_shell::imagery::logo(path, cover).map(|image| {
+                    let logo = crate::state::Logo {
+                        frames: vec![image],
+                        delays: Vec::new(),
+                        start: Instant::now(),
+                        own: false,
+                    };
+                    (u32::from(cover), Arc::new(logo))
+                });
             }
             launcher.clear();
             launcher.query = match view {
@@ -266,13 +287,25 @@ fn preview() -> Result<()> {
                 "launcher" | "commands" | "gallery" | "beside" => {
                     screen.launcher.set(true, 0.0, now)
                 }
+                "tray" => screen.tray.set(true, 0.0, now),
                 "session" | "centre" => screen.session.set(true, 0.0, now),
                 _ => {}
             }
             let tokens = Tokens::for_scale(&config, 1.0);
             let session = SessionState::default();
             // Both buffers, and time for the icons to arrive.
-            for _ in 0..if dark && view != "session" { 25 } else { 6 } {
+            let frames = if dark && view != "session" { 25 } else { 6 };
+            for frame in 0..frames {
+                if view == "own-tray" && frame == frames / 2 {
+                    state.tray = norbanner_shell::tray_apps::running()
+                        .into_iter()
+                        .map(|app| crate::state::TrayEntry {
+                            key: crate::state::image_key(&app.path),
+                            path: app.path,
+                            icon: app.icon.map(Arc::new),
+                        })
+                        .collect();
+                }
                 screen.behind = gpu.picture(&back, back.width, back.height);
                 state.icons.receive();
                 screen.draw(

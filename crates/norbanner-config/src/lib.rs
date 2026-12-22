@@ -312,6 +312,11 @@ section!(
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
+        /// How that image sits in its square: `cover` fills it, cropping
+        /// what is left over; `contain` shows it whole.
+        logo_fit: String = "cover".into(),
+        /// How round its corners are: 0 is a square, 100 a circle.
+        logo_rounding: u32 = 30,
         show_on_hover: bool = true,
         drag_threshold: f32 = 20.0,
         entries: Vec<Entry> = entries(&[
@@ -360,6 +365,12 @@ section!(
 );
 
 impl Bar {
+    /// Whether the logo's image fills its square (else it shows whole).
+    #[must_use]
+    pub fn logo_covers(&self) -> bool {
+        self.logo_fit != "contain"
+    }
+
     /// How large the app icons are, from 20 to 100.
     #[must_use]
     pub fn icon_step(&self) -> u32 {
@@ -973,6 +984,7 @@ impl Config {
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        self.bar.logo_rounding = self.bar.logo_rounding.min(100);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1409,6 +1421,18 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn the_logo_fills_its_square_unless_told_otherwise() {
+        let mut config = Config::default();
+        assert!(config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 30);
+        config.bar.logo_fit = "contain".into();
+        config.bar.logo_rounding = 400;
+        let config = config.sanitized();
+        assert!(!config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 100);
     }
 
     #[test]
