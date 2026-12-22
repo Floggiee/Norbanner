@@ -56,6 +56,10 @@ pub struct Tokens {
     // Components.
     pub bar_inner: f32,
     pub drawer_icon_base: f32,
+    /// Side of an app's tile in the bar.
+    pub bar_tile: f32,
+    /// Side of an app's tile in a folder's bubble.
+    pub folder_tile: f32,
     pub dash_date_width: f32,
     pub dash_media_width: f32,
     pub dash_cover: f32,
@@ -101,6 +105,12 @@ impl Tokens {
         Self::with_density(config, density(scale) * config.dashboard.scale)
     }
 
+    /// The bar's tokens: the screen's, times the user's size for it.
+    #[must_use]
+    pub fn for_bar(config: &Config, scale: f32) -> Self {
+        Self::with_density(config, density(scale) * config.bar.scale)
+    }
+
     #[must_use]
     pub fn with_density(config: &Config, d: f32) -> Self {
         let a = &config.appearance;
@@ -113,6 +123,13 @@ impl Tokens {
             rounding.extra_large = 25.0 * a.rounding.scale * d;
             spacing.medium = 10.0 * a.spacing.scale * d;
         }
+        // 20 to 100: from 20 to 52 pixels, 32 in the middle.
+        // Keep the saved thickness as the baseline for the medium preset.
+        let thickness = config.bar.thickness;
+        let step = config.bar.icon_step() as f32;
+        let bar_tile =
+            (12.0 + step * 0.4) * config.bar.workspaces.app_icon_scale * (thickness / 44.0);
+        let gutter = (thickness - thickness * (32.0 / 44.0)).min(12.0);
         Self {
             material,
             rounding,
@@ -131,8 +148,10 @@ impl Tokens {
                 large: 24.0 * font,
             },
             full: 10_000.0,
-            bar_inner: config.bar.thickness * d,
+            bar_inner: thickness.max(bar_tile + gutter) * d,
             drawer_icon_base: 44.0 * config.bar.drawer_icon_scale * d,
+            bar_tile: (bar_tile * d).round(),
+            folder_tile: (66.0 * config.bar.drawer_icon_scale * d).round(),
             dash_date_width: 110.0 * d,
             dash_media_width: 200.0 * d,
             dash_cover: 150.0 * d,
@@ -197,6 +216,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_bar_widens_for_large_icons_only() {
+        let sizes = |step| {
+            let mut config = Config::default();
+            config.bar.icon_size = "custom".into();
+            config.bar.custom_icon_size = step;
+            let t = Tokens::new(&config);
+            (t.bar_tile, t.bar_inner)
+        };
+        assert_eq!(sizes(20), (20.0, 44.0));
+        assert_eq!(sizes(50), (32.0, 44.0));
+        assert_eq!(sizes(100), (52.0, 64.0));
+        // As it has always been unless changed.
+        let t = Tokens::new(&Config::default());
+        assert_eq!((t.bar_tile, t.bar_inner), (32.0, 44.0));
     }
 
     #[test]

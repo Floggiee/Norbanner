@@ -214,7 +214,7 @@ fn header(ui: &mut Ui, r: Rect, u: f32, session: &SessionState) {
 /// opens the networks around.
 fn wifi(ui: &mut Ui, r: Rect, u: f32) {
     let pal = *ui.pal;
-    let radius = ROUND * u;
+    let radius = ROUND * u * ui.config.appearance.rounding.scale;
     let report = ui.state.wifi.report.as_ref();
     let joined = report.and_then(|r| r.networks.iter().find(|n| n.connected));
     let adapter = report.is_none_or(|r| r.adapter);
@@ -294,7 +294,8 @@ fn more(ui: &mut Ui, r: Rect, u: f32) {
 /// its controls.
 fn playing(ui: &mut Ui, r: Rect, u: f32) {
     let pal = *ui.pal;
-    let radius = ROUND * u;
+    let rounding = ui.config.appearance.rounding.scale;
+    let radius = ROUND * u * rounding;
     let track = ui.state.media.clone();
     card(ui, r, u, radius, None);
     let pad = 14.0 * u;
@@ -314,11 +315,11 @@ fn playing(ui: &mut Ui, r: Rect, u: f32) {
     match (&track, art) {
         (Some(track), Some(art)) => {
             let key = image_key(&format!("cc:{}:{}", track.title, art.width));
-            ui.p.glow(cover, 12.0 * u, main.with_alpha(0.5), 12.0 * u);
-            ui.p.image(key, &art, cover, 12.0 * u);
+            ui.p.glow(cover, 12.0 * u * rounding, main.with_alpha(0.5), 12.0 * u);
+            ui.p.image(key, &art, cover, 12.0 * u * rounding);
         }
         _ => {
-            ui.p.rect(cover, 12.0 * u, main.with_alpha(0.22));
+            ui.p.rect(cover, 12.0 * u * rounding, main.with_alpha(0.22));
             let (cx, cy) = cover.center();
             ui.p.icon(icons::MUSIC_NOTE, cx, cy, side * 0.5, 1.0, main);
         }
@@ -422,7 +423,7 @@ fn level(
     wheel: Action,
 ) {
     let pal = *ui.pal;
-    let radius = ROUND * u;
+    let radius = ROUND * u * ui.config.appearance.rounding.scale;
     let value = value.clamp(0.0, 1.0);
     card(ui, r, u, radius, None);
     // Near-white on a dark theme, the accent on a light one.
@@ -529,7 +530,7 @@ fn tiles(ui: &mut Ui, r: Rect, u: f32) {
 #[allow(clippy::too_many_arguments)]
 fn tile(ui: &mut Ui, r: Rect, u: f32, glyph: char, name: &str, lit: bool, action: Action) {
     let pal = *ui.pal;
-    let radius = 20.0 * u;
+    let radius = 20.0 * u * ui.config.appearance.rounding.scale;
     card(ui, r, u, radius, lit.then_some(pal.primary));
     let ink = if lit { pal.on_primary } else { pal.on_surface };
     ui.button(r, radius, ink, action);
@@ -570,7 +571,8 @@ pub fn clock_text(left: Duration) -> String {
 fn timer(ui: &mut Ui, r: Rect, u: f32) {
     let pal = *ui.pal;
     let pad = 14.0 * u;
-    card(ui, r, u, ROUND * u, None);
+    let radius = ROUND * u * ui.config.appearance.rounding.scale;
+    card(ui, r, u, radius, None);
     let running = ui.state.timer;
     let left = running.map(|t| t.ends.saturating_duration_since(ui.now));
     let side = 38.0 * u;
@@ -682,7 +684,7 @@ fn ends(ui: &mut Ui, r: Rect, u: f32, session: &SessionState) {
             );
             (20.0 - 8.0 * focus) * u
         } else {
-            20.0 * u
+            20.0 * u * ui.config.appearance.rounding.scale
         };
         card(ui, at, u, radius, ground);
         if ui.t.material {

@@ -7,24 +7,22 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
-import { Card, ColourInput, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
+import { Card, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { AnimatedWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts, commandAvailable } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
+import { ColourEditor } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
-import { startLens, type Lens, type Look } from "./lens";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "about";
-/** Quick choices for the system's main colour (`theme.sourceColor`). */
-const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
 const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "plugins", "general", "about"];
 
@@ -352,8 +350,8 @@ export function App() {
     return () => stop?.();
   }, []);
 
-  // The window's own material (acrylic) is dark or light by Windows' mode:
-  // it follows the shell's instead, or dark glass would look grey.
+  // The window's own material is dark or light by Windows' mode: it follows
+  // the shell's instead.
   const lightScheme = isLightPalette(palette);
   useEffect(() => {
     if (palette) getCurrentWindow().setTheme(lightScheme ? "light" : "dark").catch(() => {});
@@ -376,35 +374,7 @@ export function App() {
     let alive = true;
     schemePreview(theme, liveWallpaper, material).then((p) => { if (alive) setPalette(p); }).catch(() => {});
     return () => { alive = false; };
-  }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, material?.scheme, material?.smartScheme, material?.overrides, wallpaper, liveWallpaper]);
-
-  // Liquid glass: the wallpaper bent through every pane.
-  const app = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const lens = useRef<Lens | null>(null);
-  const [lensed, setLensed] = useState(false);
-  const liquid = !material && Boolean(config?.theme.liquidGlass);
-  const still = liveWallpaper === "";
-  const look: Look = { surface: palette?.surface ?? "#101418", dark: !lightScheme, tint: config?.theme.glassTint ?? 0.22 };
-  const latestLook = useRef(look);
-  latestLook.current = look;
-  useEffect(() => {
-    if (!liquid || !still || !canvas.current || !app.current) return;
-    let alive = true;
-    startLens(canvas.current, app.current, latestLook.current).then((made) => {
-      if (!alive) { made?.stop(); return; }
-      lens.current = made;
-      made?.look(latestLook.current);
-      setLensed(made !== null);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-      lens.current?.stop();
-      lens.current = null;
-      setLensed(false);
-    };
-  }, [liquid, still, wallpaper]);
-  useEffect(() => { lens.current?.look(latestLook.current); }, [look.surface, look.dark, look.tint]);
+  }, [theme?.source, theme?.sourceColor, theme?.customSecondary, theme?.customTertiary, theme?.customSurface, theme?.customText, theme?.mode, theme?.variant, material?.scheme, material?.smartScheme, material?.overrides, wallpaper, liveWallpaper]);
 
   const checkForUpdate = useCallback(() => {
     setChecking("checking");
@@ -475,7 +445,9 @@ export function App() {
   const change = useCallback((patch: Patch<Config>) => {
     if (material && patch.theme) {
       const { theme, ...rest } = patch;
-      const dynamic = theme.variant !== undefined || theme.source !== undefined || theme.sourceColor !== undefined;
+      const dynamic = theme.variant !== undefined || theme.source !== undefined || theme.sourceColor !== undefined ||
+        theme.customSecondary !== undefined || theme.customTertiary !== undefined ||
+        theme.customSurface !== undefined || theme.customText !== undefined;
       patch = { ...rest, appearance: { ...rest.appearance, materialYou: { theme, ...(dynamic ? { scheme: "" } : {}) } } };
     }
     setConfigState((current) => current && merge(current, patch));
@@ -578,6 +550,8 @@ export function App() {
     { section: "bar", label: t.showAddFolder, hint: t.showAddFolderHint, target: "bar-workspaces", keywords: "plus + folder folders add taskbar launcher command" },
     { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
+    { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
+    { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaceButtons, target: "bar-workspaces", keywords: "move windows virtual desktop workspace buttons" },
@@ -796,26 +770,16 @@ export function App() {
             ]}
             onChange={(source) => change({ theme: { source } })} />
         </Row>
-        <Row label={t.mainColours} hint={t.mainColoursHint} stacked>
-          <div className="colour-choices" role="radiogroup" aria-label={t.mainColours}>
-            {MAIN_COLOURS.map((colour) => {
-              const chosen = config.theme.source === "custom" && config.theme.sourceColor.toLowerCase() === colour;
-              return (
-                <button key={colour} type="button" role="radio" aria-checked={chosen} aria-label={colour}
-                  className="colour-choice" style={{ background: colour, "--c": colour } as CSSProperties}
-                  onClick={() => change({ theme: { source: "custom", sourceColor: colour } })} />
-              );
-            })}
-          </div>
-        </Row>
-        <SubRow open={config.theme.source === "custom"} label={t.customColour}>
-          <ColourInput label={t.customColour} value={config.theme.sourceColor}
-            onChange={(sourceColor) => change({ theme: { sourceColor } })} />
+        <SubRow open={config.theme.source === "custom"} label={t.customColours} hint={t.customColoursHint} stacked>
+          <ColourEditor t={t} theme={config.theme} palette={palette} change={change} />
         </SubRow>
         <Row label={t.resetThemeColour}>
           <button type="button" className="tonal-button"
             onClick={() => void defaultConfig().then((d) => change({
-              theme: { source: d.theme.source, sourceColor: material ? d.appearance.materialYou.theme.sourceColor : d.theme.sourceColor, variant: d.theme.variant },
+              theme: {
+                source: d.theme.source, sourceColor: material ? d.appearance.materialYou.theme.sourceColor : d.theme.sourceColor, variant: d.theme.variant,
+                customSecondary: "", customTertiary: "", customSurface: "", customText: "",
+              },
             }))}>{t.resetThemeColour}</button>
         </Row>
         <Row label={t.mode}>
@@ -1068,10 +1032,34 @@ export function App() {
             value={Math.round((config.bar.drawerIconScale ?? 1) * 100)}
             onChange={(size) => change({ bar: { drawerIconScale: size / 100 } })} />
         </Row>
+        <Row label={t.barSize}>
+          <Slider label={t.barSize} unit="%" min={70} max={150}
+            value={Math.round((config.bar.scale ?? 1) * 100)}
+            onChange={(v) => change({ bar: { scale: v / 100 } })} />
+        </Row>
         <Row label={t.barCentered} hint={t.barCenteredHint}>
           <Toggle label={t.barCentered} checked={config.bar.centered ?? false}
             onChange={(centered) => change({ bar: { centered } })} />
         </Row>
+        <Row label={t.barIconSize} hint={t.barIconSizeHint}>
+          <Segmented<DesktopIconSize> label={t.barIconSize} value={config.bar.iconSize ?? "medium"}
+            options={[
+              { value: "small", label: t.iconSizeSmall },
+              { value: "medium", label: t.iconSizeMedium },
+              { value: "large", label: t.iconSizeLarge },
+              { value: "custom", label: t.iconSizeCustom },
+            ]}
+            onChange={(iconSize) => {
+              // Adjusting by hand starts from the size there was.
+              const from = config.bar.iconSize ?? "medium";
+              change({ bar: iconSize === "custom" && from !== "custom"
+                ? { iconSize, customIconSize: BAR_ICON_STEPS[from] } : { iconSize } });
+            }} />
+        </Row>
+        <SubRow open={config.bar.iconSize === "custom"} label={t.iconSizeCustom}>
+          <Slider label={t.barIconSize} min={20} max={100} value={config.bar.customIconSize ?? 50} format={String}
+            onChange={(customIconSize) => change({ bar: { customIconSize } })} />
+        </SubRow>
         <Row label={t.replaceTaskbar} hint={t.replaceTaskbarHint}>
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}
             onChange={(replaceTaskbar) => change({ general: { replaceTaskbar } })} />
@@ -1339,6 +1327,25 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
+        <SubRow open={config.dashboard.enabled} label={t.dashboardSections} stacked>
+          <div className="dashboard-sections">
+            {([
+              ["dashboard", t.dashboard], ["media", t.dashboardMedia], ["performance", t.dashboardPerformance],
+              ["weather", t.dashboardWeather],
+            ] as const).map(([id, label], _, sections) => {
+              const enabledSections = config.dashboard.sections ?? ["dashboard", "media", "performance", "weather", "workspaces"];
+              const enabled = enabledSections.includes(id);
+              const shown = sections.filter(([section]) => enabledSections.includes(section)).length;
+              return <Row key={id} label={label}>
+                <Toggle label={label} checked={enabled}
+                  disabled={enabled && shown <= 1}
+                  onChange={(next) => change({ dashboard: { sections: next
+                    ? [...enabledSections, id]
+                    : enabledSections.filter((section) => section !== id) } })} />
+              </Row>;
+            })}
+          </div>
+        </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />
@@ -1596,12 +1603,10 @@ export function App() {
   };
 
   return (
-    <div className="app" ref={app} data-design={config.appearance.design} data-motion={config.appearance.animScale > 0} style={{ ...paletteStyle(palette),
+    <div className="app" data-design={config.appearance.design} data-motion={config.appearance.animScale > 0} style={{ ...paletteStyle(palette),
         "--motion-scale": config.appearance.animScale * (config.appearance.performance === "max" ? .6 : 1)
       } as CSSProperties} data-performance={config.appearance.performance} data-mode={config.theme.mode}
-      data-scheme={isLightPalette(palette) ? "light" : "dark"}
-      data-glass={liquid ? "liquid" : undefined} data-lens={lensed || undefined}>
-      {liquid ? <canvas key={wallpaper} ref={canvas} className="lens" aria-hidden="true" /> : null}
+      data-scheme={isLightPalette(palette) ? "light" : "dark"}>
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
           <img className="nav-logo brand-logo" src={norbannerLogo} alt="" />

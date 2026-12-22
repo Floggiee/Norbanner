@@ -869,10 +869,10 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "end_task_body",
         [
-            "It closes at once, and what was not saved is lost.",
-            "Se cierra al instante y se pierde lo que no se haya guardado.",
-            "Il se ferme aussitôt et ce qui n'était pas enregistré est perdu.",
-            "Fecha na hora e o que não foi salvo é perdido.",
+            "All its windows close at once, and what was not saved is lost.",
+            "Se cierran al instante todas sus ventanas y se pierde lo que no se haya guardado.",
+            "Toutes ses fenêtres se ferment aussitôt et ce qui n'était pas enregistré est perdu.",
+            "Todas as suas janelas fecham na hora e o que não foi salvo é perdido.",
         ],
     ),
     (
@@ -1175,12 +1175,13 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "shelf_empty",
         [
-            "Drop files here to keep them at hand, then drag them anywhere",
-            "Suelta archivos aquí para tenerlos a mano y arrástralos a donde quieras",
-            "Déposez des fichiers ici pour les garder, puis glissez-les où vous voulez",
-            "Solte arquivos aqui para tê-los à mão e arraste-os para onde quiser",
+            "Drop files, pictures or text here, or click to paste what you copied",
+            "Suelta archivos, imágenes o texto, o haz clic para pegar lo copiado",
+            "Déposez fichiers, images ou texte, ou cliquez pour coller",
+            "Solte arquivos, imagens ou texto, ou clique para colar",
         ],
     ),
+    ("shelf_picture", ["Image", "Imagen", "Image", "Imagem"]),
     (
         "shelf_drop",
         [
@@ -1282,6 +1283,42 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "folder_rename",
         ["Rename", "Renombrar", "Renommer", "Renomear"],
+    ),
+    (
+        "rename_type_name",
+        [
+            "Type the new name",
+            "Escribe el nombre nuevo",
+            "Tapez le nouveau nom",
+            "Escreva o novo nome",
+        ],
+    ),
+    (
+        "rename_from",
+        [
+            "Rename “{}”",
+            "Renombrar «{}»",
+            "Renommer « {} »",
+            "Renomear “{}”",
+        ],
+    ),
+    (
+        "rename_invalid",
+        [
+            "A name can't have any of these: \\ / : * ? \" < > |",
+            "Un nombre no puede llevar nada de esto: \\ / : * ? \" < > |",
+            "Un nom ne peut contenir aucun de ces signes : \\ / : * ? \" < > |",
+            "Um nome não pode ter nenhum destes: \\ / : * ? \" < > |",
+        ],
+    ),
+    (
+        "rename_taken",
+        [
+            "There is already something with that name",
+            "Ya hay algo con ese nombre",
+            "Ce nom est déjà pris",
+            "Já existe algo com esse nome",
+        ],
     ),
     (
         "folder_delete",

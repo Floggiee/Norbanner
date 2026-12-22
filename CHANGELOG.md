@@ -6,6 +6,144 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.20]
+
+### English
+
+- **Closing a background app no longer loses your work**: if the app is asking whether to save, or still shows a window, Norbanner leaves it open instead of ending it after three seconds. The End task warning now says that all of the app's windows close.
+- **Drag to the Recycle Bin**: icons dropped on the Recycle Bin of Norbanner's desktop go to it. Windows asks first only about what does not fit and would be deleted for good.
+- **Rename from the desktop**: Rename in an icon's menu now lets you type the new name, instead of opening Properties. The file keeps its type and its place.
+- **No more hidden Store apps in the bar**: apps from the Microsoft Store that Windows keeps suspended, with no window to show, no longer appear as open.
+
+### Español
+
+- **Cerrar una app en segundo plano ya no pierde tu trabajo**: si la app está preguntando si guardas, o aún muestra una ventana, Norbanner la deja abierta en vez de cerrarla a la fuerza a los tres segundos. El aviso de Finalizar tarea dice ahora que se cierran todas las ventanas de la app.
+- **Arrastra a la Papelera**: los iconos que sueltas en la Papelera del escritorio de Norbanner van a ella. Windows solo pregunta antes por lo que no cabe y se borraría para siempre.
+- **Cambia nombres desde el escritorio**: Renombrar, en el menú de un icono, ahora te deja escribir el nombre nuevo en vez de abrir Propiedades. El archivo conserva su tipo y su sitio.
+- **Sin apps ocultas de la Tienda en la barra**: las apps de Microsoft Store que Windows mantiene suspendidas, sin ventana que mostrar, ya no aparecen como abiertas.
+
+## [0.2.19]
+
+### English
+
+- **A bar on the top or bottom no longer crowds**: the clock and the keyboard-layout text now get the space they need, so the seconds no longer touch the volume icon and the layout text is no longer squeezed between the microphone and Wi-Fi.
+- **A bar size of its own**: the Bar size setting lets you set the bar from 70 to 150 %, like the dashboard's Size. It changes only the bar, applies live and moves the reserved screen space with it; the rest keeps the global scale.
+- **Dashboard sections that really hide**: the switches in Dashboard sections now show and hide the Dashboard, Media, Performance and Weather cards, and the dashboard resizes to fit; at least one always stays. The Workspaces and Terminal switches are gone, since those parts no longer exist.
+- **Windows and player together in a playing app's card**: hovering a bar app with several windows while it plays or has paused audio or video now shows the window pictures as usual, with the player below them. Each window row has its own close button. With the player, the card lists up to 5 windows instead of 6.
+- **Rounding reaches more corners**: Scale → Rounding now also rounds the desktop edit panel, the control centre, the right-click menu, the category fences and the widget selection glow. At 100 % nothing changes, and the frame's corners keep their own Corner rounding setting under Frame.
+- **Card opacity works with a wallpaper**: with transparency on, the Card opacity setting under Transparency now applies to the cards, low values included. With transparency off and liquid glass, nothing changes.
+
+### Español
+
+- **La barra arriba o abajo ya no se amontona**: el reloj y el idioma del teclado tienen ahora el espacio que necesitan, así que los segundos ya no tocan el icono del volumen y el texto del teclado no queda apretado entre el micrófono y el Wi-Fi.
+- **Un tamaño propio para la barra**: el ajuste «Tamaño de la barra» permite elegirlo del 70 al 150 %, igual que «Tamaño» del panel. Solo cambia la barra, se aplica al instante y mueve con ella el espacio reservado en la pantalla; lo demás sigue con la escala general.
+- **Las secciones del panel se ocultan de verdad**: los interruptores de «Secciones del panel» muestran y ocultan las tarjetas de Panel, Multimedia, Rendimiento y Tiempo, y el panel se ajusta al tamaño; siempre queda al menos una. Se han quitado los interruptores de «Espacios» y «Terminal», porque esas partes ya no existen.
+- **Ventanas y reproductor juntos en la tarjeta de una app que suena**: al pasar el ratón por una app de la barra con varias ventanas mientras reproduce o tiene en pausa audio o vídeo, la tarjeta muestra las imágenes de las ventanas como siempre, con el reproductor debajo. Cada fila de ventana tiene su propio botón de cerrar. Con el reproductor, la tarjeta lista hasta 5 ventanas en lugar de 6.
+- **El redondeo llega a más esquinas**: Escala → Redondeo ahora también redondea el panel de edición del escritorio, el centro de control, el menú del clic derecho, las vallas de categorías y el brillo al seleccionar un widget. Al 100 % no cambia nada, y las esquinas del marco mantienen su propio ajuste, «Redondeo de esquinas», en «Marco».
+- **La opacidad de las tarjetas funciona con un fondo de pantalla**: con la transparencia activada, la opción «Opacidad de las tarjetas» en «Transparencia» ya se aplica a las tarjetas, también con valores bajos. Con la transparencia desactivada y con el cristal líquido no cambia nada.
+
+## [0.2.18]
+
+### English
+
+- **Bar icons your size**: the apps on the bar can be small, medium or large, or any size from 20 to 100 with a slider, in Settings, Bar. The bar widens when they need it.
+- **An installer with a face**: installing shows Norbanner's dragon lighting up, a trail of light and the progress along the foot, instead of a plain Windows box. Still one double-click and no questions.
+
+### Español
+
+- **Iconos de la barra a tu medida**: las apps de la barra pueden ser pequeñas, medianas o grandes, o del tamaño que quieras de 20 a 100 con un control deslizante, en Ajustes, Barra. La barra se ensancha cuando hace falta.
+- **Un instalador con cara propia**: al instalar se enciende el dragón de Norbanner, con una estela de luz y el progreso a lo largo del pie, en lugar de una ventana gris de Windows. Sigue siendo un doble clic y sin preguntas.
+
+## [0.2.17]
+
+### English
+
+- **The shelf takes more than files**: a picture dragged from the browser onto the dashboard at the top stays there, ready to be dragged anywhere, and so do links and pieces of text. A click on the empty shelf, or its new button, pastes what you copied.
+- **Drag any app from the menu to the bar**: the apps the menu shows before you type anything can be dragged to the bar too. Only those in the search results could.
+
+### Español
+
+- **La bandeja acepta más que archivos**: una imagen arrastrada desde el navegador al panel de arriba se queda ahí, lista para arrastrarla a donde quieras, y lo mismo los enlaces y los trozos de texto. Un clic en la bandeja vacía, o su botón nuevo, pega lo que hayas copiado.
+- **Arrastra cualquier app del menú a la barra**: las apps que muestra el menú antes de escribir nada también se pueden arrastrar a la barra. Antes solo se podía con las de la búsqueda.
+
+## [0.2.16]
+
+### English
+
+- **Much less RAM at rest**: once nothing is open, Norbanner gives back the RAM it is not using. It used to keep all that its panels, previews and start had taken, and stayed near 100 MB until Windows needed it.
+- **The whole screen, to the last pixel**: on the main monitor, Norbanner stopped one pixel short of the right edge and a line of wallpaper showed there. It now covers the screen exactly, and Windows still does not take it for a full-screen app, which would pause some wallpaper programs.
+
+### Español
+
+- **Mucha menos RAM en reposo**: cuando no hay nada abierto, Norbanner devuelve la RAM que no está usando. Antes se quedaba con toda la que habían ocupado sus paneles, las vistas previas y el arranque, y seguía cerca de 100 MB hasta que Windows la necesitaba.
+- **Toda la pantalla, hasta el último píxel**: en el monitor principal, Norbanner se quedaba a un píxel del borde derecho y ahí se veía una línea del fondo. Ahora cubre la pantalla exacta, y Windows sigue sin tomarlo por una app en pantalla completa, lo que pausaría algunos programas de fondos.
+
+## [0.2.15]
+
+### English
+
+- **Lighter settings**: the settings window opens with about half the memory reserved, as it no longer uses the graphics card or a see-through window it did not need. While another window is in use, it gives back part of what it keeps.
+
+### Español
+
+- **Ajustes más ligeros**: la ventana de ajustes se abre con cerca de la mitad de memoria reservada, porque ya no usa la tarjeta gráfica ni una ventana transparente que no necesitaba. Mientras usas otra ventana, devuelve parte de lo que guarda.
+
+## [0.2.14]
+
+### English
+
+- **A bar clock in one weight**: the hours and the minutes are now equally bold, each in its own colour. A heavy hour beside a thin minute looked like two different clocks.
+
+### Español
+
+- **Un reloj de la barra con un solo grosor**: las horas y los minutos tienen ahora el mismo grosor, cada uno en su color. Unas horas muy gruesas junto a unos minutos muy finos parecían dos relojes distintos.
+
+## [0.2.13]
+
+### English
+
+- **A bar clock that reads**: the hours are in the main colour and the minutes in the text colour, each plain. They used to fade from the main colour into the third one, which disappeared into the bar when it was dark.
+- **The app's name, plain too**: the name of the open app on the bar is in the main colour, so its last letters no longer fade away.
+- **Gradients that never fade into the bar**: the battery, the power button, the profile picture and the line under the active app use a lighter main colour when the third colour does not stand out on the bar.
+
+### Español
+
+- **Un reloj de la barra que se lee**: las horas van en el color principal y los minutos en el del texto, cada uno sólido. Antes pasaban del color principal al tercero, que se perdía en la barra cuando era oscuro.
+- **El nombre de la app, también sólido**: el nombre de la app abierta en la barra va en el color principal, y sus últimas letras ya no se apagan.
+- **Degradados que nunca se pierden en la barra**: la batería, el botón de encendido, la foto de perfil y la línea bajo la app activa usan un color principal más claro cuando el tercer color no destaca sobre la barra.
+
+## [0.2.12]
+
+### English
+
+- **Custom colours that are really yours**: Settings → Appearance → Custom opens a colour editor for the main, secondary, tertiary, background and text colours. They are used exactly as you pick them; text only shifts when it would not be readable.
+- **Smoother while it starts**: listing the apps and reading their icons now gives way to the interface and to other programs, and no longer slows Norbanner's animations down.
+
+### Español
+
+- **Colores personalizados de verdad**: Configuración → Apariencia → Personalizado abre un editor para el color principal, el secundario, el terciario, el fondo y el texto. Se usan tal cual los eliges; el texto solo se ajusta si no se podría leer.
+- **Más fluido al arrancar**: listar las apps y leer sus iconos ahora cede el paso a la interfaz y a los demás programas, y ya no frena las animaciones de Norbanner.
+
+## [0.2.11]
+
+### English
+
+- **Solid settings**: the settings window no longer turns to glass with liquid glass on, so its words always read well.
+- **A second bar for the apps that do not fit**: the "›" button now opens a second bar beside the first, with the icons in a single column that grows down, instead of a large box. It keeps clear of the other panels and of the update bubble.
+- **Memory given back after every panel**: not only the launcher, the dashboard and the session panel, but any bubble or preview returns its memory when it closes. While nothing is open, it is given back every five minutes too.
+- **No more storm of lyrics lookups**: without a connection, a failed lookup was repeated hundreds of times in seconds and used the processor. It now waits longer after each failure.
+- **An animated wallpaper taken off leaves nothing behind**: Windows' video player closes with it, with its threads and memory. With a picture as the wallpaper, nothing of it starts.
+- **Covered, a video wallpaper gives its memory back**: after ten seconds behind the windows its player closes, and it goes on from where it was when the desktop shows again.
+
+### Español
+
+- **Ajustes sólidos**: la ventana de ajustes ya no se vuelve de cristal con el cristal líquido activado, así sus textos siempre se leen bien.
+- **Una segunda barra para las apps que no caben**: el botón «›» abre ahora una segunda barra al lado de la primera, con los iconos en una sola columna que crece hacia abajo, en vez de un cajón grande. No se encima con los demás paneles ni con el aviso de actualización.
+- **Memoria devuelta tras cada panel**: no solo el lanzador, el panel principal y el de sesión; cualquier burbuja o vista previa devuelve su memoria al cerrarse. Mientras no hay nada abierto, también se devuelve cada cinco minutos.
+- **Sin avalancha de búsquedas de letras**: sin conexión, una búsqueda fallida se repetía cientos de veces en segundos y gastaba procesador. Ahora espera más tras cada fallo.
+- **Un fondo animado que quitas no deja nada**: el reproductor de vídeo de Windows se cierra con él, con sus hilos y su memoria. Con una imagen como fondo, nada de eso arranca.
+- **Tapado, un fondo de vídeo devuelve su memoria**: a los diez segundos detrás de las ventanas se cierra su reproductor, y sigue donde iba cuando el escritorio vuelve a verse.
+
 ## [0.2.10]
 
 ### English

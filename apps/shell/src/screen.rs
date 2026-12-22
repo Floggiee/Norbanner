@@ -15,10 +15,10 @@ use norbanner_core::{
     geom::Rect,
     sdf::{Blob, Scene},
 };
-use norbanner_theme::Palette;
+use norbanner_theme::{Color, Palette};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::HMONITOR,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -30,7 +30,7 @@ use windows::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW,
                 MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
                 WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
                 WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED,
@@ -65,6 +65,18 @@ use crate::{
 pub(crate) const CLASS: windows::core::PCWSTR = w!("NorbannerShellSurface");
 /// Not in `WindowsAndMessaging` (it lives with the common controls).
 const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Tells Windows that a window covering its whole monitor is not a
+/// full-screen app. Otherwise it reports one (SHQueryUserNotificationState)
+/// for as long as the shell runs, and wallpaper programs such as Wallpaper
+/// Engine pause themselves for that. Set it before the window is shown.
+fn not_a_full_screen_app(hwnd: HWND) {
+    // SAFETY: Sets a property on our own window; Windows drops it with the
+    // window.
+    if let Err(e) = unsafe { SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _))) } {
+        eprintln!("norbanner: the shell may count as a full-screen app: {e}");
+    }
+}
 
 fn lo(lparam: LPARAM) -> i32 {
     i32::from((lparam.0 & 0xffff) as u16 as i16)
@@ -466,6 +478,10 @@ pub struct Placements {
     pub mixer_open: Rect,
     pub dashboard_notch: Option<NotchPlacement>,
     pub osd_notch: Option<NotchPlacement>,
+    /// The same for the lyrics island, and for the second bar (the apps that
+    /// do not fit) while it is the one to open.
+    pub lyrics_open: Rect,
+    pub strip_open: Option<Rect>,
     pub bar_width: f32,
     pub border: f32,
     pub size: (f32, f32),
@@ -486,6 +502,26 @@ impl Screen {
         }
     }
 
+    /// Whether the second bar, fully out, would be over `other`.
+    pub fn strip_over(&self, other: Rect) -> bool {
+        let gap = self.scene.smoothing;
+        self.placements
+            .strip_open
+            .is_some_and(|strip| strip.intersects(other.inset(-gap)))
+    }
+
+    /// Whether a panel that is out leaves no place for the second bar.
+    pub fn strip_blocked(&self) -> bool {
+        let p = &self.placements;
+        [
+            (&self.dashboard, p.dashboard_open),
+            (&self.osd, p.osd_open),
+            (&self.mixer, p.mixer_open),
+        ]
+        .iter()
+        .any(|(drawer, at)| drawer.wanted && self.strip_over(*at))
+    }
+
     /// Where something let go at a logical point lands: a folder when over
     /// its tile or its open gallery, else the bar's pins.
     pub fn drop_at(&self, x: f32, y: f32, side: Side) -> Option<BarDrop> {
@@ -504,15 +540,7 @@ impl Screen {
     }
 
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
-        // One pixel short on the right edge of the primary monitor only
-        // (the one at the virtual screen's origin). A window covering it
-        // exactly makes Windows report a full-screen app
-        // (SHQueryUserNotificationState), and wallpaper programs such as
-        // Wallpaper Engine pause themselves for that; measured, only the
-        // primary monitor decides it. `rect` itself stays the monitor's for
-        // everything that maps coordinates or reserves space.
-        let primary = rect.left == 0 && rect.top == 0;
-        let width = rect.right - rect.left - i32::from(primary);
+        let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         // SAFETY: Creates a top-level popup of our registered class; the
         // handle is destroyed in Drop.
@@ -540,6 +568,7 @@ impl Screen {
             // Layered (needed for click-through) at full opacity: what
             // shows is the composition swap chain's own alpha.
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+            not_a_full_screen_app(hwnd);
             hwnd
         };
         let surface = gpu.surface(hwnd, width as u32, height as u32)?;
@@ -704,6 +733,28 @@ impl Screen {
         self.dirty = true;
     }
 
+    /// Whether a panel is open. The lyrics and the update's bubble do not
+    /// count: they may stay for hours.
+    pub fn panel_wanted(&self) -> bool {
+        [
+            &self.dashboard,
+            &self.notifications,
+            &self.launcher,
+            &self.session,
+            &self.osd,
+            &self.mixer,
+            &self.tray,
+            &self.wifi,
+            &self.bluetooth,
+            &self.battery,
+            &self.keyboard,
+            &self.windows,
+            &self.folder,
+        ]
+        .iter()
+        .any(|drawer| drawer.wanted)
+    }
+
     pub fn animating(&self, now: Instant) -> bool {
         self.motion.moving()
             || self.ripple.is_some()
@@ -795,7 +846,7 @@ impl Screen {
         let (w, h) = self.logical_size();
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let border = config.border.thickness * (1.0 - fs);
-        let full_bar = t.bar_width(config.border.thickness);
+        let full_bar = bar::width_for(config, self.scale);
         let bar_target = if config.bar.persistent
             || self.bar_hovered
             || self.status_preview.is_some()
@@ -1021,6 +1072,61 @@ impl Screen {
             )
         });
 
+        // At the bar's far end, clear of the frame's corner.
+        let update_place = {
+            let (uw, uh) = update::size(ctx);
+            let along = match bar_edge {
+                Edge::Left | Edge::Right => inner.bottom() - radius - uh / 2.0,
+                Edge::Top | Edge::Bottom => inner.right() - radius - uw / 2.0,
+            };
+            let progress = self.update.progress(now);
+            place(inner, bar_edge, along, uw, uh, progress, radius, k)
+        };
+        // An app folder's gallery, or the second bar.
+        let (folder_place, strip_open) = {
+            let open = self.bar_state.folder_open;
+            let anchor = open
+                .and_then(|k| self.bar_state.folder_tiles.iter().find(|(_, n)| *n == k))
+                .map_or(center_along, |(r, _)| along_of(*r));
+            let progress = self.folder.progress(now);
+            if open == Some(bar::MORE) {
+                let upright = matches!(bar_edge, Edge::Left | Edge::Right);
+                // Along all of the bar, clear of the frame's corners and of
+                // the update's bubble, which may stay out for days.
+                let span = |r: Rect| {
+                    if upright {
+                        (r.y, r.bottom())
+                    } else {
+                        (r.x, r.right())
+                    }
+                };
+                let (start, mut end) = span(inner.inset(radius));
+                let taken = update_place.blob.map(|_| span(update_place.content));
+                if let Some((from, _)) = taken {
+                    end = end.min(from - k);
+                }
+                let apps = self.bar_state.hidden.len();
+                let room = (end - start).max(0.0);
+                let (fw, fh) = crate::modules::folder::strip_size(ctx, apps, room, upright);
+                let (size, thick) = if upright { (fh, fw) } else { (fw, fh) };
+                // From its button on; back only as far as it has to.
+                let from = anchor - thick / 2.0;
+                let along = from.min(end - size).max(start) + size / 2.0;
+                let at = |progress| {
+                    let radius = radius.min(thick / 2.0);
+                    place(inner, bar_edge, along, fw, fh, progress, radius, k)
+                };
+                (at(progress), Some(at(1.0).content))
+            } else {
+                let apps = open
+                    .and_then(|k| config.bar.folders.get(k))
+                    .map_or(0, |f| f.apps.len());
+                let (fw, fh) = crate::modules::folder::size(ctx, apps);
+                let along = anchor - ctx.t.bar_inner * 0.4 + across(fh, fw) / 2.0;
+                let out = place(inner, bar_edge, along, fw, fh, progress, radius, k);
+                (out, None)
+            }
+        };
         self.placements = Placements {
             inner,
             dashboard: {
@@ -1183,24 +1289,7 @@ impl Screen {
                     inner,
                 )
             },
-            update: {
-                let (uw, uh) = update::size(ctx);
-                // At the bar's far end, clear of the frame's corner.
-                let along = match bar_edge {
-                    Edge::Left | Edge::Right => inner.bottom() - radius - uh / 2.0,
-                    Edge::Top | Edge::Bottom => inner.right() - radius - uw / 2.0,
-                };
-                place(
-                    inner,
-                    bar_edge,
-                    along,
-                    uw,
-                    uh,
-                    self.update.progress(now),
-                    radius,
-                    k,
-                )
-            },
+            update: update_place,
             lyrics: place(
                 inner,
                 Edge::Top,
@@ -1242,43 +1331,7 @@ impl Screen {
                     k,
                 )
             },
-            folder: {
-                let open = self.bar_state.folder_open;
-                let anchor = open.and_then(|k| {
-                    self.bar_state
-                        .folder_tiles
-                        .iter()
-                        .find(|(_, n)| *n == k)
-                        .map(|(r, _)| *r)
-                });
-                let apps = match open {
-                    Some(bar::MORE) => self.bar_state.hidden.len(),
-                    _ => open
-                        .and_then(|k| config.bar.folders.get(k))
-                        .map_or(0, |f| f.apps.len()),
-                };
-                let (fw, fh) = crate::modules::folder::size(ctx, apps);
-                let along = match bar_edge {
-                    Edge::Left | Edge::Right => {
-                        anchor.map_or(center_along, |r| r.center().1) - ctx.t.bar_inner * 0.4
-                            + fh / 2.0
-                    }
-                    Edge::Top | Edge::Bottom => {
-                        anchor.map_or(center_along, |r| r.center().0) - ctx.t.bar_inner * 0.4
-                            + fw / 2.0
-                    }
-                };
-                place(
-                    inner,
-                    bar_edge,
-                    along,
-                    fw,
-                    fh,
-                    self.folder.progress(now),
-                    radius,
-                    k,
-                )
-            },
+            folder: folder_place,
             osd: osd_place,
             mixer: mixer_place,
             dashboard_open: match Edge::from(config.dashboard.side) {
@@ -1305,6 +1358,11 @@ impl Screen {
             ),
             dashboard_notch: dash_notch.map(|(_, placement)| placement),
             osd_notch: osd_notch.map(|(_, placement)| placement),
+            lyrics_open: {
+                let lw = yw.min(inner.w * 0.6);
+                Rect::new(center_x - lw / 2.0, inner.y, lw, yh)
+            },
+            strip_open,
             bar_width: bar_w,
             border,
             size: (w, h),
@@ -1413,17 +1471,8 @@ impl Screen {
         }
         let layer = if tokens.material {
             palette.surface_container
-        } else if glass.is_some() {
-            palette.surface_container_high
-        } else if state.backdrop.is_some() {
-            // Cards over the glass let it through.
-            palette.surface_container_highest.fade(0.45)
-        } else if transparency.enabled {
-            palette
-                .surface_container
-                .fade(transparency.layers.max(surface_alpha * 0.6))
         } else {
-            palette.surface_container
+            card_layer(config, palette, state.backdrop.is_some(), glass.is_some())
         };
         let s = self.scale;
         let physical = Scene {
@@ -1529,6 +1578,7 @@ impl Screen {
         // The area inside the frame, in logical pixels.
         let scene_inner = placements.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
+        let bar_tokens = Tokens::for_bar(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
         let mut hits = Vec::new();
@@ -1573,7 +1623,7 @@ impl Screen {
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
             if placements.bar_width > config.border.thickness + 1.0 {
-                let full = tokens.bar_width(config.border.thickness);
+                let full = bar_tokens.bar_width(config.border.thickness);
                 let reveal = ((placements.bar_width - config.border.thickness)
                     / (full - config.border.thickness).max(1.0))
                 .clamp(0.0, 1.0);
@@ -1586,7 +1636,20 @@ impl Screen {
                 };
                 let before = ui.p.opacity;
                 ui.p.opacity = before * reveal;
-                bar::draw(&mut ui, full_rect, bar_state, monitor);
+                let mut bar_ui = Ui {
+                    motion: ui.motion,
+                    p: &mut *ui.p,
+                    pal: ui.pal,
+                    t: &bar_tokens,
+                    config: ui.config,
+                    state: ui.state,
+                    hits: &mut *ui.hits,
+                    pointer: ui.pointer,
+                    pressed: ui.pressed,
+                    now: ui.now,
+                    layer: ui.layer,
+                };
+                bar::draw(&mut bar_ui, full_rect, bar_state, monitor);
                 ui.p.opacity = before;
                 ui.p.unclip();
             }
@@ -1668,7 +1731,12 @@ impl Screen {
             }
             drawer(&mut ui, &placements.folder, |ui, r| {
                 if bar_state.folder_open == Some(bar::MORE) {
-                    crate::modules::folder::draw_more(ui, r, &bar_state.hidden);
+                    crate::modules::folder::draw_more(
+                        ui,
+                        r,
+                        &bar_state.hidden,
+                        matches!(config.bar.side, Side::Left | Side::Right),
+                    );
                 } else {
                     crate::modules::folder::draw(ui, r, open_folder.as_ref());
                 }
@@ -2095,6 +2163,27 @@ fn is_dark(palette: &Palette) -> bool {
     0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b < 0.5
 }
 
+/// The colour of the cards inside drawers: opaque under liquid glass, faded
+/// by the card opacity setting while transparency is on, and a little
+/// see-through over the blurred wallpaper otherwise.
+fn card_layer(config: &Config, palette: &Palette, backdrop: bool, glass: bool) -> Color {
+    let transparency = &config.appearance.transparency;
+    if glass {
+        palette.surface_container_high
+    } else if transparency.enabled {
+        let card = if backdrop {
+            palette.surface_container_highest
+        } else {
+            palette.surface_container
+        };
+        card.fade(transparency.layers)
+    } else if backdrop {
+        palette.surface_container_highest.fade(0.45)
+    } else {
+        palette.surface_container
+    }
+}
+
 /// Keeps a side bubble of height `h` centred at `along` inside the frame
 /// vertically; near the top or bottom it goes all the way, to melt into that
 /// edge.
@@ -2375,6 +2464,32 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_window_is_not_a_full_screen_app() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{GetPropW, WINDOW_EX_STYLE};
+        // SAFETY: A window of our own, never shown and destroyed here.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("NorbannerTest"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            not_a_full_screen_app(hwnd);
+            assert!(!GetPropW(hwnd, w!("NonRudeHWND")).0.is_null());
+            DestroyWindow(hwnd)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_bubble_hugs_the_edges_of_its_axis() {
         // In the middle it stays; near an end it melts into the edge.
         assert_eq!(hug_range(0.0, 100.0, 50.0, 20.0, 10.0), 50.0);
@@ -2454,5 +2569,42 @@ mod tests {
         assert_eq!(edge_center(bounds(Side::Bottom), Edge::Right), 510.0);
         assert_eq!(edge_center(bounds(Side::Top), Edge::Bottom), 960.0);
         assert_eq!(edge_center(bounds(Side::Left), Edge::Right), 540.0);
+    }
+
+    #[test]
+    fn the_card_opacity_setting_reaches_the_cards_with_or_without_a_wallpaper() {
+        let palette = Palette {
+            surface_container: Color::rgba(0.1, 0.1, 0.1, 1.0),
+            surface_container_high: Color::rgba(0.2, 0.2, 0.2, 1.0),
+            surface_container_highest: Color::rgba(0.3, 0.3, 0.3, 1.0),
+            ..Palette::default()
+        };
+        let mut config = Config::default();
+        assert_eq!(
+            card_layer(&config, &palette, false, false),
+            palette.surface_container
+        );
+        assert_eq!(
+            card_layer(&config, &palette, true, false),
+            palette.surface_container_highest.fade(0.45)
+        );
+        config.appearance.transparency.enabled = true;
+        config.appearance.transparency.layers = 0.1;
+        assert_eq!(
+            card_layer(&config, &palette, false, false),
+            palette.surface_container.fade(0.1)
+        );
+        assert_eq!(
+            card_layer(&config, &palette, true, false),
+            palette.surface_container_highest.fade(0.1)
+        );
+        assert_eq!(
+            card_layer(&config, &palette, true, true),
+            palette.surface_container_high
+        );
+        assert_eq!(
+            card_layer(&config, &palette, false, true),
+            palette.surface_container_high
+        );
     }
 }

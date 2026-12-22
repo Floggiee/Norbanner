@@ -46,6 +46,8 @@ pub enum Action {
     ShelfRemove(std::path::PathBuf),
     /// Takes every file off the shelf.
     ShelfClear,
+    /// Puts what is on the clipboard on the shelf.
+    ShelfPaste,
     /// Shows the shelf's next files (the wheel gives the direction).
     ShelfScroll(i32),
     /// Windows' screen snip overlay.
@@ -189,6 +191,8 @@ pub enum Action {
     OpenFolder(usize),
     /// Makes an app folder with this name (or renames the one asked for).
     CreateFolder(String),
+    /// Gives this name to the desktop item being renamed.
+    RenameItem(String),
     /// Something done to the desktop's widgets.
     Desk(Desk),
     CalendarMonth(i32),
