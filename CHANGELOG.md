@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.23]
+
+### English
+
+- **Your logo fills its space**: the image you choose for the bar's logo is cropped to take up its whole square instead of being left small in the middle, or shown whole if you prefer. Its corners go from square to a full circle with a slider, and Settings shows it exactly as the bar does, whatever its format or size.
+- **Hidden apps the bubble missed**: the background apps bubble also shows apps that give their icon to Norbanner but that Windows has not listed yet, such as one just updated.
+
+### Español
+
+- **Tu logo llena su espacio**: la imagen que eliges para el logo de la barra se recorta para ocupar todo su cuadro en vez de quedar pequeña en el centro, o se muestra completa si lo prefieres. Sus esquinas van de cuadradas a un círculo completo con un control deslizante, y Ajustes la enseña tal como se ve en la barra, sea cual sea su formato o tamaño.
+- **Apps ocultas que faltaban**: la burbuja de apps en segundo plano también muestra las que entregan su icono a Norbanner pero Windows aún no tiene apuntadas, como una recién actualizada.
+
 ## [0.2.22]
 
 ### English
