@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.33]
+
+### English
+
+- **The bar waits before showing an app's windows**: crossing the bar no longer covers what is behind it with the windows' card. Rest the pointer on an app for about 0.4 seconds and the card comes out; with a card already open, moving to another app switches at once, as before.
+
+### Español
+
+- **La barra espera antes de mostrar las ventanas de una app**: al cruzar la barra ya no sale al instante la tarjeta de ventanas tapando lo que hay detrás. Deja el puntero unos 0,4 segundos sobre una app y la tarjeta aparece; con una tarjeta ya abierta, pasar a otra app la cambia al momento, como antes.
+
 ## [0.2.32]
 
 ### English
