@@ -35,6 +35,7 @@ Usage:
   python scripts/discord_reactions.py [--dry-run] [--loop MINUTES]
   python scripts/discord_reactions.py report-release <info.json> <version> <prepare result> <ci result> <run url>
   python scripts/discord_reactions.py say <text>
+  python scripts/discord_reactions.py claude-start|claude-done <issue> <run url>
 Environment: DISCORD_BOT_TOKEN, GITHUB_TOKEN, GITHUB_REPOSITORY.
 """
 
@@ -572,7 +573,7 @@ def handle_card(channel, msg, url, todo):
         if LABEL_CLAUDE not in labels:
             set_labels(number, add=[LABEL_CLAUDE], remove=[LABEL_REJECTED, LABEL_REVIEW])
             ask_claude(number)
-            notify(f'🤖 Claude está trabajando en el {name}. Su PR llegará a 🔀┃pull-requests y entrará en la próxima `!version`.', (channel, msg['id']))
+            notify(f'🤖 {name} aprobado: se lo pasé a Claude. Aquí te aviso cuando empiece y qué cambió cuando termine.', (channel, msg['id']))
         else:
             notify(f'🤖 Claude ya estaba trabajando en el {name}.', (channel, msg['id']))
         mark(channel, msg['id'], CHECK)
@@ -842,6 +843,57 @@ def handle_translations():
                 mark(ch['id'], msg['id'], GLOBE)
 
 
+# ---------------------------------------------------------------- called by claude-fix.yml
+
+def spanish_section(body):
+    """The "## Resumen en español" part that Claude adds to its pull requests."""
+    m = re.search(r'(?ims)^#{1,3}\s*resumen en espa[ñn]ol\s*$(.*?)(?=^#{1,3}\s|\Z)', body or '')
+    return m.group(1).strip() if m else ''
+
+
+def claude_start(number, run_url):
+    issue = github('GET', f'/issues/{number}')
+    say(ACTIVITY_CHANNEL, f'🛠️ **Claude empezó a trabajar en el issue #{number}**: «{spanish_title(issue["title"])[:150]}»\n'
+                          f'Míralo trabajar en vivo: {run_url}\n-# Cuando termine te digo aquí qué cambió.')
+
+
+def claude_done(number, run_url):
+    issue = github('GET', f'/issues/{number}')
+    title = spanish_title(issue['title'])[:150]
+    pr = claude_pr(number)
+    if not pr:
+        # Claude explains on the issue why it did not change anything.
+        notes = [c for c in github('GET', f'/issues/{number}/comments?per_page=100')
+                 if c['user']['type'] == 'Bot' and 'claude' in c['user']['login'].lower()]
+        why = clean(notes[-1]['body']) if notes else ''
+        if why and language(why) == 'en':
+            why = translate(why[:1500], 'es') or why
+        embed = {'title': f'⚠️ Claude no hizo cambios en el issue #{number}', 'url': issue['html_url'], 'color': 0xBF8700,
+                 'description': (f'«{title}»\n\n' + (f'**Lo que explicó:**\n{why[:2500]}' if why else
+                                 'No dejó explicación: revisa la ejecución.') + f'\n\n🔍 Ejecución: {run_url}')[:4000],
+                 'footer': {'text': 'El issue sigue abierto: puedes aclararlo en GitHub y volver a reaccionar ✅'}}
+        say(ACTIVITY_CHANNEL, '', embeds=[embed])
+        return
+    full = github('GET', f'/pulls/{pr["number"]}')
+    files = github('GET', f'/pulls/{pr["number"]}/files?per_page=100')
+    summary = spanish_section(full.get('body'))
+    if not summary:
+        body = re.sub(r'(?i)^\s*(fixes|closes|resolves) #\d+\.?\s*', '', clean(full.get('body') or '')).strip()
+        body = re.sub(r'(?s)```.*?```', '', body)
+        body = re.split(r'(?im)^#{1,3}\s*(how i tested|testing|cómo lo probé|pruebas)\b', body)[0].strip()[:1200]
+        summary = (translate(body[:1800], 'es') if language(body) == 'en' else body) or body
+    rows = [f'`{f["filename"]}` +{f["additions"]}/−{f["deletions"]}' for f in files]
+    embed = {'title': f'✅ Claude terminó el issue #{number}', 'url': full['html_url'], 'color': 0x2DA44E,
+             'description': (f'«{title}»\n\n**Qué cambió:**\n{summary[:2400]}').strip()[:4000],
+             'fields': [{'name': f'📁 Archivos ({len(files)}) · +{full["additions"]}/−{full["deletions"]}',
+                         'value': lines(rows, 12, 950) or '—'},
+                        {'name': '🔗 Dónde verlo',
+                         'value': f'[Pull request #{full["number"]}]({full["html_url"]}) · '
+                                  f'[ver los cambios línea por línea]({full["html_url"]}/files) · [ejecución]({run_url})'}],
+             'footer': {'text': 'Entra solo en la próxima !version · ❌ en su tarjeta de 🔀┃pull-requests para descartarlo'}}
+    say(ACTIVITY_CHANNEL, '', embeds=[embed])
+
+
 # ---------------------------------------------------------------- called by the version workflows
 
 def report_release(info_path, version, prepare_result, ci_result, run_url):
@@ -901,6 +953,9 @@ def code_changed():
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'report-release':
         report_release(*sys.argv[2:7])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] in ('claude-start', 'claude-done'):
+        (claude_start if sys.argv[1] == 'claude-start' else claude_done)(sys.argv[2], sys.argv[3])
         return
     if len(sys.argv) > 1 and sys.argv[1] == 'say':
         say(ACTIVITY_CHANNEL, ' '.join(sys.argv[2:]))
