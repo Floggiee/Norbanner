@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **Hours and minutes apart**: a clock in a digit style (digital, flip, neon, dots, gradient, LCD, outline or huge) has *Hours and minutes apart* in its menu and in the editor. The minutes then go on their own: drag them anywhere and size them from their corner, like the hours. Its date goes on its own too.
+- **A Date widget**: the date has a widget of its own, with its colour and font, to put wherever you like, apart from any clock.
+- **Choose the lyrics server, and three more servers**: Settings (Music) and the lyrics' right-click menu have *Lyrics server*: every server at once (as before, it keeps the best version) or only the one you pick. Besides LRCLIB, Unison and Better Lyrics, lyrics now also come from NetEase, Kugou and QQ Music, which have many songs the others lack.
+
+### Español
+
+- **Horas y minutos por separado**: un reloj de dígitos (digital, flip, neón, puntos, degradado, LCD, contorno o enorme) tiene *Separar horas y minutos* en su menú y en el editor. Entonces los minutos van por su cuenta: los arrastras a donde quieras y les cambias el tamaño desde su esquina, igual que a las horas. Su fecha también va aparte.
+- **Un widget de Fecha**: la fecha tiene su propio widget, con su color y su tipo de letra, para ponerlo donde quieras, sin depender del reloj.
+- **Elige el servidor de las letras, y tres servidores más**: Ajustes (Música) y el menú de clic derecho de la letra tienen *Servidor de letras*: todos a la vez (como antes, se queda con la mejor versión) o solo el que elijas. Además de LRCLIB, Unison y Better Lyrics, ahora las letras también vienen de NetEase, Kugou y QQ Music, que tienen muchas canciones que los otros no.
+
 ## [0.2.33]
 
 ### English

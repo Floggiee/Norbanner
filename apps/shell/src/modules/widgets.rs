@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Kinds the toolbar can add, in its order.
-pub const KINDS: [&str; 8] = [
+pub const KINDS: [&str; 9] = [
     "clock",
     "music",
     "lyrics",
@@ -34,6 +34,7 @@ pub const KINDS: [&str; 8] = [
     "system",
     "claude",
     "visualizer",
+    "date",
 ];
 
 /// Size of an icon's cell on the desktop, in logical pixels.
@@ -197,6 +198,8 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         w.width = (w.width * ratio).max(mw).min(tw * 0.9).max(1.0);
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
         w.date_size *= ratio;
+        w.minutes_w *= ratio;
+        w.minutes_h *= ratio;
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
         let want = rect_of(&w, bounds, bounds);
@@ -432,8 +435,21 @@ fn draw_placed(
     if widget.screen != view.screen {
         return;
     }
-    let r = rect_of(widget, bounds, safe_area(ui.config, ui.t, bounds));
+    let safe = safe_area(ui.config, ui.t, bounds);
+    let r = rect_of(widget, bounds, safe);
     placed.push((i, r));
+    // A clock with its time apart: the hours here, the minutes on their own.
+    let split = widget.split_time();
+    let hours;
+    let widget = if split {
+        hours = Widget {
+            piece: 1,
+            ..widget.clone()
+        };
+        &hours
+    } else {
+        widget
+    };
     if view.editing && widget.in_depth() && ui.state.subject.is_some() {
         // Its piece of the subject is drawn as the wallpaper has it: so
         // is the rest of its place, not under the editor's shade.
@@ -454,6 +470,46 @@ fn draw_placed(
             handles(ui, date, view.focus == Some(i));
         }
     }
+    if split {
+        let m = minutes_rect(widget, r, bounds, safe);
+        placed.push((i, m));
+        let minutes = Widget {
+            piece: 2,
+            ..widget.clone()
+        };
+        if view.editing && minutes.in_depth() && ui.state.subject.is_some() {
+            ui.p.clip(reach(&minutes, m, 0.0));
+            wallpaper(ui, bounds);
+            ui.p.unclip();
+        }
+        draw_one(ui, &minutes, i, m, bounds, view, palettes);
+        if view.editing {
+            handles(ui, m, view.focus == Some(i));
+        }
+    }
+}
+
+/// Where the minutes of a clock whose time is apart go, the hours being at
+/// `r`: where the user left them, or just right of the hours.
+#[must_use]
+pub fn minutes_rect(widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> Rect {
+    let size = |own: f32, whole: f32| if own > 0.0 { own } else { whole };
+    let w = size(widget.minutes_w, widget.width).min(safe.w);
+    let h = size(widget.minutes_h, widget.height).min(safe.h);
+    let (x, y) = if widget.minutes_x < 0.0 || widget.minutes_y < 0.0 {
+        (r.right() + 8.0, r.y)
+    } else {
+        (
+            bounds.x + widget.minutes_x * bounds.w,
+            bounds.y + widget.minutes_y * bounds.h,
+        )
+    };
+    Rect::new(
+        x.clamp(safe.x, (safe.right() - w).max(safe.x)),
+        y.clamp(safe.y, (safe.bottom() - h).max(safe.y)),
+        w,
+        h,
+    )
 }
 
 /// How far a widget's shadow and light go.
@@ -512,7 +568,7 @@ fn draw_one(
     let mut covered = None;
     match widget.kind.as_str() {
         "clock" => {
-            covered = if widget.free_date() {
+            covered = if widget.free_date() || widget.piece != 0 {
                 let mut dateless = widget.clone();
                 dateless.set_part("date", false);
                 clock(&mut w_ui, &dateless, inner, bounds)
@@ -527,6 +583,10 @@ fn draw_one(
         "system" => system(&mut w_ui, widget, inner),
         "claude" => claude(&mut w_ui, widget, inner),
         "visualizer" => super::visualizer::draw(&mut w_ui, widget, inner, bounds),
+        "date" => {
+            let (ink, _, _) = accent(&w_ui, widget);
+            crate::modules::clocks::date_widget(&mut w_ui, widget, inner, ink);
+        }
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
@@ -1300,6 +1360,21 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
                     p.secondary,
                 );
             }
+        }
+        _ if widget.piece != 0 => {
+            // The hours or the minutes alone, as large as their place.
+            let time = crate::modules::clocks::piece_text(widget, &c, twelve).unwrap_or_default();
+            let size = (r.h * 0.78).min(r.w / (0.8 + 0.48 * time.chars().count() as f32));
+            ui.p.text_gradient(
+                &time,
+                Rect::new(r.x, r.y + (r.h - size * 1.15) / 2.0, r.w, size * 1.15),
+                TextStyle::new(size)
+                    .weight(650.0)
+                    .center()
+                    .face(&widget.font),
+                main,
+                p.secondary,
+            );
         }
         _ => {
             let seconds = widget.shows("seconds");
@@ -4276,7 +4351,7 @@ fn palette_for(
 fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
     let p = *ui.pal;
     let s = text();
-    let kinds: [(&str, char); 8] = [
+    let kinds: [(&str, char); 9] = [
         (s.w_clock, icons::SCHEDULE),
         (s.w_music, icons::MUSIC_NOTE),
         (crate::strings::word("lyrics"), icons::CHAT),
@@ -4285,6 +4360,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
         (s.w_system, icons::MEMORY),
         ("Claude", icons::TERMINAL),
         (crate::strings::word("visualizer"), icons::GRAPHIC_EQ),
+        (crate::strings::word("w_date"), icons::APPS),
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;
@@ -4490,6 +4566,33 @@ pub fn place_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_minutes_start_beside_the_hours_and_stay_on_the_screen() {
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 600.0);
+        let clock = Widget {
+            kind: "clock".into(),
+            width: 200.0,
+            height: 100.0,
+            ..Widget::default()
+        };
+        let hours = Rect::new(100.0, 50.0, 200.0, 100.0);
+        assert_eq!(
+            minutes_rect(&clock, hours, bounds, bounds),
+            Rect::new(308.0, 50.0, 200.0, 100.0)
+        );
+        let moved = Widget {
+            minutes_x: 0.95,
+            minutes_y: 0.5,
+            minutes_w: 120.0,
+            minutes_h: 80.0,
+            ..clock
+        };
+        assert_eq!(
+            minutes_rect(&moved, hours, bounds, bounds),
+            Rect::new(880.0, 300.0, 120.0, 80.0)
+        );
+    }
 
     #[test]
     fn widgets_in_front_are_drawn_last() {

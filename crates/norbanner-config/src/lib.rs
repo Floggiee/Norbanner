@@ -409,6 +409,10 @@ section!(
         /// (the word being sung stands out), `line` (whole lines slide in)
         /// or `fade` (lines fade into each other).
         lyrics_animation: String = "sweep".into(),
+        /// Where the lyrics are looked up: `auto` (every service at once) or
+        /// only one of them: `lrclib`, `unison`, `betterLyrics`, `netease`,
+        /// `kugou` or `qq`.
+        lyrics_source: String = "auto".into(),
         /// How the playing song looks: `front` (the cover fills the card,
         /// the title over it) or `classic` (a round cover in a progress arc).
         media_style: String = "front".into(),
@@ -562,8 +566,39 @@ section!(
         date_y: f32 = -1.0,
         /// The size of its letters, in logical pixels.
         date_size: f32 = 22.0,
+        /// A clock's hours and minutes apart, each moved and sized on its
+        /// own (in the styles that show the time as digits).
+        split: bool = false,
+        /// Where the minutes are (top-left corner, as a fraction of the
+        /// screen); below 0, beside the hours.
+        minutes_x: f32 = -1.0,
+        minutes_y: f32 = -1.0,
+        /// Their size in logical pixels; 0, the clock's own.
+        minutes_w: f32 = 0.0,
+        minutes_h: f32 = 0.0,
+        /// While drawn: the whole time (0), only the hours (1) or only the
+        /// minutes (2). Never saved.
+        #[serde(skip)]
+        piece: u8 = 0,
     }
 );
+
+/// The clock styles that show the time as digits, whose hours and minutes
+/// can go apart.
+/// The values of `dashboard.lyrics_source`.
+pub const LYRICS_SOURCES: &[&str] = &[
+    "auto",
+    "lrclib",
+    "unison",
+    "betterLyrics",
+    "netease",
+    "kugou",
+    "qq",
+];
+
+pub const SPLIT_STYLES: &[&str] = &[
+    "digital", "flip", "neon", "dots", "gradient", "lcd", "outline", "huge",
+];
 
 /// How hard the shell works for its looks (`appearance.performance`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -809,10 +844,19 @@ impl Widget {
         }
     }
 
-    /// Whether its date goes on its own.
+    /// Whether its date goes on its own (always, with the time apart).
     #[must_use]
     pub fn free_date(&self) -> bool {
-        self.date_free && self.kind == "clock" && self.shows("date")
+        (self.date_free || self.split_time())
+            && self.kind == "clock"
+            && self.shows("date")
+            && self.piece != 2
+    }
+
+    /// Whether its hours and minutes go apart.
+    #[must_use]
+    pub fn split_time(&self) -> bool {
+        self.split && self.kind == "clock" && SPLIT_STYLES.contains(&self.style.as_str())
     }
 
     /// Whether it shows `part` (its own choice, or the kind's default).
@@ -868,6 +912,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "orbit") => (180.0, 180.0),
         ("clock", "dots") => (250.0, 110.0),
         ("clock", _) => (230.0, 120.0),
+        ("date", _) => (120.0, 36.0),
         ("music", "wave") => (360.0, 160.0),
         ("music", "vinyl") => (400.0, 170.0),
         ("music", "poster") => (230.0, 320.0),
@@ -901,6 +946,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
 pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
     match (kind, style) {
         ("clock", "analog") => (240.0, 240.0),
+        ("date", _) => (340.0, 70.0),
         ("clock", "stacked") => (220.0, 300.0),
         ("clock", "flip") => (380.0, 180.0),
         ("clock", "neon") => (360.0, 170.0),
@@ -1243,6 +1289,9 @@ impl Config {
         ) {
             self.dashboard.lyrics_animation = "sweep".into();
         }
+        if !LYRICS_SOURCES.contains(&self.dashboard.lyrics_source.as_str()) {
+            self.dashboard.lyrics_source = "auto".into();
+        }
         if !matches!(self.osd.position.as_str(), "top" | "center" | "bottom") {
             self.osd.position = "center".into();
         }
@@ -1456,6 +1505,28 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clock_splits_only_in_a_digit_style_and_frees_its_date() {
+        let clock = |style: &str| Widget {
+            kind: "clock".into(),
+            style: style.into(),
+            split: true,
+            ..Widget::default()
+        };
+        assert!(clock("gradient").split_time());
+        assert!(!clock("analog").split_time());
+        assert!(clock("gradient").free_date());
+        // The minutes never draw the date again.
+        let minutes = Widget {
+            piece: 2,
+            ..clock("gradient")
+        };
+        assert!(!minutes.free_date());
+        // Never saved.
+        let saved = serde_json::to_string(&minutes).unwrap_or_default();
+        assert!(!saved.contains("piece") && saved.contains("\"split\":true"));
+    }
+
     #[test]
     fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
         let mut config = Config::default();
@@ -1740,6 +1811,7 @@ mod tests {
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
+        config.dashboard.lyrics_source = "nowhere".into();
         config.appearance.neon_speed = 99.0;
         config.appearance.neon_width = 0.0;
         config.appearance.neon_height = 99.0;
@@ -1750,6 +1822,7 @@ mod tests {
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");
+        assert_eq!(config.dashboard.lyrics_source, "auto");
         assert_eq!(config.appearance.neon_speed, 4.0);
         assert_eq!(config.appearance.neon_width, 0.25);
         assert_eq!(config.appearance.neon_height, 4.0);

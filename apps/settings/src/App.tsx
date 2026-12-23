@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -170,6 +170,13 @@ function hoverLabel(t: Texts, value: HoverEffect): string {
 
 function lyricsAnimationLabel(t: Texts, value: LyricsAnimation): string {
   return { beautiful: t.lyricsBeautiful, sweep: t.lyricsSweep, word: t.lyricsWord, line: t.lyricsLine, fade: t.lyricsFade }[value];
+}
+
+function lyricsSourceLabel(t: Texts, value: LyricsSource): string {
+  return {
+    auto: t.lyricsSourceAuto, lrclib: "LRCLIB", unison: "Unison", betterLyrics: "Better Lyrics",
+    netease: "NetEase", kugou: "Kugou", qq: "QQ Music",
+  }[value];
 }
 
 /** The choices, with one written by hand in `shell.json` too. */
@@ -419,6 +426,7 @@ export function App() {
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
     { section: "panels", label: t.lyricsAnimation, target: "music", keywords: "lyrics animation animacion letras" },
+    { section: "panels", label: t.lyricsSource, target: "music", keywords: "lyrics server source servidor letras netease kugou qq lrclib" },
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
@@ -1029,6 +1037,11 @@ export function App() {
             options={LYRICS_ANIMATIONS.map((value) => ({ value, label: lyricsAnimationLabel(t, value) }))}
             onChange={(lyricsAnimation) => change({ dashboard: { lyricsAnimation } })} />
         </SubRow>
+        <Row label={t.lyricsSource} hint={t.lyricsSourceHint}>
+          <Select label={t.lyricsSource} value={config.dashboard.lyricsSource ?? "auto"}
+            options={LYRICS_SOURCES.map((value) => ({ value, label: lyricsSourceLabel(t, value) }))}
+            onChange={(lyricsSource) => change({ dashboard: { lyricsSource } })} />
+        </Row>
         <Row label={t.mediaStyle}>
           <Select label={t.mediaStyle} value={config.dashboard.mediaStyle ?? "front"}
             options={[

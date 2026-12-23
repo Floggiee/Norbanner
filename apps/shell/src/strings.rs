@@ -2025,6 +2025,16 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("tilt_y", ["Vertical", "Vertical", "Verticale", "Vertical"]),
     (
+        "clock_split",
+        [
+            "Hours and minutes apart",
+            "Separar horas y minutos",
+            "Heures et minutes séparées",
+            "Horas e minutos separados",
+        ],
+    ),
+    ("w_date", ["Date", "Fecha", "Date", "Data"]),
+    (
         "date_free",
         [
             "Move the date",
@@ -2701,6 +2711,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "{} · línea por línea",
             "{} · ligne par ligne",
             "{} · linha por linha",
+        ],
+    ),
+    (
+        "lyrics_servers",
+        [
+            "Servers to search",
+            "Servidores donde buscar",
+            "Serveurs où chercher",
+            "Servidores onde procurar",
+        ],
+    ),
+    (
+        "lyrics_all",
+        [
+            "All at once (automatic)",
+            "Todos a la vez (automático)",
+            "Tous à la fois (automatique)",
+            "Todos ao mesmo tempo (automático)",
         ],
     ),
     (

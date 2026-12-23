@@ -11,6 +11,9 @@ export type VariantId = typeof VARIANTS[number];
 
 export const LYRICS_ANIMATIONS = ["beautiful", "sweep", "word", "line", "fade"] as const;
 export type LyricsAnimation = typeof LYRICS_ANIMATIONS[number];
+/** Where the lyrics are looked up: every server at once, or only one. */
+export const LYRICS_SOURCES = ["auto", "lrclib", "unison", "betterLyrics", "netease", "kugou", "qq"] as const;
+export type LyricsSource = typeof LYRICS_SOURCES[number];
 
 export interface Entry { id: string; enabled: boolean }
 export const HOVER_EFFECTS = ["lift", "glow", "tile", "none"] as const;
@@ -106,6 +109,8 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     /** The lyrics island, how its lyrics move, and the dashboard's size (1 = normal). */
     lyrics: boolean; lyricsAnimation: LyricsAnimation; scale: number;
+    /** The lyrics server: `auto` asks them all. */
+    lyricsSource?: LyricsSource;
     /** How the playing song looks: the cover filling the card, or round. */
     mediaStyle?: "front" | "classic";
     /** Arrangement of the Performance page gauges. */

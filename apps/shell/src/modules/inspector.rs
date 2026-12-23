@@ -238,6 +238,7 @@ fn kind_title(kind: &str) -> (String, char) {
         "system" => (s.w_system.into(), icons::MEMORY),
         "claude" => ("Claude".into(), icons::TERMINAL),
         "visualizer" => (word("visualizer").into(), icons::GRAPHIC_EQ),
+        "date" => (word("w_date").into(), icons::APPS),
         _ => (kind.into(), icons::APPS),
     }
 }
@@ -264,7 +265,7 @@ fn rows(
         select_row(ui, y, word("menu_style"), DeskList::Style);
         y += STEP;
     }
-    if matches!(widget.kind.as_str(), "clock" | "lyrics") {
+    if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date") {
         select_row(ui, y, word("menu_font"), DeskList::Font);
         y += STEP;
     }
@@ -300,7 +301,12 @@ fn rows(
         );
         y += 32.0;
     }
-    if widget.kind == "clock" && widget.shows("date") {
+    if widget.kind == "clock" && norbanner_config::SPLIT_STYLES.contains(&widget.style.as_str()) {
+        let action = Action::Desk(Desk::ToggleSplit(index));
+        switch(ui, x, y, word("clock_split"), widget.split, action);
+        y += STEP;
+    }
+    if widget.kind == "clock" && widget.shows("date") && !widget.split_time() {
         let action = Action::Desk(Desk::ToggleDate(index));
         switch(ui, x, y, word("date_free"), widget.date_free, action);
         y += STEP;

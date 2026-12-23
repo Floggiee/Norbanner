@@ -79,8 +79,23 @@ fn twelve(ui: &Ui) -> bool {
     ui.config.services.use_twelve_hour_clock
 }
 
-/// The time as text: `10:15`, or `10:15:42` with the seconds.
+/// The time as text: `10:15`, or `10:15:42` with the seconds; only `10`
+/// or `15` (`15:42`) for a clock whose hours and minutes are apart.
 fn time_text(ui: &Ui, widget: &Widget, c: &Clock) -> String {
+    piece_text(widget, c, twelve(ui)).unwrap_or_else(|| whole_time(ui, widget, c))
+}
+
+/// The hours or the minutes alone, while one is drawn apart.
+pub fn piece_text(widget: &Widget, c: &Clock, twelve: bool) -> Option<String> {
+    match widget.piece {
+        1 => Some(c.hour_text(twelve)),
+        2 if widget.shows("seconds") => Some(format!("{:02}:{:02}", c.minute, c.second)),
+        2 => Some(format!("{:02}", c.minute)),
+        _ => None,
+    }
+}
+
+fn whole_time(ui: &Ui, widget: &Widget, c: &Clock) -> String {
     if widget.shows("seconds") {
         format!(
             "{}:{:02}:{:02}",
@@ -124,6 +139,9 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         ..now
     };
     let digits = |c: &Clock| -> Vec<char> {
+        if let Some(piece) = piece_text(widget, c, twelve) {
+            return piece.chars().filter(char::is_ascii_digit).collect();
+        }
         let mut text = format!("{}{:02}", c.hour_text(twelve), c.minute);
         if seconds {
             text.push_str(&format!("{:02}", c.second));
@@ -849,6 +867,30 @@ pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
     digits
 }
 
+/// The date widget: the day in words, as large as its place lets it.
+pub fn date_widget(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) {
+    let c = ui.state.clock;
+    let text = capitalized(&format_date(c.year, c.month, c.day, "dddd, d MMMM"));
+    let style = |size: f32| {
+        TextStyle::new(size)
+            .weight(700.0)
+            .center()
+            .face(&widget.font)
+    };
+    let (wide, _) = ui.p.measure(&text, style(100.0));
+    let size = (r.h * 0.62).min(r.w * 96.0 / wide.max(1.0)).max(6.0);
+    let shade = Rect::new(r.x, r.y + size * 0.06, r.w, r.h);
+    ui.p.text(&text, shade, style(size), black(0.35));
+    ui.p.text(&text, r, style(size), ink);
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
 /// The date of a clock (which is at `r`) on its own: where it goes within
 /// `safe`, and what it says.
 fn free_date(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> (Rect, String) {
@@ -894,6 +936,29 @@ pub fn draw_free_date(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_split_clock_shows_its_hours_or_its_minutes() {
+        let c = Clock {
+            hour: 15,
+            minute: 7,
+            second: 9,
+            ..Clock::default()
+        };
+        let piece = |piece: u8, seconds: bool| {
+            let mut w = Widget {
+                kind: "clock".into(),
+                piece,
+                ..Widget::default()
+            };
+            w.set_part("seconds", seconds);
+            piece_text(&w, &c, false)
+        };
+        assert_eq!(piece(0, false), None);
+        assert_eq!(piece(1, false).as_deref(), Some("15"));
+        assert_eq!(piece(2, false).as_deref(), Some("07"));
+        assert_eq!(piece(2, true).as_deref(), Some("07:09"));
+    }
 
     /// The phrase the lit letters spell, word by word.
     fn phrase(grid: &[&str; 10], lit: &[(usize, usize, usize)]) -> String {
