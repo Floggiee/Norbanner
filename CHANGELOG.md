@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.26]
+
+### English
+
+- **Pinned shortcuts keep opening**: when you drag a shortcut from the desktop to the bar or one of its folders, Norbanner keeps its own copy, as Windows' taskbar does. You can then move or delete the one on the desktop. Shortcuts already in the bar are copied too, and those that had stopped opening are looked for in the folders of the desktop and among your apps.
+
+### Español
+
+- **Los accesos fijados siguen abriendo**: cuando arrastras un acceso directo del escritorio a la barra o a una de sus carpetas, Norbanner guarda su propia copia, como la barra de tareas de Windows. Después puedes mover o borrar el del escritorio. También se copian los que ya estaban en la barra, y los que habían dejado de abrir se buscan en las carpetas del escritorio y entre tus aplicaciones.
+
 ## [0.2.25]
 
 ### English

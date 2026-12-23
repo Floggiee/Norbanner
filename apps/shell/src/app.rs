@@ -218,6 +218,9 @@ enum Work {
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
     Pinned(norbanner_shell::pins::Pin),
+    /// Shortcuts in the bar and what takes their place (see
+    /// `keep_shortcuts`).
+    Kept(Vec<(String, String)>),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// The subject of the wallpaper with that number, if it has one.
@@ -676,6 +679,20 @@ pub(super) fn pinnable_path(path: &str) -> bool {
     [".exe", ".lnk", ".url", ".bat", ".cmd"]
         .iter()
         .any(|ext| lower.ends_with(ext))
+}
+
+/// Changes each id that has a new one in `kept`, without repeating any.
+fn replace_ids(ids: &mut Vec<String>, kept: &[(String, String)]) {
+    let old = std::mem::take(ids);
+    for id in old {
+        let new = kept
+            .iter()
+            .find(|(from, _)| *from == id)
+            .map_or(id, |(_, to)| to.clone());
+        if !ids.iter().any(|known| known.eq_ignore_ascii_case(&new)) {
+            ids.push(new);
+        }
+    }
 }
 
 /// Whether a full-screen app (a game, a presentation) is in front: the
@@ -2886,7 +2903,61 @@ impl App {
             .is_none_or(|f| f.apps.iter().any(|a| a.eq_ignore_ascii_case(app_id)));
         if !there {
             self.toggle_in_folder(k, app_id);
+            self.keep_shortcuts();
         }
+    }
+
+    /// Copies the shortcuts in the bar and its folders that are still files
+    /// of the desktop, off the UI thread, so that they open whatever happens
+    /// to those.
+    fn keep_shortcuts(&self) {
+        let bar = &self.config.bar;
+        let loose: Vec<String> = bar
+            .pins
+            .iter()
+            .flatten()
+            .chain(bar.folders.iter().flat_map(|folder| &folder.apps))
+            .filter(|id| norbanner_shell::pins::is_loose(id))
+            .cloned()
+            .collect();
+        if loose.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let apps = Arc::clone(&self.state.apps);
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("keep-pins".into())
+            .spawn(move || {
+                let kept: Vec<(String, String)> = loose
+                    .into_iter()
+                    .filter_map(|id| {
+                        let kept = norbanner_shell::pins::keep(&id, &apps)?;
+                        Some((id, kept))
+                    })
+                    .collect();
+                if !kept.is_empty() {
+                    let _ = tx.send(Work::Kept(kept));
+                    wake(control);
+                }
+            });
+    }
+
+    /// Puts what was kept in the place of the shortcuts it is of.
+    fn use_kept(&mut self, kept: &[(String, String)]) {
+        let pins = self.config.bar.pins.clone();
+        self.save_config(|c| {
+            if let Some(pins) = &mut c.bar.pins {
+                replace_ids(pins, kept);
+            }
+            for folder in &mut c.bar.folders {
+                replace_ids(&mut folder.apps, kept);
+            }
+        });
+        if self.config.bar.pins != pins {
+            self.rebuild_pins(self.config.bar.pins.clone());
+        }
+        self.mark_all_dirty();
     }
 
     /// The menu entries putting `app_id` in each app folder or taking it out,
@@ -6509,8 +6580,13 @@ impl App {
                     self.state.apps = Arc::new(apps);
                     self.launcher.windows_usage = used;
                     self.set_pins(pins);
+                    self.keep_shortcuts();
                 }
-                Work::Pins(pins) => self.set_pins(pins),
+                Work::Pins(pins) => {
+                    self.set_pins(pins);
+                    self.keep_shortcuts();
+                }
+                Work::Kept(kept) => self.use_kept(&kept),
                 Work::Wallpaper(generation, image) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -6599,6 +6675,7 @@ impl App {
                         pins.push(pin);
                         self.store_pins(&pins);
                         self.set_pins(pins);
+                        self.keep_shortcuts();
                     }
                 }
                 Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
@@ -7920,6 +7997,16 @@ mod tests {
         ));
         assert!(!starting(Some(&last), "brave", now + APP_KEY_STARTING));
         assert!(!starting(None, "brave", now));
+    }
+
+    #[test]
+    fn a_kept_shortcut_takes_its_place_once() {
+        let kept = [("desk/a.lnk".to_string(), "pins/a.lnk".to_string())];
+        let mut ids = ["x", "desk/a.lnk", "y", "PINS/a.lnk"]
+            .map(String::from)
+            .to_vec();
+        replace_ids(&mut ids, &kept);
+        assert_eq!(ids, ["x", "pins/a.lnk", "y"]);
     }
 
     #[test]
