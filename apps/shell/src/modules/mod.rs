@@ -7,6 +7,7 @@ pub mod bluetooth;
 pub mod categories;
 pub mod clocks;
 pub mod dashboard;
+pub mod depth;
 pub mod drip;
 pub mod folder;
 pub mod gallery;

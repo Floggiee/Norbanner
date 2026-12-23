@@ -1959,11 +1959,11 @@ mod tests {
         Ok(())
     }
 
-    /// A panel or a menu open over an app's window looks like its theme,
-    /// whatever the window: light in a light one, dark in a dark one.
+    /// A panel or a menu looks like its theme whatever it opens over, an
+    /// app's window or the desktop, live or as a picture: light in a light one, dark in a dark one.
     #[test]
     #[ignore = "draws every kind of glass; needs a GPU"]
-    fn glass_over_a_window_keeps_the_themes_colour() -> Result<()> {
+    fn glass_keeps_the_themes_colour_over_anything() -> Result<()> {
         use norbanner_theme::{Theme, Variant};
         use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
         let gpu = Gpu::new()?;
@@ -1996,10 +1996,13 @@ mod tests {
         for dark in [false, true] {
             for wall in [None, Some(0_u8), Some(255)] {
                 let wallpaper = wall.and_then(|v| gpu.picture(&flat(v), w, h));
-                for (style, tint, menu) in ["soft", "pane", "clear"]
+                for (style, tint, menu, behind) in ["soft", "pane", "clear"]
                     .into_iter()
                     .flat_map(|style| [0.0, 0.23, 1.0].map(|tint| (style, tint)))
                     .flat_map(|(style, tint)| [(style, tint, false), (style, tint, true)])
+                    // Live, and over a picture of what is behind.
+                    .flat_map(|kind| [None, Some(0), Some(128), Some(255)].map(|v| (kind, v)))
+                    .map(|((style, tint, menu), behind)| (style, tint, menu, behind))
                 {
                     let palette =
                         Theme::from_source(0x0030_60d0, dark, Variant::Monochrome).palette;
@@ -2007,7 +2010,12 @@ mod tests {
                         clear: style == "clear",
                         frosted: style == "pane",
                         wallpaper: wallpaper.clone().filter(|_| !menu),
-                        veil: crate::ui::VEIL_APP,
+                        behind: behind.and_then(|v| gpu.picture(&flat(v), w, h)),
+                        veil: if behind.is_none() {
+                            crate::ui::VEIL
+                        } else {
+                            0.0
+                        },
                         ..crate::ui::liquid(tint, palette.surface)
                     };
                     let scene = BlobScene {
@@ -2046,6 +2054,11 @@ mod tests {
                         .into_iter()
                         .max()
                         .unwrap_or(0);
+                    if worst > 30 {
+                        println!(
+                            "dark {dark} wall {wall:?} {style} {tint} menu {menu} behind {behind:?}: {over:?} theme {theme}"
+                        );
+                    }
                     let most = &mut off_by[usize::from(dark)];
                     *most = worst.max(*most);
                 }

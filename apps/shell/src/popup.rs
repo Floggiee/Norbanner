@@ -313,8 +313,7 @@ impl Menu<'_> {
             hwnd,
             surface,
             behind,
-            // Icons may be under it: always the stronger one.
-            veil: live.map_or(0.0, |_| crate::ui::VEIL_APP),
+            veil: live.unwrap_or(0.0),
             items,
             card,
             scale,

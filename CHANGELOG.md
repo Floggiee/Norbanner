@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.29]
+
+### English
+
+- **Depth for every widget**: any desktop widget, not only the clock, can go behind the figure in your wallpaper. The switch is in its panel while editing the desktop and in its right-click menu, and widgets in depth can now be tilted too.
+- **Choose what goes in front**: next to *Automatic* there is now *Custom*. It opens from the widget's panel or menu, or with *Edit the wallpaper's depth* in the desktop's right-click menu. Paint over the wallpaper with the Front and Back brushes; each stroke follows the edges of what it touches, or stays exact if you prefer. The wheel changes the brush's size, Ctrl+Z undoes and Escape ends. The tools can be dragged anywhere and shrunk to their icons. Each wallpaper keeps its own choice.
+- **Better cut-outs, less work**: the automatic mode looks a second time, closer, at small figures and fits the cut to the picture's edges. What it finds is kept on disk, so each wallpaper is analysed only once, not every time Norbanner starts.
+- **Panels keep the theme's colour over the desktop too**: with liquid glass, panels and menus opened over a dark widget or wallpaper turned grey in the light theme, and over a bright one in the dark theme. They now match the bar there as well, also over animated wallpapers.
+- **The visualizer can be added from the desktop's menu**: *Add widget → Visualizer* did nothing.
+
+### Español
+
+- **Profundidad para todos los widgets**: cualquier widget del escritorio, no solo el reloj, puede ir detrás de la figura de tu fondo. El interruptor está en su panel al editar el escritorio y en su menú de clic derecho, y los widgets con profundidad ahora también se pueden inclinar.
+- **Elige lo que va delante**: junto a *Automática* ahora está *Personalizada*. Se abre desde el panel o el menú del widget, o con *Editar profundidad del fondo* en el menú de clic derecho del escritorio. Pinta sobre el fondo con los pinceles Frente y Fondo; cada trazo sigue los bordes de lo que toca, o se queda exacto si lo prefieres. La rueda cambia el tamaño del pincel, Ctrl+Z deshace y Escape termina. Las herramientas se pueden arrastrar a cualquier sitio y reducir a sus iconos. Cada fondo guarda su propia selección.
+- **Mejores recortes con menos trabajo**: el modo automático mira una segunda vez, más de cerca, las figuras pequeñas y ajusta el corte a los bordes de la imagen. Lo que encuentra se guarda en el disco: cada fondo se analiza una sola vez, no cada vez que se inicia Norbanner.
+- **Los paneles conservan el color del tema también sobre el escritorio**: con el cristal líquido, los paneles y menús abiertos sobre un widget o un fondo oscuro se veían grises en el tema claro, y sobre uno claro en el tema oscuro. Ahora también ahí van a juego con la barra, incluso con fondos animados.
+- **El visualizador se puede añadir desde el menú del escritorio**: *Añadir widget → Visualizador* no hacía nada.
+
 ## [0.2.28]
 
 ### English

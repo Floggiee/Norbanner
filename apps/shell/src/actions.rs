@@ -232,8 +232,12 @@ pub enum Desk {
     TogglePart(usize, String),
     /// Back to the style's designed size.
     ResetSize(usize),
-    /// Puts a clock behind the wallpaper's subject, or back in front.
+    /// Puts a widget behind the wallpaper's subject, or back in front.
     ToggleDepth(usize),
+    /// The wallpaper's front as it was found, or painted by hand.
+    DepthByHand(bool),
+    /// A tool of the brush that paints it.
+    Pick(Pick),
     /// Takes a clock's date out of it, to be moved, or puts it back.
     ToggleDate(usize),
     /// Opens a list of the inspector, scrolled this far.
@@ -242,6 +246,27 @@ pub enum Desk {
     /// Scrolling regions of the inspector, with how far each can go.
     ScrollPanel(i32),
     ScrollList(i32),
+}
+
+/// The tools that choose the wallpaper's front by hand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    /// Not a tool: what is around them, by which they are moved.
+    Hold,
+    /// Shows the tools' names, or only their icons.
+    Compact,
+    /// The brush paints the front, or the back.
+    Front(bool),
+    /// It reaches the edges of what it touches, or not.
+    Fit,
+    /// So many steps wider.
+    Size(i32),
+    Undo,
+    /// Back to what was found.
+    Auto,
+    /// Nothing in front.
+    Clear,
+    Done,
 }
 
 /// The inspector's lists.

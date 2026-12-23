@@ -83,6 +83,7 @@ use crate::{
     ui::{HitKind, Slider},
 };
 
+mod depth;
 mod desk;
 mod desk_icons;
 mod wallpaper;
@@ -223,8 +224,8 @@ enum Work {
     Kept(Vec<(String, String)>),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
-    /// The subject of the wallpaper with that number, if it has one.
-    Subject(u32, Option<norbanner_shell::subject::Subject>),
+    /// What stands out in a wallpaper.
+    Subject(Box<depth::Found>),
     /// Claude Code's tokens and plan quota, for the Claude widget; a quota
     /// that could not be read keeps the last one.
     Claude(
@@ -1169,8 +1170,12 @@ pub struct App {
     wallpaper_generation: u64,
     /// Rejects logo results from an older configuration change.
     logo_generation: u64,
-    /// The wallpaper whose subject is being looked for.
-    subject_wanted: Option<u32>,
+    /// The wallpaper's subject is being looked for.
+    subject_wanted: bool,
+    /// Counts the changes of what the user chose as the wallpaper's front,
+    /// and the one its subject follows.
+    depth_version: u32,
+    subject_version: u32,
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
     /// The desktop items those files are, when they come from there.
@@ -1405,7 +1410,9 @@ impl App {
             wallpaper_source: None,
             wallpaper_generation: 0,
             logo_generation: 0,
-            subject_wanted: None,
+            subject_wanted: false,
+            depth_version: 0,
+            subject_version: 0,
             drag_out: None,
             carried_out: None,
             desk_keys: None,
@@ -2672,6 +2679,9 @@ impl App {
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
             saved.desktop.overlap = config.desktop.overlap;
+            saved.desktop.tools_compact = config.desktop.tools_compact;
+            saved.desktop.tools_x = config.desktop.tools_x;
+            saved.desktop.tools_y = config.desktop.tools_y;
             saved.desktop.arrange.clone_from(&config.desktop.arrange);
             saved.desktop.fences.clone_from(&config.desktop.fences);
             saved
@@ -5773,7 +5783,7 @@ impl App {
                 return self.finish_note();
             }
             Event::Key { vk, ctrl, .. } if self.note_key(vk, ctrl) => return,
-            Event::Key { vk, .. } if self.desk_key(vk) => return,
+            Event::Key { vk, ctrl, .. } if self.desk_key(vk, ctrl) => return,
             Event::Char(c) if self.note_char(c) => return,
             _ => {}
         }
@@ -6615,16 +6625,7 @@ impl App {
                         self.mark_all_dirty();
                     }
                 }
-                Work::Subject(number, image) => {
-                    self.subject_wanted = None;
-                    if self.state.wallpaper.as_ref().map(|(n, _)| *n) == Some(number) {
-                        self.forget_subject();
-                        self.state.subject = Some((number, image.map(Arc::new)));
-                        // Looking for it took a lot of memory.
-                        self.rest_soon();
-                        self.mark_desks_dirty();
-                    }
-                }
+                Work::Subject(found) => self.subject_found(*found),
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::ShelfKept(files) => self.keep_on_shelf(crate::draft::Taken {
                     files,

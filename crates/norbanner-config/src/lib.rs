@@ -534,7 +534,7 @@ section!(
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
-        /// A clock behind what stands out in the wallpaper.
+        /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// A clock's date apart from it, to be moved on its own.
         date_free: bool = false,
@@ -679,7 +679,7 @@ impl Widget {
     /// Whether it goes behind the wallpaper's subject.
     #[must_use]
     pub fn in_depth(&self) -> bool {
-        self.depth && self.kind == "clock"
+        self.depth
     }
 
     /// Whether its date goes on its own.
@@ -909,6 +909,12 @@ section!(
         /// Widgets may be dropped on or against each other; off, one let go
         /// on another moves to the nearest free place.
         overlap: bool = false,
+        /// The depth editor's tools show only their icons.
+        tools_compact: bool = false,
+        /// Where they are (top-left corner, as a fraction of the screen);
+        /// below 0, at the left.
+        tools_x: f32 = -1.0,
+        tools_y: f32 = -1.0,
         /// The arrangement `widgets` belongs to.
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![

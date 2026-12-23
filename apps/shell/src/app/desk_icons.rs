@@ -13,7 +13,9 @@ use norbanner_shell::desktop_items;
 use windows::Win32::{
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
     UI::{
-        Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyState, VK_CONTROL, VK_DELETE},
+        Input::KeyboardAndMouse::{
+            GetDoubleClickTime, GetKeyState, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_Z,
+        },
         WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, WS_EX_LAYERED,
             WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
@@ -27,7 +29,7 @@ use windows::{
 
 use super::App;
 use crate::{
-    actions::{Action, Desk},
+    actions::{Action, Desk, Pick},
     desktop::DesktopLayer,
     menu::Entry,
     modules::{
@@ -707,9 +709,22 @@ impl App {
 
     /// A key while the desktop has the keyboard: Delete sends the selected
     /// items to the Recycle Bin, or removes the widget being edited. `true`
-    /// if it was for the desktop.
-    pub(super) fn desk_key(&mut self, vk: u16) -> bool {
-        if vk != VK_DELETE.0 || !self.desk_keys.as_ref().is_some_and(DeskKeys::in_front) {
+    /// if it was for the desktop. While the wallpaper's front is painted,
+    /// Escape ends it and Ctrl+Z undoes a stroke.
+    pub(super) fn desk_key(&mut self, vk: u16, ctrl: bool) -> bool {
+        if !self.desk_keys.as_ref().is_some_and(DeskKeys::in_front) {
+            return false;
+        }
+        if self.state.brush.is_some() {
+            let pick = match vk {
+                _ if vk == VK_ESCAPE.0 => Pick::Done,
+                _ if vk == VK_Z.0 && ctrl => Pick::Undo,
+                _ => return false,
+            };
+            self.perform(Action::Desk(Desk::Pick(pick)));
+            return true;
+        }
+        if vk != VK_DELETE.0 {
             return false;
         }
         if self.desk_editing {
