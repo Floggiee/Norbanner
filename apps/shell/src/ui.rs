@@ -105,8 +105,10 @@ pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
 /// How much of the theme's colour veils a panel or a menu that shows live
 /// what is behind it: enough for its words over a bright wallpaper.
 pub const VEIL: f32 = 0.44;
-/// The same over an app's window, whose own words would mix with them.
-pub const VEIL_APP: f32 = 0.68;
+/// The same over an app's window, whose own words would mix with them. Nearly
+/// solid: a dark window would turn a light theme's panel grey, and a white
+/// one a dark theme's.
+pub const VEIL_APP: f32 = 0.9;
 
 /// The veil of a panel or menu about to open over `at` (screen pixels) if
 /// it has to show live what is behind it: anything there that may move must

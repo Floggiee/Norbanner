@@ -1959,6 +1959,109 @@ mod tests {
         Ok(())
     }
 
+    /// A panel or a menu open over an app's window looks like its theme,
+    /// whatever the window: light in a light one, dark in a dark one.
+    #[test]
+    #[ignore = "draws every kind of glass; needs a GPU"]
+    fn glass_over_a_window_keeps_the_themes_colour() -> Result<()> {
+        use norbanner_theme::{Theme, Variant};
+        use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+        let gpu = Gpu::new()?;
+        // SAFETY: A window of our own, never shown and destroyed here.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("NorbannerTest"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )?
+        };
+        let (w, h) = (640_u32, 480_u32);
+        let mut surface = gpu.surface(hwnd, w, h)?;
+        let flat = |v: u8| norbanner_shell::icons::IconImage {
+            width: 64,
+            height: 64,
+            bgra: [v, v, v, 255].repeat(64 * 64),
+        };
+        let panel = Rect::new(60.0, 160.0, 380.0, 150.0);
+        let mut off_by = [0_u8; 2];
+        for dark in [false, true] {
+            for wall in [None, Some(0_u8), Some(255)] {
+                let wallpaper = wall.and_then(|v| gpu.picture(&flat(v), w, h));
+                for (style, tint, menu) in ["soft", "pane", "clear"]
+                    .into_iter()
+                    .flat_map(|style| [0.0, 0.23, 1.0].map(|tint| (style, tint)))
+                    .flat_map(|(style, tint)| [(style, tint, false), (style, tint, true)])
+                {
+                    let palette =
+                        Theme::from_source(0x0030_60d0, dark, Variant::Monochrome).palette;
+                    let look = Liquid {
+                        clear: style == "clear",
+                        frosted: style == "pane",
+                        wallpaper: wallpaper.clone().filter(|_| !menu),
+                        veil: crate::ui::VEIL_APP,
+                        ..crate::ui::liquid(tint, palette.surface)
+                    };
+                    let scene = BlobScene {
+                        scene: Scene {
+                            screen: Rect::new(0.0, 0.0, w as f32, h as f32),
+                            inner: Rect::new(60.0, 10.0, 570.0, 460.0),
+                            inner_radius: 20.0,
+                            smoothing: 18.0,
+                            blobs: vec![norbanner_core::sdf::Blob {
+                                rect: panel,
+                                radius: 20.0,
+                            }],
+                        },
+                        color: palette.surface,
+                        liquid: Some(look.clone()),
+                        ..BlobScene::default()
+                    };
+                    for _ in 0..2 {
+                        if menu {
+                            gpu.frame_clear(&mut surface, 96.0, |p| {
+                                p.glass = Some((look.clone(), palette.surface));
+                                p.lens(panel, 14.0);
+                            })?;
+                        } else {
+                            gpu.frame(&mut surface, &scene, 96.0, None, |_| {})?;
+                        }
+                    }
+                    let image = surface.pixels(&gpu)?;
+                    let at = (235 * w + 250) as usize * 4;
+                    let (seen, alpha) = (image.bgra[at + 1], image.bgra[at + 3]);
+                    // Over a black window and over a white one.
+                    let over = [seen, seen.saturating_add(255 - alpha)];
+                    let theme = palette.surface.g * 255.0;
+                    let worst = over
+                        .map(|v| (f32::from(v) - theme).abs() as u8)
+                        .into_iter()
+                        .max()
+                        .unwrap_or(0);
+                    let most = &mut off_by[usize::from(dark)];
+                    *most = worst.max(*most);
+                }
+            }
+        }
+        println!(
+            "furthest from the theme: light {}, dark {}",
+            off_by[0], off_by[1]
+        );
+        drop(surface);
+        // SAFETY: The window made above.
+        unsafe { DestroyWindow(hwnd)? };
+        assert!(off_by[0] <= 30 && off_by[1] <= 30, "{off_by:?}");
+        Ok(())
+    }
+
     #[test]
     fn the_shell_window_is_not_a_full_screen_app() -> Result<()> {
         use windows::Win32::UI::WindowsAndMessaging::{GetPropW, WINDOW_EX_STYLE};

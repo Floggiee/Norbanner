@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.27]
+
+### English
+
+- **Panels keep the theme's colour over a window**: with liquid glass, panels and menus opened over an app turned grey in the light theme when the window was dark, and in the dark theme when it was white, and its words showed through. They are now as light or as dark as the bar.
+
+### Español
+
+- **Los paneles conservan el color del tema sobre una ventana**: con el cristal líquido, los paneles y menús abiertos sobre una aplicación se veían grises en el tema claro si la ventana era oscura, y en el tema oscuro si era blanca, y se transparentaban sus letras. Ahora son tan claros o tan oscuros como la barra.
+
 ## [0.2.26]
 
 ### English
