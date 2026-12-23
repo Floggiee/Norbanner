@@ -32,7 +32,7 @@ version to approve) is told in 🤖┃bot-actividad, with a link to what started
 🌐 also works in every other text channel the bot can read.
 
 Usage:
-  python scripts/discord_reactions.py [--dry-run]
+  python scripts/discord_reactions.py [--dry-run] [--loop MINUTES]
   python scripts/discord_reactions.py report-release <info.json> <version> <prepare result> <ci result> <run url>
   python scripts/discord_reactions.py say <text>
 Environment: DISCORD_BOT_TOKEN, GITHUB_TOKEN, GITHUB_REPOSITORY.
@@ -872,15 +872,7 @@ def report_release(info_path, version, prepare_result, ci_result, run_url):
     say(ACTIVITY_CHANNEL, '', embeds=[embed])
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == 'report-release':
-        report_release(*sys.argv[2:7])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == 'say':
-        say(ACTIVITY_CHANNEL, ' '.join(sys.argv[2:]))
-        return
-    ensure_labels()
-    issues = discord_issues()
+def run_once(issues):
     failed = False
     for step, args in ((handle_forums, (issues,)), (handle_github_channel, (issues,)), (handle_translations, ())):
         print(step.__name__)
@@ -889,7 +881,49 @@ def main():
         except Exception as e:  # one broken part should not stop the others
             failed = True
             print(f'  ERROR in {step.__name__}: {type(e).__name__}: {e}')
-    sys.exit(1 if failed else 0)
+    return failed
+
+
+def code_changed():
+    """True when main has a newer discord_reactions.py than the one running."""
+    running = os.environ.get('GITHUB_SHA')
+    if not running:
+        return False
+    try:
+        latest = github('GET', '/commits?sha=main&path=scripts/discord_reactions.py&per_page=1')[0]['sha']
+        return github('GET', f'/compare/{latest}...{running}')['status'] not in ('identical', 'ahead')
+    except (RuntimeError, IndexError, KeyError):
+        return False
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == 'report-release':
+        report_release(*sys.argv[2:7])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == 'say':
+        say(ACTIVITY_CHANNEL, ' '.join(sys.argv[2:]))
+        return
+    ensure_labels()
+    if '--loop' not in sys.argv:
+        sys.exit(1 if run_once(discord_issues()) else 0)
+    # --loop MINUTES: look every minute until then (GitHub starts scheduled
+    # runs hours late, so the workflow keeps one of these going instead).
+    minutes = float(sys.argv[sys.argv.index('--loop') + 1])
+    end = time.time() + minutes * 60
+    rounds = 0
+    while time.time() < end:
+        started = time.time()
+        print(f'--- {datetime.now(timezone.utc):%H:%M:%S}')
+        try:
+            run_once(discord_issues())
+        except Exception as e:
+            print(f'  ERROR: {type(e).__name__}: {e}')
+        _admins.clear()  # roles may change
+        rounds += 1
+        if rounds % 10 == 0 and code_changed():
+            print('A newer version of this script is on main: stopping so the next run uses it.')
+            break
+        time.sleep(max(5, 60 - (time.time() - started)))
 
 
 if __name__ == '__main__':
