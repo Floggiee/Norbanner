@@ -225,6 +225,17 @@ export const clearWallpaper = async () => {
   wallpaperRequest = undefined;
   wallpaperSelectionRequest = undefined;
 };
+/** What a setup file has. */
+export interface SetupInfo { path: string; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
+/** Asks where and saves the whole setup there; null when cancelled. `engine`:
+ * Wallpaper Engine's wallpaper is not in it. */
+export const saveSetup = (filter: string, name: string) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name });
+/** Asks for a setup file and says what is in it, changing nothing. */
+export const pickSetup = (filter: string) => invoke<SetupInfo | null>("pick_setup", { filter });
+export const loadSetup = (path: string) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path });
+/** Whether the setup before the last one loaded can come back. */
+export const canUndoSetup = () => invoke<boolean>("can_undo_setup");
+export const undoSetup = () => invoke<Config>("undo_setup");
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
@@ -253,7 +264,7 @@ let wallpaperRequest: Promise<string | null> | undefined;
 export const loadWallpaperPreview = () =>
   wallpaperRequest ??= invoke<string | null>("wallpaper_preview").catch(() => null);
 /** Reads the wallpaper again next time (it may have changed outside Settings). */
-export const forgetWallpaperPreview = () => { wallpaperRequest = undefined; };
+export const forgetWallpaperPreview = () => { wallpaperRequest = undefined; wallpaperSelectionRequest = undefined; };
 let wallpaperSelectionRequest: Promise<number | null> | undefined;
 /** Share overlapping reads from StrictMode or quick section navigation. */
 export const loadWallpaperSelection = () => {

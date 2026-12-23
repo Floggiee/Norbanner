@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.35]
+
+### English
+
+- **Your whole setup in one file**: *Settings → Wallpapers → Your whole setup* saves the wallpaper (animated or not), the widgets, the colours, the bar, the logo, the fonts, what you chose as each wallpaper's front and the layout for each arrangement of screens in a single `.norbanner` file. Load it on this computer or on another: Norbanner finds your folders there, fits the widgets to its screens and installs the fonts it lacks. Before you load one it says what is in it, and *Undo last load* brings back what you had. Apps that are not on that computer are left out of the bar.
+
+### Español
+
+- **Toda tu configuración en un archivo**: *Ajustes → Fondos → Toda tu configuración* guarda el fondo (animado o no), los widgets, los colores, la barra, el logo, las fuentes, lo que elegiste como frente de cada fondo y la disposición de cada combinación de pantallas en un solo archivo `.norbanner`. Cárgalo en esta computadora o en otra: Norbanner encuentra allí tus carpetas, ajusta los widgets a sus pantallas e instala las fuentes que falten. Antes de cargarlo te dice qué trae, y *Deshacer la última carga* te devuelve lo que tenías. Las apps que no estén en esa computadora se quitan de la barra.
+
 ## [0.2.34]
 
 ### English
