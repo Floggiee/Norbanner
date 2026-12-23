@@ -1510,6 +1510,7 @@ impl App {
         app.configure_hotkeys();
         crate::flyouts::set_enabled(app.config.osd.enabled);
         hotkeys::set_volume_keys(app.config.osd.enabled && app.audio.is_some());
+        hotkeys::set_number_desktops(app.config.launcher.win_numbers == "desktops");
         app.update_language_key();
         if app.config.general.replace_taskbar {
             taskbar::take_over();
@@ -2556,6 +2557,7 @@ impl App {
         self.configure_hotkeys();
         crate::flyouts::set_enabled(self.config.osd.enabled);
         hotkeys::set_volume_keys(self.config.osd.enabled && self.audio.is_some());
+        hotkeys::set_number_desktops(self.config.launcher.win_numbers == "desktops");
         self.update_language_key();
         if self.config.general.replace_taskbar {
             taskbar::take_over();
@@ -6285,7 +6287,9 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
                 }
-                self.show_app_numbers(hotkeys::win_held());
+                // They are what the Windows key opens: not while it goes to
+                // desktops.
+                self.show_app_numbers(hotkeys::win_held() && !hotkeys::number_desktops());
             }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
@@ -6293,6 +6297,7 @@ impl App {
             Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
+            Event::Hop(index) => desktops::hop(index),
             Event::Workspace(index) => desktops::go_to(index),
             Event::AppKey { index, new } => self.app_key(index, new),
             Event::WinKey(down) => {

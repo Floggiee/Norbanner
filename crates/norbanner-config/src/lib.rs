@@ -434,6 +434,9 @@ section!(
         /// command's id (`wallpaper`, `neon`…) and its keys
         /// (`ctrl+shift+w`).
         shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
+        /// What Win+1 … Win+9 do: `apps` (that app of the bar) or
+        /// `desktops` (go to that desktop). Ctrl+Win+number does the other.
+        win_numbers: String = "apps".into(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -1041,6 +1044,9 @@ impl Config {
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
         }
+        if self.launcher.win_numbers != "desktops" {
+            self.launcher.win_numbers = "apps".into();
+        }
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
             .into_iter()
@@ -1292,6 +1298,17 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
+        let mut config = Config::default();
+        assert_eq!(config.launcher.win_numbers, "apps");
+        config.launcher.win_numbers = "desktops".into();
+        let mut config = config.sanitized();
+        assert_eq!(config.launcher.win_numbers, "desktops");
+        config.launcher.win_numbers = "windows?".into();
+        assert_eq!(config.sanitized().launcher.win_numbers, "apps");
+    }
+
     #[test]
     fn shortcuts_are_tidied_and_empty_ones_dropped() {
         let mut config = Config::default();

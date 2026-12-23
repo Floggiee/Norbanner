@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.28]
+
+### English
+
+- **Change desktop with Win + number, as on Linux**: in Settings, under Shortcuts, *Win + number* has two modes. *Standard* stays as it was: Win + number for the apps of the bar, Ctrl + Win + number for the desktops. In *Linux style*, Win + number goes to that desktop at once, and Ctrl + Win + number is for the apps.
+
+### Español
+
+- **Cambia de escritorio con Win + número, como en Linux**: en Ajustes, en Atajos, *Win + número* tiene dos modos. *Estándar* sigue como estaba: Win + número para las aplicaciones de la barra y Ctrl + Win + número para los escritorios. En *Estilo Linux*, Win + número va a ese escritorio al instante, y Ctrl + Win + número es para las aplicaciones.
+
 ## [0.2.27]
 
 ### English
