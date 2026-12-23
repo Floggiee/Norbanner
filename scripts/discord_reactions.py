@@ -12,14 +12,14 @@ Report forums (reportes-y-fallos, bugs-and-issues), on a post's first message:
   ❌  noted: the post is closed as rejected at the next `!version`.
   When the linked issue is closed as completed, the post gets "Solved".
 
-🐙┃github channel, on an issue or pull request card:
+🐛┃issues and 🔀┃pull-requests, on an issue or pull request card:
   👀  at once: label "en revisión" and a comment on GitHub.
   ✅  issue, at once: Claude fixes it. Pull request: noted (label "aprobado")
       for the next version.
   ❌  noted (label "rechazado"): closed at the next `!version`.
   🌐  the whole issue or pull request, translated to Spanish.
 
-Commands, written in 🐙┃github or 🤖┃bot-actividad:
+Commands, written in 🤖┃bot-actividad (or 🐛┃issues, 🔀┃pull-requests):
   !revision           a summary of everything waiting for a decision.
   !version [x.y.z]    closes what was rejected, then version-prepare.yml puts
                       every approved pull request (and Claude's fixes) on one
@@ -57,7 +57,9 @@ REPO = os.environ.get('GITHUB_REPOSITORY', 'NobodyNot543/Norbanner')
 
 GUILD = '1583338242122457121'
 ADMIN_ROLE = '1583347740283240581'
-GITHUB_CHANNEL = '1584751104485494855'    # 🐙┃github: the issue and pull request cards
+ISSUES_CHANNEL = '1584751104485494855'    # 🐛┃issues: the issue cards
+PRS_CHANNEL = '1585379415112683806'       # 🔀┃pull-requests: the pull request cards
+CARD_CHANNELS = (ISSUES_CHANNEL, PRS_CHANNEL)
 ACTIVITY_CHANNEL = '1585373394717905089'  # 🤖┃bot-actividad: what the bot did, for the admins
 # Staff-only channels are skipped for 🌐 (the GitHub one is handled apart).
 SKIP_TRANSLATE = {'1583338482267590660', '1583346910637330442'}
@@ -507,13 +509,13 @@ def close_rejected_posts(issues):
 CARD_URL = re.compile(rf'https://github\.com/{re.escape(REPO)}/(issues|pull)/(\d+)')
 
 
-def translate_item(reply_to, is_pr, number):
+def translate_item(channel, reply_to, is_pr, number):
     """🌐 on a card: the whole issue or pull request, from GitHub, in Spanish."""
     item = github('GET', f'/pulls/{number}' if is_pr else f'/issues/{number}')
     name = f'{"PR" if is_pr else "Issue"} #{number}'
     text = f'# {item["title"]}\n\n{clean(item.get("body") or "")}'
     if language(text) == 'es':
-        say(GITHUB_CHANNEL, f'🌐 El {name} ya está escrito en español.', reply_to)
+        say(channel, f'🌐 El {name} ya está escrito en español.', reply_to)
         return True
     if len(text) > 3500:  # the free translator allows a limited amount a day
         text = text[:3500].rsplit('\n', 1)[0] + '\n…'
@@ -531,15 +533,15 @@ def translate_item(reply_to, is_pr, number):
         cur += para[:1900] + '\n'
     chunks.append(cur)
     for i, chunk in enumerate(chunks[:5]):
-        say(GITHUB_CHANNEL, chunk, reply_to if i == 0 else None)
+        say(channel, chunk, reply_to if i == 0 else None)
     return True
 
 
-def handle_card(msg, url, todo):
+def handle_card(channel, msg, url, todo):
     if GLOBE in todo:
         kind, number = CARD_URL.match(url).groups()
-        if translate_item(msg['id'], kind == 'pull', number):
-            mark(GITHUB_CHANNEL, msg['id'], GLOBE)
+        if translate_item(channel, msg['id'], kind == 'pull', number):
+            mark(channel, msg['id'], GLOBE)
     todo = todo - {GLOBE}
     if not todo:
         return
@@ -552,32 +554,32 @@ def handle_card(msg, url, todo):
         return
     item = github('GET', f'/pulls/{number}' if is_pr else f'/issues/{number}')
     if item.get('state') != 'open':
-        notify(f'ℹ️ {name} ya no está abierto en GitHub: no hice nada.', (GITHUB_CHANNEL, msg['id']))
+        notify(f'ℹ️ {name} ya no está abierto en GitHub: no hice nada.', (channel, msg['id']))
         for e in todo:
-            mark(GITHUB_CHANNEL, msg['id'], e)
+            mark(channel, msg['id'], e)
         return
     labels = labels_of(item)
     if EYES in todo:
         set_labels(number, add=[LABEL_REVIEW])
         comment(number, '👀 The team is reviewing this. / El equipo lo está revisando.')
-        notify(f'👀 {name} marcado **en revisión** en GitHub.', (GITHUB_CHANNEL, msg['id']))
-        mark(GITHUB_CHANNEL, msg['id'], EYES)
+        notify(f'👀 {name} marcado **en revisión** en GitHub.', (channel, msg['id']))
+        mark(channel, msg['id'], EYES)
     if CHECK in todo and is_pr:
         set_labels(number, add=[LABEL_APPROVED], remove=[LABEL_REJECTED, LABEL_REVIEW])
-        notify(f'📝 {name} **aprobado** para la próxima versión. Entra cuando escribas `!version`.', (GITHUB_CHANNEL, msg['id']))
-        mark(GITHUB_CHANNEL, msg['id'], CHECK)
+        notify(f'📝 {name} **aprobado** para la próxima versión. Entra cuando escribas `!version`.', (channel, msg['id']))
+        mark(channel, msg['id'], CHECK)
     elif CHECK in todo:
         if LABEL_CLAUDE not in labels:
             set_labels(number, add=[LABEL_CLAUDE], remove=[LABEL_REJECTED, LABEL_REVIEW])
             ask_claude(number)
-            notify(f'🤖 Claude está trabajando en el {name}. Su PR llegará a 🐙┃github y entrará en la próxima `!version`.', (GITHUB_CHANNEL, msg['id']))
+            notify(f'🤖 Claude está trabajando en el {name}. Su PR llegará a 🔀┃pull-requests y entrará en la próxima `!version`.', (channel, msg['id']))
         else:
-            notify(f'🤖 Claude ya estaba trabajando en el {name}.', (GITHUB_CHANNEL, msg['id']))
-        mark(GITHUB_CHANNEL, msg['id'], CHECK)
+            notify(f'🤖 Claude ya estaba trabajando en el {name}.', (channel, msg['id']))
+        mark(channel, msg['id'], CHECK)
     if CROSS in todo:
         set_labels(number, add=[LABEL_REJECTED], remove=[LABEL_APPROVED, LABEL_REVIEW])
-        notify(f'📝 {name} anotado como **rechazado**. Se cierra con la próxima `!version`.', (GITHUB_CHANNEL, msg['id']))
-        mark(GITHUB_CHANNEL, msg['id'], CROSS)
+        notify(f'📝 {name} anotado como **rechazado**. Se cierra con la próxima `!version`.', (channel, msg['id']))
+        mark(channel, msg['id'], CROSS)
 
 
 def handle_release_message(channel, msg, todo):
@@ -607,7 +609,7 @@ def handle_release_message(channel, msg, todo):
 def handle_github_channel(issues):
     """Commands (in either admin channel), card reactions and the version to approve."""
     me = bot_id()
-    for channel in (GITHUB_CHANNEL, ACTIVITY_CHANNEL):
+    for channel in (ISSUES_CHANNEL, PRS_CHANNEL, ACTIVITY_CHANNEL):
         for msg in reversed(discord('GET', f'/channels/{channel}/messages?limit=100')):
             content = (msg.get('content') or '').strip()
             # Commands from admins, oldest first.
@@ -632,8 +634,8 @@ def handle_github_channel(issues):
                 handle_release_message(channel, msg, todo)
                 continue
             url = next((e.get('url') for e in msg.get('embeds', []) if e.get('url') and CARD_URL.match(e['url'])), None)
-            if url and channel == GITHUB_CHANNEL:
-                handle_card(msg, url, todo)
+            if url and channel in CARD_CHANNELS:
+                handle_card(channel, msg, url, todo)
             elif GLOBE in todo:
                 e = (msg.get('embeds') or [{}])[0]
                 text = '\n\n'.join(x for x in [e.get('title', ''), e.get('description', ''), msg.get('content', '')] if x)
@@ -820,7 +822,7 @@ def command_version(source, args, issues_by_thread):
 # ---------------------------------------------------------------- 🌐 everywhere else
 
 def handle_translations():
-    skip = SKIP_TRANSLATE | {GITHUB_CHANNEL, ACTIVITY_CHANNEL}
+    skip = SKIP_TRANSLATE | set(CARD_CHANNELS) | {ACTIVITY_CHANNEL}
     for ch in discord('GET', f'/guilds/{GUILD}/channels'):
         if ch['type'] not in (0, 5) or ch['id'] in skip:
             continue
@@ -843,7 +845,7 @@ def handle_translations():
 # ---------------------------------------------------------------- called by the version workflows
 
 def report_release(info_path, version, prepare_result, ci_result, run_url):
-    """Leaves the prepared version in 🐙┃github for the admins to approve."""
+    """Leaves the prepared version in 🤖┃bot-actividad for the admins to approve."""
     try:
         info = json.load(open(info_path, encoding='utf-8'))
     except (OSError, ValueError):

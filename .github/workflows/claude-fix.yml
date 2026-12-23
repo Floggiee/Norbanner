@@ -84,7 +84,7 @@ jobs:
           # The label puts it in the next `!version` from Discord.
           gh pr edit "$branch" --add-label claude
 
-      # Tells the admins how it went: the pull request card goes to 🐙┃github
+      # Tells the admins how it went: the pull request card goes to 🔀┃pull-requests
       # (one opened with the Claude app already gets there through
       # discord-github.yml; one opened with this workflow's token does not),
       # and a short note goes to 🤖┃bot-actividad.
@@ -93,7 +93,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_PRS }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           ACTIVITY_CHANNEL: '1585373394717905089'
         run: |

@@ -1,7 +1,7 @@
 name: Discord (issues and pull requests)
 
-# Tells the admins' Discord channel (🐙┃github) when an issue or a pull request
-# is opened, closed, merged or reopened. pull_request_target runs from this
+# Tells the admins on Discord when an issue (in 🐛┃issues) or a pull request
+# (in 🔀┃pull-requests) is opened, closed, merged or reopened. pull_request_target runs from this
 # repository's own files, so pull requests from forks are announced too: the
 # job only reads the event's details and never checks out or runs their code.
 on:
@@ -27,5 +27,5 @@ jobs:
       - name: Announce on Discord
         shell: pwsh
         env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
+          DISCORD_WEBHOOK: ${{ github.event_name == 'issues' && secrets.DISCORD_WEBHOOK_GITHUB || secrets.DISCORD_WEBHOOK_PRS }}
         run: ./scripts/Send-DiscordGitHubEvent.ps1
