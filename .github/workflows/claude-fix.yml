@@ -84,22 +84,21 @@ jobs:
           # The label puts it in the next `!version` from Discord.
           gh pr edit "$branch" --add-label claude
 
-      # Tells the admins' Discord channel how it went. A pull request opened
-      # with the Claude app already reaches it through discord-github.yml; one
-      # opened with this workflow's token does not, so it is announced here.
+      # Tells the admins how it went: the pull request card goes to 🐙┃github
+      # (one opened with the Claude app already gets there through
+      # discord-github.yml; one opened with this workflow's token does not),
+      # and a short note goes to 🤖┃bot-actividad.
       - name: Tell Discord
         if: always()
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          ACTIVITY_CHANNEL: '1585373394717905089'
         run: |
-          if (-not $env:DISCORD_WEBHOOK) { exit 0 }
-          $pr = gh pr list --head "claude/issue-$env:ISSUE" --state all --json number,author -q '.[0]' | ConvertFrom-Json
-          if ($pr -and $pr.author.login -notmatch 'github-actions') {
-            Write-Host "PR #$($pr.number) was opened by $($pr.author.login); discord-github.yml announces it."; exit 0
-          }
-          if ($pr) {
+          $pr = gh pr list --head "claude/issue-$env:ISSUE" --state all --json number,author,url -q '.[0]' | ConvertFrom-Json
+          if ($pr -and $pr.author.login -match 'github-actions' -and $env:DISCORD_WEBHOOK) {
             $event = @{
               action       = 'opened'
               pull_request = (gh api "repos/$env:GITHUB_REPOSITORY/pulls/$($pr.number)" | ConvertFrom-Json)
@@ -107,9 +106,15 @@ jobs:
             }
             $event | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 event.json
             ./scripts/Send-DiscordGitHubEvent.ps1 -EventName pull_request_target -EventPath event.json -Webhook $env:DISCORD_WEBHOOK
+          }
+          if (-not $env:DISCORD_BOT_TOKEN) { exit 0 }
+          $issue = "https://github.com/$env:GITHUB_REPOSITORY/issues/$env:ISSUE"
+          if ($pr) {
+            $text = "✅ **Claude terminó el arreglo del issue #$env:ISSUE**: pull request #$($pr.number) listo. Entra en la próxima ``!version``.`n$($pr.url)"
           } else {
             $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-            $text = "⚠️ Claude no abrió un pull request para el issue #$env:ISSUE. Mira si dejó un comentario en el issue o revisa la ejecución: $run"
-            Invoke-RestMethod -Method Post -Uri $env:DISCORD_WEBHOOK -ContentType 'application/json; charset=utf-8' `
-              -Body ([Text.Encoding]::UTF8.GetBytes((@{ username = 'GitHub · Norbanner'; content = $text; allowed_mentions = @{ parse = @() } } | ConvertTo-Json)))
+            $text = "⚠️ **Claude no abrió un pull request para el issue #$env:ISSUE.** Mira si dejó un comentario en el issue o revisa la ejecución:`n$issue`n$run"
           }
+          Invoke-RestMethod -Method Post -Uri "https://discord.com/api/v10/channels/$env:ACTIVITY_CHANNEL/messages" `
+            -Headers @{ Authorization = "Bot $env:DISCORD_BOT_TOKEN" } -ContentType 'application/json; charset=utf-8' `
+            -Body ([Text.Encoding]::UTF8.GetBytes((@{ content = $text; allowed_mentions = @{ parse = @() } } | ConvertTo-Json)))
