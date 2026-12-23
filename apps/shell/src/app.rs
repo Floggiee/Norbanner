@@ -1156,6 +1156,10 @@ pub struct App {
     subject_wanted: Option<u32>,
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
+    /// The desktop items those files are, when they come from there.
+    carried_out: Option<desk_icons::IconDrag>,
+    /// The unseen window that has the keyboard after a click on the desktop.
+    desk_keys: Option<desk_icons::DeskKeys>,
     state: SystemState,
     launcher: LauncherState,
     session: SessionState,
@@ -1386,6 +1390,8 @@ impl App {
             logo_generation: 0,
             subject_wanted: None,
             drag_out: None,
+            carried_out: None,
+            desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
                 ..Default::default()
@@ -3004,9 +3010,14 @@ impl App {
     }
 
     /// The files dragged out were let go somewhere (or the drag was given
-    /// up).
-    pub fn drag_ended(&mut self) {
+    /// up). `nowhere`: no program took them where they were let go.
+    pub fn drag_ended(&mut self, nowhere: bool) {
         self.state.shelf.receiving = false;
+        if let Some(icons) = self.carried_out.take()
+            && nowhere
+        {
+            self.bring_back(&icons);
+        }
         self.poll_pointer();
         self.mark_all_dirty();
     }
@@ -4940,6 +4951,7 @@ impl App {
                 }
             }
             Action::OpenNetworkSettings => open_uri("ms-settings:network"),
+            Action::OpenVpnSettings => open_uri("ms-settings:network-vpn"),
             Action::OpenBluetoothSettings => open_uri("ms-settings:bluetooth"),
             Action::OpenSoundSettings => open_uri("ms-settings:sound"),
             Action::OpenPowerSettings => {
@@ -5688,6 +5700,7 @@ impl App {
                 return self.finish_note();
             }
             Event::Key { vk, ctrl, .. } if self.note_key(vk, ctrl) => return,
+            Event::Key { vk, .. } if self.desk_key(vk) => return,
             Event::Char(c) if self.note_char(c) => return,
             _ => {}
         }

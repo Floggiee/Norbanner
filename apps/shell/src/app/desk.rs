@@ -1105,6 +1105,7 @@ impl App {
                     .any(|id| super::lands(drop, id))
                     .then_some((n, drop, (anchor, at)))
             });
+            let out = over.is_none();
             for (n, screen) in self.screens.iter_mut().enumerate() {
                 let (drop, ghost) = match &over {
                     Some((s, drop, ghost)) if *s == n => (Some(*drop), Some(ghost.clone())),
@@ -1115,6 +1116,9 @@ impl App {
                     screen.desk_ghost = ghost;
                     screen.dirty = true;
                 }
+            }
+            if out {
+                self.carry_out(i, x, y);
             }
             return;
         }
@@ -1329,6 +1333,9 @@ impl App {
         let pressed = self.desks[i].pressed.take();
         self.desks[i].dirty = true;
         if let Some(drag) = self.desks[i].drag.take() {
+            if self.desk_editing && self.desk_focus.is_some() && self.desk_note.is_none() {
+                self.take_desk_keys();
+            }
             if drag.moved {
                 // (A colour moves nothing, and a date can go anywhere.)
                 if matches!(drag.grab, Grab::Move | Grab::Resize) {
@@ -1346,6 +1353,9 @@ impl App {
             // Not moved, on a button: a plain click, handled below.
         }
         if self.desk_band.take().is_some() {
+            if !self.desk_selected.is_empty() {
+                self.take_desk_keys();
+            }
             self.mark_desks_dirty();
             return;
         }
@@ -1358,19 +1368,11 @@ impl App {
                     screen.dirty = true;
                 }
             }
-            // Let go over the bar: pinned (or put in the folder under the
-            // pointer), not moved on the desktop.
-            if drag.moved
-                && let Some((_, drop, _)) = self.bar_under(i, x, y)
-            {
-                self.drop_on_bar(drop, &drag.ids);
-                self.mark_desks_dirty();
-                return;
-            }
             if drag.moved {
-                self.drop_icons(i, &drag, (lx, ly));
+                self.let_go(i, &drag, (x, y));
             } else {
                 self.click_icon(&drag.anchor);
+                self.take_desk_keys();
             }
             return;
         }
@@ -1386,6 +1388,24 @@ impl App {
         } else if self.desk_note.is_some() {
             // A click elsewhere ends writing.
             self.finish_note();
+        }
+    }
+
+    /// Drops dragged items at (`x`, `y`) of layer `i`'s window. Over the bar
+    /// they are pinned (or put in the folder under the pointer), not moved on
+    /// the desktop.
+    pub(super) fn let_go(
+        &mut self,
+        i: usize,
+        drag: &super::desk_icons::IconDrag,
+        (x, y): (i32, i32),
+    ) {
+        if let Some((_, drop, _)) = self.bar_under(i, x, y) {
+            self.drop_on_bar(drop, &drag.ids);
+            self.mark_desks_dirty();
+        } else {
+            let at = self.desks[i].to_logical(x, y);
+            self.drop_icons(i, drag, at);
         }
     }
 

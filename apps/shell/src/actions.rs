@@ -134,6 +134,8 @@ pub enum Action {
     /// Closes a background app from the tray bubble.
     CloseTrayApp(String),
     OpenNetworkSettings,
+    /// Windows' VPN page: its connections, to turn on or off.
+    OpenVpnSettings,
     OpenBluetoothSettings,
     OpenSoundSettings,
     OpenPowerSettings,

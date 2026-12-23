@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.25]
+
+### English
+
+- **Drag files from the desktop into any app**: take one or several icons from the desktop to a chat, an email or a folder and let go there. The app gets a copy and the original stays in its place.
+- **The right-click menu always fits**: when it is taller than the screen, it scrolls with the wheel or the arrow keys.
+- **Right-click with several icons selected**: Windows' options also show when some of the shortcuts are yours and others belong to every user of the computer. Before, that mix left the menu without them.
+- **The Delete key on the desktop**: it sends the selected icons to the Recycle Bin and, while editing the desktop, removes the selected widget.
+- **VPN next to Wi-Fi**: the Wi-Fi panel has a button that opens Windows' VPN connections.
+
+### Español
+
+- **Arrastra archivos del escritorio a cualquier app**: lleva uno o varios iconos del escritorio a un chat, un correo o una carpeta y suéltalos ahí. La app recibe una copia y el original se queda en su sitio.
+- **El menú del clic derecho siempre cabe**: cuando es más alto que la pantalla, se desplaza con la rueda o con las flechas.
+- **Clic derecho con varios iconos seleccionados**: las opciones de Windows también salen cuando unos accesos directos son tuyos y otros de todos los usuarios del equipo. Antes, esa mezcla dejaba el menú sin ellas.
+- **La tecla Supr en el escritorio**: envía los iconos seleccionados a la Papelera de reciclaje y, al editar el escritorio, quita el widget seleccionado.
+- **VPN junto al Wi-Fi**: el panel de Wi-Fi tiene un botón que abre las conexiones VPN de Windows.
+
 ## [0.2.24]
 
 ### English
