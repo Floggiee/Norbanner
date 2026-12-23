@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.24]
+
+### English
+
+- **Administrator prompts in front**: Windows' "Do you want to allow this app…?" prompt now comes up in front instead of waiting out of sight in the taskbar Norbanner hides, whichever app asks for it.
+- **No more freezing on Run as administrator**: choosing *Run as administrator* or *Open* in the right-click menu no longer freezes the bar and the desktop until the prompt is answered.
+- **No line of wallpaper around the frame**: with Windows at 125 % or 175 %, as many laptops are, the frame ended half a pixel short of the windows and the wallpaper showed there. It now ends exactly where they start, at any size and scale. Norbanner also checks that it covers every screen whole, and corrects itself if Windows moves it when waking up, plugging in a display or changing the scale.
+- **Opens on a freshly installed Windows**: Norbanner needed a Microsoft Visual C++ file that Windows 10 and 11 do not include, and did not open where no other program had installed it. It now carries it inside.
+
+### Español
+
+- **Los avisos de administrador, al frente**: el aviso de Windows "¿Quieres permitir que esta aplicación…?" ahora sale al frente en vez de quedarse esperando sin verse en la barra de tareas que Norbanner oculta, lo pida la app que lo pida.
+- **Ejecutar como administrador ya no congela**: elegir *Ejecutar como administrador* o *Abrir* en el menú del clic derecho ya no congela la barra y el escritorio hasta que respondes el aviso.
+- **Sin líneas del fondo alrededor del marco**: con Windows al 125 % o al 175 %, como están muchas laptops, el marco terminaba a medio píxel de las ventanas y ahí se veía el fondo. Ahora termina justo donde ellas empiezan, con cualquier tamaño y escala. Norbanner también comprueba que cubre cada pantalla completa, y se corrige solo si Windows lo mueve al despertar, al conectar un monitor o al cambiar la escala.
+- **Abre en un Windows recién instalado**: Norbanner necesitaba un archivo de Microsoft Visual C++ que Windows 10 y 11 no incluyen, y no abría si ningún otro programa lo había instalado. Ahora lo lleva dentro.
+
 ## [0.2.23]
 
 ### English

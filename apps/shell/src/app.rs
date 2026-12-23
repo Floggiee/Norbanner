@@ -348,6 +348,10 @@ unsafe extern "system" fn win_event(
     if object != OBJID_WINDOW.0 || child != 0 || hwnd.is_invalid() {
         return;
     }
+    // An administrator prompt left in the taskbar Norbanner hides.
+    if matches!(event, EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZESTART) {
+        norbanner_shell::elevation::raise_if_prompt(hwnd);
+    }
     match event {
         // Windows' volume or brightness indicator: hidden at once, and
         // Norbanner's sliders show the level instead.
@@ -522,6 +526,18 @@ fn numbered(monitors: impl Iterator<Item = isize>) -> Vec<(isize, u32)> {
         *number = place as u32 + 1;
     }
     list
+}
+
+/// Notes a screen's size and scale, to tell from the log what someone has.
+fn log_screen(rect: RECT, scale: f32) {
+    norbanner_shell::log::line(&format!(
+        "screen: {}x{} at {},{}, scale {:.0} %",
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        rect.left,
+        rect.top,
+        scale * 100.0
+    ));
 }
 
 fn monitors() -> Vec<(isize, RECT, f32)> {
@@ -1206,6 +1222,8 @@ pub struct App {
     /// When a lost work-area reservation was last put back (at most every
     /// few seconds, so Windows and the shell never fight over it).
     reservation_repaired: Option<Instant>,
+    /// When our windows were last fitted to the screens again.
+    screens_repaired: Option<Instant>,
     /// When the reservation was put back lately, and until when putting it
     /// back is paused after a fight.
     reservation_repairs: Vec<Instant>,
@@ -1420,6 +1438,7 @@ impl App {
             update_check: UpdateCheck::load(&update_check_path(&config_path)),
             update_done: None,
             reservation_repaired: None,
+            screens_repaired: None,
             reservation_repairs: Vec::new(),
             reservation_paused: None,
             tray_host: None,
@@ -1867,10 +1886,15 @@ impl App {
             .retain(|s| monitors.iter().any(|(m, _, _)| *m == s.monitor));
         for (monitor, rect, scale) in monitors {
             if let Some(screen) = self.screens.iter_mut().find(|s| s.monitor == monitor) {
-                if screen.rect != rect || (screen.scale - scale).abs() > f32::EPSILON {
+                if screen.rect != rect
+                    || (screen.scale - scale).abs() > f32::EPSILON
+                    || screen::out_of_place(screen.hwnd, rect)
+                {
+                    log_screen(rect, scale);
                     screen.relocate(&self.gpu, rect, scale)?;
                 }
             } else {
+                log_screen(rect, scale);
                 self.screens
                     .push(Screen::new(&self.gpu, monitor, rect, scale)?);
             }
@@ -1886,6 +1910,49 @@ impl App {
         }
         self.state.monitors = numbered(self.screens.iter().map(|s| s.monitor));
         Ok(())
+    }
+
+    /// Fits everything to the monitors as they are now.
+    fn follow_displays(&mut self) {
+        let synced = self.sync_screens();
+        self.sync_desks();
+        if let Err(error) = synced {
+            norbanner_shell::log::line(&format!("could not follow the displays: {error:#}"));
+        }
+        self.reserve_space();
+        self.mark_all_dirty();
+    }
+
+    /// Puts our windows back over their whole monitors if Windows moved or
+    /// resized them, or changed a monitor, without a word (waking up, a
+    /// display plugged in, a new scale).
+    fn repair_screens(&mut self) {
+        if self
+            .screens_repaired
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        let monitors = monitors();
+        let fits = monitors.len() == self.screens.len()
+            && monitors.iter().all(|(monitor, rect, scale)| {
+                self.screens.iter().any(|s| {
+                    s.monitor == *monitor
+                        && s.rect == *rect
+                        && (s.scale - scale).abs() <= f32::EPSILON
+                        && !screen::out_of_place(s.hwnd, *rect)
+                })
+            })
+            && self
+                .desks
+                .iter()
+                .all(|d| !screen::out_of_place(d.hwnd, d.rect));
+        if fits {
+            return;
+        }
+        self.screens_repaired = Some(Instant::now());
+        norbanner_shell::log::line("our windows no longer fit the screens; fitting them again");
+        self.follow_displays();
     }
 
     /// Keeps maximized windows inside the frame.
@@ -1905,7 +1972,7 @@ impl App {
                 border
             };
             let s = screen.scale;
-            let px = |v: f32| (v * s).round() as i32;
+            let px = |v: f32| screen::edge_px(v, s);
             let reserve = enabled.then(|| Reserve {
                 left: px(match self.config.bar.side {
                     Side::Left => bar,
@@ -5872,17 +5939,7 @@ impl App {
                     self.recompute_theme();
                 }
             }
-            Event::DisplayChange => {
-                let synced = self.sync_screens();
-                self.sync_desks();
-                if let Err(error) = synced {
-                    norbanner_shell::log::line(&format!(
-                        "could not follow the displays: {error:#}"
-                    ));
-                }
-                self.reserve_space();
-                self.mark_all_dirty();
-            }
+            Event::DisplayChange => self.follow_displays(),
             Event::FilesOver(over) => {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
@@ -6998,6 +7055,7 @@ impl App {
         {
             self.perform(Action::DismissUpdate);
         }
+        self.repair_screens();
         // Cheap (one monitor query each): a dropped reservation is put
         // back within a second, before maximized windows stay under the bar.
         self.repair_reservation();

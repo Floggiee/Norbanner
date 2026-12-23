@@ -92,7 +92,9 @@ impl App {
             .retain(|d| screens.iter().any(|(m, _, _)| *m == d.monitor));
         for (monitor, rect, scale) in screens {
             if let Some(desk) = self.desks.iter_mut().find(|d| d.monitor == monitor) {
-                if (desk.rect != rect || (desk.scale - scale).abs() > f32::EPSILON)
+                if (desk.rect != rect
+                    || (desk.scale - scale).abs() > f32::EPSILON
+                    || crate::screen::out_of_place(desk.hwnd, rect))
                     && let Err(error) = desk.relocate(&self.gpu, rect, scale)
                 {
                     norbanner_shell::log::line(&format!("desktop: {error:#}"));
