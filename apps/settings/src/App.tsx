@@ -3,9 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -197,6 +197,7 @@ export function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
   const [customLogo, setCustomLogo] = useState<string | null>(null);
+  const [claudeCommand, setClaudeCommand] = useState("");
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -225,6 +226,7 @@ export function App() {
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
+    claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
   }, []);
 
   // Back in Settings after changing the wallpaper elsewhere: show the new one
@@ -248,12 +250,14 @@ export function App() {
 
   // A preview of the logo the bar shows, when it is the user's own image.
   const logoPath = config?.bar.logo ?? "";
+  const logoFit = config?.bar.logoFit ?? "cover";
+  const logoRounding = Math.round((config?.bar.logoRounding ?? 0) * 200);
   useEffect(() => {
     let alive = true;
     if (!logoPath) { setCustomLogo(null); return; }
-    logoPreview(logoPath).then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
+    logoPreview(logoPath, logoFit === "cover").then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
     return () => { alive = false; };
-  }, [logoPath]);
+  }, [logoPath, logoFit]);
 
   // The window wears the colours the shell will use.
   const theme = config?.theme;
@@ -426,7 +430,7 @@ export function App() {
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
-    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
+    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaceButtons, target: "bar-workspaces", keywords: "move windows virtual desktop workspace buttons" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
@@ -484,6 +488,7 @@ export function App() {
     { section: "desktop", label: t.desktopIcons, target: "desktop", keywords: "desktop icons iconos escritorio ocultar hide show" },
     { section: "desktop", label: t.desktopSampleScreen, target: "desktop", keywords: "sample screen colours colores pantalla" },
     { section: "desktop", label: t.hoverEffect, target: "desktop", keywords: "hover effect efecto pasar raton" },
+    { section: "desktop", label: t.claudeQuota, hint: t.claudeQuotaHint, target: "claude-quota", keywords: "claude code limits quota status line limites cuota plan" },
     { section: "look", label: t.border, target: "border", keywords: "border frame marco borde ventana" },
     { section: "look", label: t.borderThickness, target: "border", keywords: "border thickness grosor marco" },
     { section: "look", label: t.borderRounding, target: "border", keywords: "border rounding redondeo marco" },
@@ -527,6 +532,7 @@ export function App() {
     { section: "wallpaper", label: t.wallpaperAnimated, hint: t.wallpaperAnimatedHint, target: "wallpaper-animated", keywords: "live animated video gif mp4 animado vivo fondo" },
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
     { section: "shortcuts", label: t.session, target: "shortcut-main", keywords: "hotkey shortcut atajo sesion session" },
+    { section: "shortcuts", label: t.winNumbers, target: "shortcut-main", keywords: "linux win windows number numero 1 2 3 4 desktop escritorio workspace app ventana atajo shortcut" },
     ...Object.entries(t.commandNames as Record<string, string>).map(([id, label]) => ({
       section: "shortcuts" as Section, label, target: "shortcut-commands", keywords: `shortcut hotkey command atajo tecla comando ${id}`,
     })),
@@ -559,6 +565,8 @@ export function App() {
     ).includes(token)))
     .sort((a, b) => matchScore(b) - matchScore(a))
     .slice(0, 14);
+
+  const claudeStatusLine = claudeCommand && `"statusLine": ${JSON.stringify({ type: "command", command: claudeCommand, padding: 0 })}`;
 
   const pages: Record<Section, ReactNode> = {
     wallpaper: <>
@@ -842,6 +850,22 @@ export function App() {
           </Row>
         </Card>
       )}
+      <Card id="claude-quota" title={t.claudeQuota}>
+        <Row label={t.claudeQuota} hint={t.claudeQuotaHint} stacked>
+          <div className="code-copy">
+            <input className="text-input" readOnly value={claudeStatusLine} aria-label={t.claudeQuota} spellCheck={false} />
+            <button type="button" className="tonal-button" disabled={!claudeCommand}
+              onClick={() => { navigator.clipboard.writeText(claudeStatusLine).catch((e) => setError(String(e))); }}>
+              {t.copy}
+            </button>
+          </div>
+        </Row>
+        <Row label={t.claudeQuotaChain} stacked>
+          <div className="code-copy">
+            <input className="text-input" readOnly value={claudeCommand && `${claudeCommand} --tee | `} aria-label={t.claudeQuotaChain} spellCheck={false} />
+          </div>
+        </Row>
+      </Card>
     </>,
     bar: <>
       <Card id="bar-position">
@@ -908,42 +932,6 @@ export function App() {
           <Toggle label={t.reserveSpace} checked={config.general.reserveSpace}
             onChange={(reserveSpace) => change({ general: { reserveSpace } })} />
         </Row>
-      </Card>
-      <Card id="bar-logo" title={t.barLogo}>
-        <div className="logo-picker">
-          {config.bar.logo && customLogo ? (
-            <div className="logo-preview custom-logo-preview">
-              <img src={customLogo} alt="" style={{
-                width: Math.round((config.bar.logoSize ?? 0.82) * 100) + "%",
-                borderRadius: (config.bar.logoRounding ?? 0) * 100 + "%",
-                objectFit: config.bar.logoRounding ? "cover" : "contain",
-              }} />
-            </div>
-          ) : <img className="logo-preview brand-logo" src={norbannerLogo} alt="" />}
-          <div className="logo-text">
-            <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
-            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
-          </div>
-          <div className="logo-actions">
-            {config.bar.logo ? (
-              <button type="button" className="text-link" onClick={() => change({ bar: { logo: "" } })}>{t.logoReset}</button>
-            ) : null}
-            <button type="button" className="tonal-button"
-              onClick={() => { pickLogo(t.logoImages).then((path) => { if (path) change({ bar: { logo: path } }); }).catch(() => {}); }}>
-              {t.logoChoose}
-            </button>
-          </div>
-        </div>
-        <SubRow open={!!config.bar.logo} label={t.logoSize}>
-          <Slider label={t.logoSize} unit="%" min={40} max={100}
-            value={Math.round((config.bar.logoSize ?? 0.82) * 100)}
-            onChange={(size) => change({ bar: { logoSize: size / 100 } })} />
-        </SubRow>
-        <SubRow open={!!config.bar.logo} label={t.logoRounding}>
-          <Slider label={t.logoRounding} unit="%" min={0} max={100}
-            value={Math.round((config.bar.logoRounding ?? 0) * 200)}
-            onChange={(amount) => change({ bar: { logoRounding: amount / 200 } })} />
-        </SubRow>
       </Card>
       <Card id="bar-elements" title={t.barEntries}>
         <Row label={t.activeWindowOverflow} hint={t.activeWindowOverflowHint}>
@@ -1134,6 +1122,56 @@ export function App() {
             onChange={(useTwelveHourClock) => change({ services: { useTwelveHourClock } })} />
         </Row>
       </Card>
+      <Card id="bar-logo" title={t.barLogo}>
+        <div className="logo-picker">
+          {config.bar.logo && customLogo ? (
+            <div className="logo-preview custom-logo-preview"><img src={customLogo} alt=""
+              style={{ width: Math.round((config.bar.logoSize ?? 0.82) * 100) + "%", borderRadius: `${logoRounding / 2}%`, objectFit: logoFit }} /></div>
+          ) : <img className="logo-preview brand-logo" src={norbannerLogo} alt="" />}
+          <div className="logo-text">
+            <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
+            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>
+              {config.bar.logo ? config.bar.logo.split(/[\\/]/).pop() : t.barLogoHint}
+            </span>
+          </div>
+          <div className="logo-actions">
+            {config.bar.logo ? (
+              <button type="button" className="text-link" onClick={() => change({ bar: { logo: "" } })}>{t.logoReset}</button>
+            ) : null}
+            <button type="button" className="tonal-button"
+              onClick={() => { pickLogo(t.logoImages).then((path) => { if (path) change({ bar: { logo: path } }); }).catch(() => {}); }}>
+              {t.logoChoose}
+            </button>
+          </div>
+        </div>
+        {config.bar.logo ? (
+          <>
+            <Row label={t.logoSize}>
+              <Slider label={t.logoSize} unit="%" min={40} max={100}
+                value={Math.round((config.bar.logoSize ?? 0.82) * 100)}
+                onChange={(size) => change({ bar: { logoSize: size / 100 } })} />
+            </Row>
+            <Row label={t.logoFit} hint={t.logoFitHint}>
+              <Segmented<LogoFit> label={t.logoFit} value={logoFit}
+                options={[{ value: "cover", label: t.logoFitCover }, { value: "contain", label: t.logoFitContain }]}
+                onChange={(next) => change({ bar: { logoFit: next } })} />
+            </Row>
+            <Row label={t.logoShape}>
+              <Segmented label={t.logoShape} value={String(logoRounding)}
+                options={[
+                  { value: "0", label: t.logoShapeSquare },
+                  { value: "30", label: t.logoShapeRounded },
+                  { value: "100", label: t.logoShapeCircle },
+                ]}
+                onChange={(next) => change({ bar: { logoRounding: Number(next) / 200 } })} />
+            </Row>
+            <Row label={t.logoRounding}>
+              <Slider label={t.logoRounding} min={0} max={100} unit="%" value={logoRounding}
+                onChange={(next) => change({ bar: { logoRounding: next / 200 } })} />
+            </Row>
+          </>
+        ) : null}
+      </Card>
       <Card id="bar-scroll" title={t.scroll}>
         <Row label={t.scrollWorkspaces}>
           <Toggle label={t.scrollWorkspaces} checked={config.bar.scrollActions.workspaces}
@@ -1167,25 +1205,6 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
-        <SubRow open={config.dashboard.enabled} label={t.dashboardSections} stacked>
-          <div className="dashboard-sections">
-            {([
-              ["dashboard", t.dashboard], ["media", t.dashboardMedia], ["performance", t.dashboardPerformance],
-              ["weather", t.dashboardWeather],
-            ] as const).map(([id, label], _, sections) => {
-              const enabledSections = config.dashboard.sections ?? ["dashboard", "media", "performance", "weather", "workspaces"];
-              const enabled = enabledSections.includes(id);
-              const shown = sections.filter(([section]) => enabledSections.includes(section)).length;
-              return <Row key={id} label={label}>
-                <Toggle label={label} checked={enabled}
-                  disabled={enabled && shown <= 1}
-                  onChange={(next) => change({ dashboard: { sections: next
-                    ? [...enabledSections, id]
-                    : enabledSections.filter((section) => section !== id) } })} />
-              </Row>;
-            })}
-          </div>
-        </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />
@@ -1352,6 +1371,11 @@ export function App() {
           <Select label={t.session} value={config.session.hotkey}
             options={withCurrent(["ctrl+alt+end", "ctrl+alt+home", "none"], config.session.hotkey).map((value) => ({ value, label: hotkeyLabel(value) }))}
             onChange={(hotkey) => change({ session: { hotkey } })} />
+        </Row>
+        <Row label={t.winNumbers} hint={config.launcher.winNumbers === "desktops" ? t.winNumbersDesktopsHint : t.winNumbersAppsHint}>
+          <Segmented<"apps" | "desktops"> label={t.winNumbers} value={config.launcher.winNumbers ?? "apps"}
+            options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
+            onChange={(winNumbers) => change({ launcher: { winNumbers } })} />
         </Row>
       </Card>
       <CommandShortcuts t={t} config={config} change={change} />

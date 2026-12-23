@@ -36,6 +36,8 @@ export interface DeskTheme {
 }
 export interface Scale { scale: number }
 
+export type LogoFit = "cover" | "contain";
+
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
   version: number;
@@ -104,6 +106,8 @@ export interface Config {
     showAddFolder?: boolean;
     showAddDesktop?: boolean;
     activeWindowOverflow?: "reserve" | "truncate" | "hide";
+    /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
+    logoFit?: LogoFit;
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];
@@ -122,7 +126,6 @@ export interface Config {
     popouts: { activeWindow: boolean; tray: boolean; statusIcons: boolean };
   };
   dashboard: {
-    sections?: string[];
     enabled: boolean; showOnHover: boolean; dragThreshold: number; resourceUpdateInterval: number;
     /** The screen edge the dashboard opens from. */
     side: "left" | "right" | "top" | "bottom";
@@ -147,6 +150,8 @@ export interface Config {
     pins?: string[];
     /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
     shortcuts?: Record<string, string>;
+    /** What Win+1 … Win+9 do; Ctrl+Win+number does the other. */
+    winNumbers?: "apps" | "desktops";
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -244,7 +249,7 @@ export const clearWallpaper = async () => {
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
-export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
+export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 
@@ -262,6 +267,7 @@ export const openReleaseNotes = (url: string) => invoke<void>("open_release_note
 export const openRepository = () => invoke<void>("open_repository");
 /** Puts the desktop in edit mode (the shell must be running). */
 export const editDesktop = () => invoke<void>("edit_desktop");
+export const claudeStatusCommand = () => invoke<string>("claude_status_command");
 
 let wallpaperRequest: Promise<string | null> | undefined;
 /** One bounded native read per Settings process, including React StrictMode. */

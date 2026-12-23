@@ -22,6 +22,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod quota;
+
 pub const CURRENT_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
@@ -391,6 +393,9 @@ section!(
         show_add_folder: bool = true,
         show_add_desktop: bool = true,
         active_window_overflow: ActiveWindowOverflow = ActiveWindowOverflow::default(),
+        /// How that image sits in its square: `cover` fills it, cropping
+        /// what is left over; `contain` shows it whole.
+        logo_fit: String = "cover".into(),
         show_on_hover: bool = true,
         drag_threshold: f32 = 20.0,
         entries: Vec<Entry> = entries(&[
@@ -406,6 +411,7 @@ section!(
             // Off until switched on: it looks the weather up by the
             // machine's address.
             ("weather", false),
+            ("claudeQuota", false),
             ("clock", true),
             ("statusIcons", true),
             // The user's picture: the control centre comes out of it.
@@ -442,6 +448,12 @@ section!(
 );
 
 impl Bar {
+    /// Whether the logo's image fills its square (else it shows whole).
+    #[must_use]
+    pub fn logo_covers(&self) -> bool {
+        self.logo_fit != "contain"
+    }
+
     /// How large the app icons are, from 20 to 100.
     #[must_use]
     pub fn icon_step(&self) -> u32 {
@@ -466,9 +478,6 @@ section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
         enabled: bool = true,
-        /// The sections it shows: `dashboard`, `media`, `performance` and
-        /// `weather`. Other ids, like the old `workspaces`, are ignored.
-        sections: Vec<String> = vec!["dashboard".into(), "media".into(), "performance".into(), "weather".into(), "workspaces".into()],
         show_on_hover: bool = true,
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: top (the default), bottom, left or right.
@@ -493,15 +502,6 @@ section!(
     }
 );
 
-impl Dashboard {
-    /// Whether it shows `section`: `dashboard` (the user, the date and the
-    /// calendar), `media`, `performance` or `weather`.
-    #[must_use]
-    pub fn shows(&self, section: &str) -> bool {
-        self.sections.iter().any(|id| id == section)
-    }
-}
-
 section!(
     /// The app launcher at the bottom.
     Launcher {
@@ -520,6 +520,9 @@ section!(
         /// command's id (`wallpaper`, `neon`…) and its keys
         /// (`ctrl+shift+w`).
         shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
+        /// What Win+1 … Win+9 do: `apps` (that app of the bar) or
+        /// `desktops` (go to that desktop). Ctrl+Win+number does the other.
+        win_numbers: String = "apps".into(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -616,10 +619,13 @@ section!(
         /// brings its top closer and sends the bottom back. Combines with
         /// `tilt`.
         tilt_y: f32 = 0.0,
+        /// Which widgets are drawn over which where they overlap: a higher
+        /// layer is in front; equal layers keep the list's order.
+        layer: i32 = 0,
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
-        /// A clock behind what stands out in the wallpaper.
+        /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// A clock's date apart from it, to be moved on its own.
         date_free: bool = false,
@@ -764,7 +770,7 @@ impl Widget {
     /// Whether it goes behind the wallpaper's subject.
     #[must_use]
     pub fn in_depth(&self) -> bool {
-        self.depth && self.kind == "clock"
+        self.depth
     }
 
     /// Whether its date goes on its own.
@@ -844,8 +850,8 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("notes", _) => (190.0, 150.0),
         ("system", "bars") => (250.0, 160.0),
         ("system", _) => (270.0, 130.0),
-        ("claude", "chart") => (270.0, 200.0),
-        ("claude", _) => (270.0, 160.0),
+        ("claude", "chart") => (270.0, 220.0),
+        ("claude", _) => (270.0, 170.0),
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
         ("visualizer", _) => (160.0, 70.0),
         _ => (120.0, 80.0),
@@ -991,6 +997,15 @@ section!(
         /// main screen first: `1536x864+1920x1080`), so the laptop alone
         /// and the laptop with a monitor each keep their own desk.
         layouts: std::collections::BTreeMap<String, Vec<Widget>> = std::collections::BTreeMap::new(),
+        /// Widgets may be dropped on or against each other; off, one let go
+        /// on another moves to the nearest free place.
+        overlap: bool = false,
+        /// The depth editor's tools show only their icons.
+        tools_compact: bool = false,
+        /// Where they are (top-left corner, as a fraction of the screen);
+        /// below 0, at the left.
+        tools_x: f32 = -1.0,
+        tools_y: f32 = -1.0,
         /// The arrangement `widgets` belongs to.
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![
@@ -1106,20 +1121,22 @@ impl Config {
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
-        if !self.bar.entries.iter().any(|e| e.id == "weather") {
-            let at = self
-                .bar
-                .entries
-                .iter()
-                .position(|e| e.id == "clock")
-                .unwrap_or(self.bar.entries.len());
-            self.bar.entries.insert(
-                at,
-                Entry {
-                    id: "weather".to_string(),
-                    enabled: false,
-                },
-            );
+        for id in ["weather", "claudeQuota"] {
+            if !self.bar.entries.iter().any(|e| e.id == id) {
+                let at = self
+                    .bar
+                    .entries
+                    .iter()
+                    .position(|e| e.id == "clock")
+                    .unwrap_or(self.bar.entries.len());
+                self.bar.entries.insert(
+                    at,
+                    Entry {
+                        id: id.to_string(),
+                        enabled: false,
+                    },
+                );
+            }
         }
         // The bar's music item, new: before the tray (or the weather, or
         // the clock), on, since it only shows while something plays.
@@ -1158,6 +1175,9 @@ impl Config {
         self.launcher.max_shown = self.launcher.max_shown.clamp(3, 12);
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
+        }
+        if self.launcher.win_numbers != "desktops" {
+            self.launcher.win_numbers = "apps".into();
         }
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
@@ -1200,15 +1220,12 @@ impl Config {
                     w.color = "#ffffff".into();
                 }
             }
+            if w.kind == "claude" && w.style == "limits" {
+                w.style = "summary".into();
+            }
         }
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         self.bar.scale = self.bar.scale.clamp(0.7, 1.5);
-        if !["dashboard", "media", "performance", "weather"]
-            .iter()
-            .any(|section| self.dashboard.shows(section))
-        {
-            self.dashboard.sections.push("dashboard".into());
-        }
         if !matches!(
             self.dashboard.lyrics_animation.as_str(),
             "beautiful" | "sweep" | "word" | "line" | "fade"
@@ -1414,6 +1431,17 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
+        let mut config = Config::default();
+        assert_eq!(config.launcher.win_numbers, "apps");
+        config.launcher.win_numbers = "desktops".into();
+        let mut config = config.sanitized();
+        assert_eq!(config.launcher.win_numbers, "desktops");
+        config.launcher.win_numbers = "windows?".into();
+        assert_eq!(config.sanitized().launcher.win_numbers, "apps");
+    }
+
+    #[test]
     fn shortcuts_are_tidied_and_empty_ones_dropped() {
         let mut config = Config::default();
         for (id, keys) in [(" Wallpaper", "Ctrl+Shift+W "), ("next", ""), ("", "f8")] {
@@ -1457,6 +1485,25 @@ mod tests {
             assert_eq!((w.style.as_str(), w.background.as_str()), ("huge", "none"));
         }
         assert_eq!(config.desktop.widgets[0].width, 500.0);
+        Ok(())
+    }
+
+    #[test]
+    fn the_limits_style_becomes_the_claude_summary() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"desktop":{"widgets":[{"kind":"claude","style":"limits","height":170}],
+                "layouts":{"1x1":[{"kind":"claude","style":"limits"}]},
+                "themes":[{"widgets":[{"kind":"claude","style":"limits"}]}]}}"#,
+        )?;
+        let config = config.sanitized();
+        for w in [
+            &config.desktop.widgets[0],
+            &config.desktop.layouts["1x1"][0],
+            &config.desktop.themes[0].widgets[0],
+        ] {
+            assert_eq!(w.style, "summary");
+        }
+        assert_eq!(config.desktop.widgets[0].height, 170.0);
         Ok(())
     }
 
@@ -1537,62 +1584,39 @@ mod tests {
         assert!(config.bar.show_add_desktop && config.bar.show_add_folder);
         assert_eq!(config.bar.logo_size, 0.82);
         assert_eq!(config.bar.logo_rounding, 0.0);
-        assert_eq!(config.bar.entries.len(), 12);
+        assert_eq!(config.bar.entries.len(), 13);
         assert!(config.launcher.show_categories);
         Ok(())
     }
 
     #[test]
-    fn dashboard_sections_and_folder_button_are_independent() -> Result<(), serde_json::Error> {
+    fn legacy_sections_do_not_affect_folder_button_or_dashboard() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(
             r#"{"bar":{"showAddFolder":false},"dashboard":{"sections":["media"],"showOnHover":false}}"#,
         )?;
         assert!(!config.bar.show_add_folder);
         assert!(!config.dashboard.show_on_hover);
-        assert_eq!(config.dashboard.sections, ["media"]);
         Ok(())
     }
 
     #[test]
-    fn the_dashboard_shows_only_the_sections_in_its_list() {
-        let dashboard = Dashboard {
-            sections: vec!["media".into(), "weather".into()],
-            ..Dashboard::default()
-        };
-        assert!(dashboard.shows("media"));
-        assert!(dashboard.shows("weather"));
-        assert!(!dashboard.shows("dashboard"));
-        assert!(!dashboard.shows("performance"));
-    }
-
-    #[test]
-    fn a_dashboard_without_a_known_section_gets_the_dashboard_one() {
-        let sanitized = |sections: &[&str]| {
-            let mut config = Config::default();
-            config.dashboard.sections = sections.iter().map(|id| (*id).to_string()).collect();
-            config.sanitized().dashboard.sections
-        };
-        assert_eq!(sanitized(&[]), ["dashboard"]);
-        assert_eq!(
-            sanitized(&["workspaces", "terminal"]),
-            ["workspaces", "terminal", "dashboard"]
-        );
-        assert_eq!(sanitized(&["performance"]), ["performance"]);
-    }
-
-    #[test]
-    fn old_dashboard_lists_with_workspaces_or_terminal_still_load() -> Result<(), serde_json::Error>
-    {
+    fn widgets_keep_apart_and_share_one_layer_unless_told() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(r#"{"desktop":{"widgets":[{"kind":"clock"}]}}"#)?;
+        assert!(!config.desktop.overlap);
+        assert_eq!(config.desktop.widgets[0].layer, 0);
         let config: Config = serde_json::from_str(
-            r#"{"dashboard":{"sections":["media","workspaces","terminal"]}}"#,
+            r#"{"desktop":{"overlap":true,"widgets":[{"kind":"clock","layer":-2}]}}"#,
         )?;
-        let config = config.sanitized();
-        assert_eq!(
-            config.dashboard.sections,
-            ["media", "workspaces", "terminal"]
-        );
-        assert!(config.dashboard.shows("media"));
-        assert!(!config.dashboard.shows("dashboard"));
+        assert!(config.desktop.overlap);
+        assert_eq!(config.desktop.widgets[0].layer, -2);
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_list_of_dashboard_sections_still_loads() -> Result<(), serde_json::Error> {
+        let config: Config =
+            serde_json::from_str(r#"{"dashboard":{"sections":["media"],"scale":1.2}}"#)?;
+        assert_eq!(config.dashboard.scale, 1.2);
         Ok(())
     }
 
@@ -1611,6 +1635,17 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn the_logo_fills_its_square_unless_told_otherwise() {
+        let mut config = Config::default();
+        assert!(config.bar.logo_covers());
+        config.bar.logo_fit = "contain".into();
+        config.bar.logo_rounding = 2.0;
+        let config = config.sanitized();
+        assert!(!config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 0.5);
     }
 
     #[test]
@@ -1660,16 +1695,52 @@ mod tests {
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["logo", "desktops", "music", "weather", "clock", "power"]
+            [
+                "logo",
+                "desktops",
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "power"
+            ]
         );
         assert!(!config.bar.entries[1].enabled);
         assert!(config.bar.entries[2].enabled);
         assert!(!config.bar.entries[3].enabled);
+        assert!(!config.bar.entries[4].enabled);
         // Once there, it stays where the user put it.
         config.bar.entries.swap(3, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 6);
+        assert_eq!(config.bar.entries.len(), 7);
         assert_eq!(config.bar.entries[0].id, "weather");
+        Ok(())
+    }
+
+    #[test]
+    fn old_bar_lists_gain_the_claude_quota_item() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"entries":[{"id":"music"},{"id":"weather"},{"id":"clock"},{"id":"power"}]}}"#,
+        )?;
+        let mut config = config.sanitized();
+        let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "power",
+                "desktops"
+            ]
+        );
+        assert!(config.bar.entries[1].enabled);
+        assert!(!config.bar.entries[2].enabled);
+        config.bar.entries.swap(2, 0);
+        let config = config.sanitized();
+        assert_eq!(config.bar.entries.len(), 6);
+        assert_eq!(config.bar.entries[0].id, "claudeQuota");
         Ok(())
     }
 

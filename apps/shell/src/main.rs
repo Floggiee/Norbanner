@@ -15,6 +15,8 @@
 //! - `norbanner --recover`            replaces a stuck shell with a fresh one
 //! - `norbanner --autostart on|off`   starts the shell with Windows, or not
 //! - `norbanner --guard <pid>`        internal watchdog process
+//! - `norbanner --claude-status [--tee]` saves the Claude Code plan quota from
+//!   the status-line input; `--tee` passes the input through unchanged
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -54,8 +56,9 @@ mod ui;
 mod weather;
 
 use std::{
-    env,
+    env, io,
     sync::atomic::{AtomicU32, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -147,6 +150,21 @@ fn main() -> Result<()> {
                 None => bail!("Norbanner is not running"),
             };
         }
+        Some("--claude-status") => {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs() as i64);
+            let tee = args.get(1).is_some_and(|arg| arg == "--tee");
+            let path = norbanner_config::quota::default_path();
+            let stdin = io::stdin().lock();
+            if let Err(error) =
+                norbanner_config::quota::capture(stdin, &mut io::stdout().lock(), tee, &path, now)
+            {
+                norbanner_shell::log::line(&format!("claude status: {error}"));
+                norbanner_shell::log::flush();
+            }
+            return Ok(());
+        }
         Some(RECOVERED_FLAG) => {
             // A graphics driver that restarted needs a moment: without it the
             // shell would go on drawing with the processor, slowly.
@@ -235,8 +253,8 @@ fn run(recovered: Option<u32>) -> Result<()> {
         if let Some(files) = app.drag_out.take() {
             let shell: *mut app::App = &mut app;
             // SAFETY: `app` is only used through `shell` until it returns.
-            unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
-            app.drag_ended();
+            let nowhere = unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
+            app.drag_ended(nowhere);
             continue;
         }
         app.keep_polling();
