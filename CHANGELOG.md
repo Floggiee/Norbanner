@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.32]
+
+### English
+
+- **The musical wallpaper shows with white covers**: a song whose cover has no colour left the screen black when the theme was black too. It now turns black and white: black letters over white for a white cover, white over black for a dark one.
+
+### Español
+
+- **El fondo musical se ve con las portadas blancas**: una canción con una portada sin color dejaba la pantalla en negro si el tema también era negro. Ahora pasa a blanco y negro: letras negras sobre blanco si la portada es blanca, y blancas sobre negro si es oscura.
+
 ## [0.2.31]
 
 ### English
