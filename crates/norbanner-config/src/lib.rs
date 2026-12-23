@@ -558,16 +558,21 @@ section!(
         blend: String = "none".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
-        /// A clock's date apart from it, to be moved on its own.
+        /// Until 0.2.34 a clock had a date, which could be moved apart from
+        /// it. Only read, to turn that date into a widget of its own.
+        #[serde(skip_serializing)]
         date_free: bool = false,
-        /// Where that date is (top-left corner, as a fraction of the
+        /// Where that date was (top-left corner, as a fraction of the
         /// screen); below 0, under the clock.
+        #[serde(skip_serializing)]
         date_x: f32 = -1.0,
+        #[serde(skip_serializing)]
         date_y: f32 = -1.0,
         /// The size of its letters, in logical pixels.
+        #[serde(skip_serializing)]
         date_size: f32 = 22.0,
         /// A clock's hours and minutes apart, each moved and sized on its
-        /// own (in the styles that show the time as digits).
+        /// own.
         split: bool = false,
         /// Where the minutes are (top-left corner, as a fraction of the
         /// screen); below 0, beside the hours.
@@ -583,8 +588,6 @@ section!(
     }
 );
 
-/// The clock styles that show the time as digits, whose hours and minutes
-/// can go apart.
 /// The values of `dashboard.lyrics_source`.
 pub const LYRICS_SOURCES: &[&str] = &[
     "auto",
@@ -594,10 +597,6 @@ pub const LYRICS_SOURCES: &[&str] = &[
     "netease",
     "kugou",
     "qq",
-];
-
-pub const SPLIT_STYLES: &[&str] = &[
-    "digital", "flip", "neon", "dots", "gradient", "lcd", "outline", "huge",
 ];
 
 /// How hard the shell works for its looks (`appearance.performance`).
@@ -715,7 +714,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
 /// Pieces each widget kind can show or hide, and whether each shows by
 /// default.
 pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
-    ("clock", &[("date", true), ("seconds", false)]),
+    ("clock", &[("seconds", false)]),
     (
         "music",
         &[
@@ -844,19 +843,38 @@ impl Widget {
         }
     }
 
-    /// Whether its date goes on its own (always, with the time apart).
-    #[must_use]
-    pub fn free_date(&self) -> bool {
-        (self.date_free || self.split_time())
-            && self.kind == "clock"
-            && self.shows("date")
-            && self.piece != 2
-    }
-
     /// Whether its hours and minutes go apart.
     #[must_use]
     pub fn split_time(&self) -> bool {
-        self.split && self.kind == "clock" && SPLIT_STYLES.contains(&self.style.as_str())
+        self.split && self.kind == "clock"
+    }
+
+    /// The date an older version let the user move apart from this clock,
+    /// as a widget of its own where they had put it.
+    fn take_date(&mut self) -> Option<Widget> {
+        let shown = self.parts.is_empty() || self.parts.iter().any(|p| p == "date");
+        let moved = self.date_x >= 0.0 && self.date_y >= 0.0;
+        let apart = std::mem::take(&mut self.date_free) || self.split;
+        let (x, y) = (self.date_x, self.date_y);
+        (self.date_x, self.date_y) = (-1.0, -1.0);
+        if self.kind != "clock" || !(shown && moved && apart) {
+            return None;
+        }
+        let size = self.date_size.clamp(10.0, 160.0);
+        Some(Widget {
+            kind: "date".into(),
+            style: String::new(),
+            x,
+            y,
+            width: (size * 13.0 + 30.0).max(120.0),
+            height: (size * 1.62 + 30.0).max(36.0),
+            background: "none".into(),
+            color: self.color.clone(),
+            font: self.font.clone(),
+            screen: self.screen,
+            layer: self.layer,
+            ..Widget::default()
+        })
     }
 
     /// Whether it shows `part` (its own choice, or the kind's default).
@@ -1259,16 +1277,22 @@ impl Config {
                 }),
             }
         }
+        let desktop = &mut self.desktop;
+        for list in std::iter::once(&mut desktop.widgets)
+            .chain(desktop.layouts.values_mut())
+            .chain(desktop.themes.iter_mut().map(|t| &mut t.widgets))
+        {
+            let dates: Vec<Widget> = list.iter_mut().filter_map(Widget::take_date).collect();
+            list.extend(dates);
+        }
         // 0.1.96 had depth as a style of its own, always without a card and
         // white unless given a colour.
-        let desktop = &mut self.desktop;
         for w in desktop
             .widgets
             .iter_mut()
             .chain(desktop.layouts.values_mut().flatten())
             .chain(desktop.themes.iter_mut().flat_map(|t| &mut t.widgets))
         {
-            w.date_size = w.date_size.clamp(10.0, 160.0);
             if w.kind == "clock" && w.style == "depth" {
                 w.style = "huge".into();
                 w.depth = true;
@@ -1506,25 +1530,47 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_clock_splits_only_in_a_digit_style_and_frees_its_date() {
-        let clock = |style: &str| Widget {
-            kind: "clock".into(),
-            style: style.into(),
-            split: true,
-            ..Widget::default()
+    fn every_clock_style_splits_and_none_has_a_date() {
+        for (_, styles) in WIDGET_STYLES.iter().filter(|(kind, _)| *kind == "clock") {
+            for style in *styles {
+                let clock = Widget {
+                    kind: "clock".into(),
+                    style: (*style).into(),
+                    split: true,
+                    piece: 2,
+                    ..Widget::default()
+                };
+                assert!(clock.split_time() && !clock.shows("date"), "{style}");
+                // Which piece is being drawn is never saved.
+                let saved = serde_json::to_string(&clock).unwrap_or_default();
+                assert!(!saved.contains("piece") && saved.contains("\"split\":true"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_date_moved_apart_from_its_clock_becomes_a_widget() -> Result<(), serde_json::Error> {
+        let mut config: Config = serde_json::from_str(
+            r#"{"desktop":{"widgets":[
+                {"kind":"clock","dateFree":true,"dateX":0.4,"dateY":0.6,"dateSize":40,"font":"Impact"},
+                {"kind":"clock","dateFree":true},
+                {"kind":"clock","dateFree":true,"dateX":0.4,"dateY":0.6,"parts":["seconds"]},
+                {"kind":"clock"}]}}"#,
+        )?;
+        config = config.sanitized();
+        let kinds = |c: &Config| -> Vec<String> {
+            c.desktop.widgets.iter().map(|w| w.kind.clone()).collect()
         };
-        assert!(clock("gradient").split_time());
-        assert!(!clock("analog").split_time());
-        assert!(clock("gradient").free_date());
-        // The minutes never draw the date again.
-        let minutes = Widget {
-            piece: 2,
-            ..clock("gradient")
-        };
-        assert!(!minutes.free_date());
-        // Never saved.
-        let saved = serde_json::to_string(&minutes).unwrap_or_default();
-        assert!(!saved.contains("piece") && saved.contains("\"split\":true"));
+        assert_eq!(kinds(&config), ["clock", "clock", "clock", "clock", "date"]);
+        let date = &config.desktop.widgets[4];
+        assert_eq!((date.x, date.y, date.font.as_str()), (0.4, 0.6, "Impact"));
+        // Once: neither here nor from what is saved.
+        config = config.sanitized();
+        assert_eq!(kinds(&config).len(), 5);
+        let mut again: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+        again = again.sanitized();
+        assert_eq!(kinds(&again).len(), 5);
+        Ok(())
     }
 
     #[test]

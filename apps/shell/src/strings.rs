@@ -2035,15 +2035,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("w_date", ["Date", "Fecha", "Date", "Data"]),
     (
-        "date_free",
-        [
-            "Move the date",
-            "Mover la fecha",
-            "Déplacer la date",
-            "Mover a data",
-        ],
-    ),
-    (
         "depth_auto",
         ["Automatic", "Automática", "Automatique", "Automática"],
     ),
@@ -2494,7 +2485,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "visualizer",
         ["Visualizer", "Visualizador", "Visualiseur", "Visualizador"],
     ),
-    ("date", ["Date", "Fecha", "Date", "Data"]),
     ("seconds", ["Seconds", "Segundos", "Secondes", "Segundos"]),
     ("title", ["Title", "Título", "Titre", "Título"]),
     ("artist", ["Artist", "Artista", "Artiste", "Artista"]),

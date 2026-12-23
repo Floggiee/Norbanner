@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **The clock is only the time**: no clock style shows the date any more. The date is the *Date* widget, to add, move, size and colour on its own. A date you had moved apart from its clock becomes that widget, where you left it.
+- **Hours and minutes apart in every style**: analog (a dial for each), stacked, words, rings, orbit and liquid glass can now be split too, like the rest.
+
+### Español
+
+- **El reloj es solo la hora**: ningún diseño de reloj muestra ya la fecha. La fecha es el widget *Fecha*, que se añade, se mueve, se cambia de tamaño y de color por su cuenta. Si habías movido la fecha aparte de su reloj, se convierte en ese widget, donde la dejaste.
+- **Horas y minutos por separado en todos los diseños**: ahora también se dividen el analógico (una esfera para cada uno), el apilado, el de palabras, el de anillos, el de órbita y el de cristal líquido, como los demás.
+
 ## [0.2.35]
 
 ### English

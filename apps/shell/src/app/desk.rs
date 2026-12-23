@@ -1230,20 +1230,6 @@ impl App {
                 widget.height =
                     snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
-            Grab::Date => {
-                let x = snap(drag.start.x + dx)
-                    .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
-                let y = snap(drag.start.y + dy)
-                    .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
-                widget.date_x = x / bounds.w;
-                widget.date_y = y / bounds.h;
-            }
-            Grab::DateSize => {
-                // Its corner stays where it is.
-                widget.date_x = drag.start.x / bounds.w;
-                widget.date_y = drag.start.y / bounds.h;
-                widget.date_size = ((drag.start.h + dy) / 1.5).clamp(10.0, 160.0);
-            }
             Grab::Minutes => {
                 let x = snap(drag.start.x + dx)
                     .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
@@ -1266,27 +1252,17 @@ impl App {
         self.desks[i].dirty = true;
     }
 
-    /// What a press at `at` takes hold of on a widget, or on its date when
-    /// `r`, the place pressed, is the date's own.
+    /// What a press at `at` takes hold of on a widget, or on a clock's
+    /// minutes when `r`, the place pressed, is theirs.
     fn grab_at(&self, i: usize, widget: usize, r: Rect, at: (f32, f32)) -> Grab {
         let whole = self.desks[i].placed.iter().find(|(n, _)| *n == widget);
-        let apart = whole.is_some_and(|(_, first)| *first != r);
-        // Apart from it: its minutes, or else its date.
-        let minutes = apart
-            && whole.is_some_and(|(_, first)| {
-                self.config.desktop.widgets.get(widget).is_some_and(|w| {
-                    let (bounds, safe) = self.widget_space(&self.desks[i]);
-                    w.split_time() && widgets::minutes_rect(w, *first, bounds, safe) == r
-                })
-            });
+        let minutes = whole.is_some_and(|(_, first)| *first != r);
         let grip = self.desk_editing && widgets::grip(r).contains(at.0, at.1);
-        match (apart, minutes, grip) {
-            (false, _, false) => Grab::Move,
-            (false, _, true) => Grab::Resize,
-            (true, true, false) => Grab::Minutes,
-            (true, true, true) => Grab::MinutesSize,
-            (true, false, false) => Grab::Date,
-            (true, false, true) => Grab::DateSize,
+        match (minutes, grip) {
+            (false, false) => Grab::Move,
+            (false, true) => Grab::Resize,
+            (true, false) => Grab::Minutes,
+            (true, true) => Grab::MinutesSize,
         }
     }
 
@@ -1649,12 +1625,8 @@ impl App {
                 crate::icons::BRUSH,
             ));
         }
-        if widget.kind == "clock" && norbanner_config::SPLIT_STYLES.contains(&widget.style.as_str())
-        {
+        if widget.kind == "clock" {
             entries.push(Entry::Check(10, word("clock_split").into(), widget.split));
-        }
-        if widget.kind == "clock" && widget.shows("date") && !widget.split_time() {
-            entries.push(Entry::Check(6, word("date_free").into(), widget.date_free));
         }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
@@ -1820,7 +1792,6 @@ impl App {
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
-            6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
             10 => self.perform(Action::Desk(Desk::ToggleSplit(index))),
             9 => self.perform(Action::Desk(Desk::DepthByHand(true))),
             7 | 8 => {
@@ -2271,12 +2242,6 @@ impl App {
             }
             // Regions, not orders: see `desk_wheel`.
             Desk::CloseList | Desk::ScrollPanel(_) | Desk::ScrollList(_) => {}
-            Desk::ToggleDate(index) => {
-                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
-                    w.date_free = !w.date_free;
-                    self.save_desktop();
-                }
-            }
             Desk::ToggleSplit(index) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
                     w.split = !w.split;

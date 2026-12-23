@@ -197,7 +197,6 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         let (mw, mh) = norbanner_config::widget_min_size(&w.kind, &w.style);
         w.width = (w.width * ratio).max(mw).min(tw * 0.9).max(1.0);
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
-        w.date_size *= ratio;
         w.minutes_w *= ratio;
         w.minutes_h *= ratio;
         w.screen = target as u32;
@@ -457,18 +456,11 @@ fn draw_placed(
         wallpaper(ui, bounds);
         ui.p.unclip();
     }
-    let date = draw_one(ui, widget, i, r, bounds, view, palettes);
+    draw_one(ui, widget, i, r, bounds, view, palettes);
     if view.editing {
         ui.hits
             .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
         handles(ui, r, view.focus == Some(i));
-    }
-    // A clock's date apart from it is the same widget, elsewhere.
-    if let Some(date) = date {
-        placed.push((i, date));
-        if view.editing {
-            handles(ui, date, view.focus == Some(i));
-        }
     }
     if split {
         let m = minutes_rect(widget, r, bounds, safe);
@@ -530,8 +522,7 @@ fn reach(widget: &Widget, r: Rect, more: f32) -> Rect {
     r.inset(-(turned + more))
 }
 
-/// Draws one widget in `r`, turned in depth if it is. Returns where its
-/// date went when it goes on its own.
+/// Draws one widget in `r`, turned in depth if it is.
 fn draw_one(
     ui: &mut Ui,
     widget: &Widget,
@@ -540,7 +531,7 @@ fn draw_one(
     bounds: Rect,
     view: DeskView,
     palettes: (Palette, Palette, bool),
-) -> Option<Rect> {
+) {
     // Each widget in the palette that reads over what is behind it.
     let palette = palette_for(ui, widget, bounds, r, palettes);
     let mut w_ui = Ui {
@@ -567,15 +558,7 @@ fn draw_one(
     let inner = r.inset(w_ui.t.padding.large);
     let mut covered = None;
     match widget.kind.as_str() {
-        "clock" => {
-            covered = if widget.free_date() || widget.piece != 0 {
-                let mut dateless = widget.clone();
-                dateless.set_part("date", false);
-                clock(&mut w_ui, &dateless, inner, bounds)
-            } else {
-                clock(&mut w_ui, widget, inner, bounds)
-            };
-        }
+        "clock" => covered = clock(&mut w_ui, widget, inner, bounds),
         "music" => music(&mut w_ui, widget, r, inner),
         "lyrics" => lyrics(&mut w_ui, widget, r, inner),
         "calendar" => month(&mut w_ui, widget, inner),
@@ -597,11 +580,6 @@ fn draw_one(
         });
         crate::modules::depth::subject_over(&mut w_ui, covered, bounds);
     }
-    widget.free_date().then(|| {
-        let safe = safe_area(w_ui.config, w_ui.t, bounds);
-        let (ink, _, _) = accent(&w_ui, widget);
-        crate::modules::clocks::draw_free_date(&mut w_ui, widget, r, bounds, safe, ink)
-    })
 }
 
 /// Whether the widget moves all the time while a song plays, within its own
@@ -1303,6 +1281,10 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
             for i in 0..60 {
                 let angle = i as f32 / 60.0 * TAU;
                 let major = i % 5 == 0;
+                // A dial of the hours alone has only their marks.
+                if widget.piece == 1 && !major {
+                    continue;
+                }
                 let (outer, inner) = (radius * 0.92, radius * if major { 0.8 } else { 0.86 });
                 let at = |len: f32| (cx + angle.sin() * len, cy - angle.cos() * len);
                 let colour = if major { p.on_surface } else { p.outline };
@@ -1317,26 +1299,30 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
                 let tail = (cx - angle.sin() * len * 0.12, cy + angle.cos() * len * 0.12);
                 ui.p.line(tail, tip, width, colour);
             };
-            hand(ui, hours / 12.0, radius * 0.5, radius * 0.07, p.on_surface);
-            hand(
-                ui,
-                minutes / 60.0,
-                radius * 0.75,
-                radius * 0.05,
-                p.on_surface,
-            );
-            if widget.shows("seconds") {
+            if widget.piece != 2 {
+                hand(ui, hours / 12.0, radius * 0.5, radius * 0.07, p.on_surface);
+            }
+            if widget.piece != 1 {
+                hand(
+                    ui,
+                    minutes / 60.0,
+                    radius * 0.75,
+                    radius * 0.05,
+                    p.on_surface,
+                );
+            }
+            if widget.shows("seconds") && widget.piece != 1 {
                 hand(ui, seconds / 60.0, radius * 0.82, radius * 0.02, main);
             }
             ui.p.circle(cx, cy, radius * 0.06, main);
         }
-        "stacked" => {
-            let line = (r.h / 2.3).min(r.w / 1.6);
+        "stacked" if widget.piece == 0 => {
+            let line = (r.h / 2.05).min(r.w / 1.6);
             let style = TextStyle::new(line * 0.95)
                 .weight(700.0)
                 .center()
                 .face(&widget.font);
-            let top = r.y + (r.h - line * 2.0 - line * 0.3) / 2.0;
+            let top = r.y + (r.h - line * 2.0) / 2.0;
             ui.p.text_gradient(
                 &c.hour_text(twelve),
                 Rect::new(r.x, top, r.w, line),
@@ -1350,20 +1336,11 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
                 style,
                 p.on_surface,
             );
-            if widget.shows("date") {
-                // In the hour's gradient, like the time.
-                ui.p.text_gradient(
-                    &capitalize(&format_date(c.year, c.month, c.day, "dddd d")),
-                    Rect::new(r.x, top + line * 2.0, r.w, line * 0.3),
-                    TextStyle::new(line * 0.2).weight(700.0).center(),
-                    main,
-                    p.secondary,
-                );
-            }
         }
         _ if widget.piece != 0 => {
             // The hours or the minutes alone, as large as their place.
             let time = crate::modules::clocks::piece_text(widget, &c, twelve).unwrap_or_default();
+            let plain = widget.style == "stacked" && widget.piece == 2;
             let size = (r.h * 0.78).min(r.w / (0.8 + 0.48 * time.chars().count() as f32));
             ui.p.text_gradient(
                 &time,
@@ -1372,8 +1349,9 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
                     .weight(650.0)
                     .center()
                     .face(&widget.font),
-                main,
-                p.secondary,
+                // Stacked, the minutes are plain, as in the whole clock.
+                if plain { p.on_surface } else { main },
+                if plain { p.on_surface } else { p.secondary },
             );
         }
         _ => {
@@ -1384,13 +1362,7 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
             } else {
                 format!("{}:{:02}", c.hour_text(twelve), c.minute)
             };
-            let date = format_date(c.year, c.month, c.day, "dddd, d MMMM");
-            let date_h = if widget.shows("date") {
-                size * 0.32
-            } else {
-                0.0
-            };
-            let top = r.y + (r.h - size * 1.15 - date_h * 1.4) / 2.0;
+            let top = r.y + (r.h - size * 1.15) / 2.0;
             ui.p.text_gradient(
                 &time,
                 Rect::new(r.x, top, r.w, size * 1.15),
@@ -1401,16 +1373,6 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) -> Option<Rect> {
                 main,
                 p.secondary,
             );
-            if date_h > 0.0 {
-                // In the time's gradient.
-                ui.p.text_gradient(
-                    &capitalize(&date),
-                    Rect::new(r.x, top + size * 1.15, r.w, date_h * 1.4),
-                    TextStyle::new(date_h).weight(650.0).center(),
-                    main,
-                    p.secondary,
-                );
-            }
         }
     }
     None

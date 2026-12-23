@@ -244,8 +244,6 @@ pub enum Desk {
     DepthByHand(bool),
     /// A tool of the brush that paints it.
     Pick(Pick),
-    /// Takes a clock's date out of it, to be moved, or puts it back.
-    ToggleDate(usize),
     /// Puts a clock's hours and minutes apart, or back together.
     ToggleSplit(usize),
     /// Opens a list of the inspector, scrolled this far.

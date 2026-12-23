@@ -301,14 +301,9 @@ fn rows(
         );
         y += 32.0;
     }
-    if widget.kind == "clock" && norbanner_config::SPLIT_STYLES.contains(&widget.style.as_str()) {
+    if widget.kind == "clock" {
         let action = Action::Desk(Desk::ToggleSplit(index));
         switch(ui, x, y, word("clock_split"), widget.split, action);
-        y += STEP;
-    }
-    if widget.kind == "clock" && widget.shows("date") && !widget.split_time() {
-        let action = Action::Desk(Desk::ToggleDate(index));
-        switch(ui, x, y, word("date_free"), widget.date_free, action);
         y += STEP;
     }
     y = colour(ui, x, y + 3.0, index, widget) + 10.0;
