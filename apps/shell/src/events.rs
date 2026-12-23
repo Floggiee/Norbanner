@@ -57,6 +57,9 @@ pub enum Event {
     Timer(usize),
     /// The Windows key was tapped on its own.
     SuperTap,
+    /// Win+digit, if the settings say so: go to this desktop (0-based) while
+    /// the Windows key is still held.
+    Hop(usize),
     /// Ctrl+Win+digit: switch to this workspace (0-based).
     Workspace(usize),
     WorkspaceStep(i32),

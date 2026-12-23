@@ -279,11 +279,26 @@ pub fn draw(
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
     let safe = safe_area(ui.config, ui.t, bounds);
+    if let Some(brush) = &ui.state.brush {
+        super::depth::draw(ui, bounds, safe, brush);
+        return placed;
+    }
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
     // drawn over it (its moving picture shows through).
     // Nor over the animated one, already painted.
     if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
         wallpaper(ui, bounds);
+    }
+    // The wallpaper's subject covers the widgets in depth, and nothing else:
+    // they go before everything. (Edited, they go over the editor's shade.)
+    let order = drawing_order(widgets);
+    let mut order = order.as_slice();
+    if !view.editing {
+        let (behind, rest) = order.split_at(order.partition_point(|&i| widgets[i].in_depth()));
+        for &i in behind {
+            draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
+        }
+        order = rest;
     }
     let dragging = extras.dragged.is_some();
     for fence in extras.fences {
@@ -379,34 +394,8 @@ pub fn draw(
         ui.p.rect(bounds, 0.0, Color::rgba(0.0, 0.0, 0.0, 0.3));
         grid(ui, bounds);
     }
-    for (i, widget) in widgets.iter().enumerate() {
-        if widget.screen != view.screen {
-            continue;
-        }
-        let r = rect_of(widget, bounds, safe);
-        placed.push((i, r));
-        if view.editing && widget.in_depth() && ui.state.subject.is_some() {
-            // Its piece of the subject is drawn as the wallpaper has it: so
-            // is the rest of its place, not under the editor's shade.
-            ui.p.clip(r);
-            wallpaper(ui, bounds);
-            ui.p.unclip();
-        }
-        let date = draw_one(ui, widget, i, r, bounds, view, extras.palettes);
-        if view.editing {
-            ui.hits
-                .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
-        }
-        if view.editing {
-            handles(ui, r, view.focus == Some(i));
-        }
-        // A clock's date apart from it is the same widget, elsewhere.
-        if let Some(date) = date {
-            placed.push((i, date));
-            if view.editing {
-                handles(ui, date, view.focus == Some(i));
-            }
-        }
+    for &i in order {
+        draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
     }
     if view.editing {
         let bar = toolbar(ui, bounds, safe, view.screen);
@@ -420,6 +409,63 @@ pub fn draw(
         }
     }
     placed
+}
+
+/// Draws widget `i` where it goes, if it is on this screen, with its handles
+/// while editing.
+fn draw_placed(
+    ui: &mut Ui,
+    widgets: &[Widget],
+    i: usize,
+    bounds: Rect,
+    view: DeskView,
+    palettes: (Palette, Palette, bool),
+    placed: &mut Vec<(usize, Rect)>,
+) {
+    let widget = &widgets[i];
+    if widget.screen != view.screen {
+        return;
+    }
+    let r = rect_of(widget, bounds, safe_area(ui.config, ui.t, bounds));
+    placed.push((i, r));
+    if view.editing && widget.in_depth() && ui.state.subject.is_some() {
+        // Its piece of the subject is drawn as the wallpaper has it: so
+        // is the rest of its place, not under the editor's shade.
+        ui.p.clip(reach(widget, r, 0.0));
+        wallpaper(ui, bounds);
+        ui.p.unclip();
+    }
+    let date = draw_one(ui, widget, i, r, bounds, view, palettes);
+    if view.editing {
+        ui.hits
+            .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
+        handles(ui, r, view.focus == Some(i));
+    }
+    // A clock's date apart from it is the same widget, elsewhere.
+    if let Some(date) = date {
+        placed.push((i, date));
+        if view.editing {
+            handles(ui, date, view.focus == Some(i));
+        }
+    }
+}
+
+/// How far a widget's shadow and light go.
+const SHADOW: f32 = 24.0;
+
+fn is_turned(widget: &Widget) -> bool {
+    widget.tilt.abs() >= 0.5 || widget.tilt_y.abs() >= 0.5
+}
+
+/// `r`, the widget's place, with `more` around it, and the side that a
+/// turned one brings closer.
+fn reach(widget: &Widget, r: Rect, more: f32) -> Rect {
+    let turned = if is_turned(widget) {
+        r.w.max(r.h) * 0.3
+    } else {
+        0.0
+    };
+    r.inset(-(turned + more))
 }
 
 /// Draws one widget in `r`, turned in depth if it is. Returns where its
@@ -449,12 +495,7 @@ fn draw_one(
         layer: ui.layer,
     };
     // Turned in depth, while editing too: what is seen is what it is.
-    // A clock in depth shows part of the wallpaper: it cannot turn.
-    let tilt = if widget.in_depth() {
-        None
-    } else {
-        w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y)
-    };
+    let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
     // Paper notes are their own card.
     let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
         // The drip card is its own melting shape.
@@ -463,18 +504,16 @@ fn draw_one(
         card(&mut w_ui, widget, r, bounds);
     }
     let inner = r.inset(w_ui.t.padding.large);
+    let mut covered = None;
     match widget.kind.as_str() {
         "clock" => {
-            let covered = if widget.free_date() {
+            covered = if widget.free_date() {
                 let mut dateless = widget.clone();
                 dateless.set_part("date", false);
                 clock(&mut w_ui, &dateless, inner, bounds, i)
             } else {
                 clock(&mut w_ui, widget, inner, bounds, i)
             };
-            if widget.in_depth() {
-                crate::modules::clocks::subject_over(&mut w_ui, covered.unwrap_or(r), bounds);
-            }
         }
         "music" => music(&mut w_ui, widget, r, inner),
         "lyrics" => lyrics(&mut w_ui, widget, r, inner),
@@ -486,6 +525,13 @@ fn draw_one(
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
+    if widget.in_depth() {
+        let covered = covered.filter(|_| !is_turned(widget)).unwrap_or_else(|| {
+            let more = if view.editing { 0.0 } else { SHADOW };
+            reach(widget, r, more)
+        });
+        crate::modules::depth::subject_over(&mut w_ui, covered, bounds);
+    }
     widget.free_date().then(|| {
         let safe = safe_area(w_ui.config, w_ui.t, bounds);
         let (ink, _, _) = accent(&w_ui, widget);
@@ -527,15 +573,13 @@ pub fn moving(
         if !moves_with_music(widget) {
             continue;
         }
-        // Its shadow and light, and the side a turned one brings closer.
-        let turned = widget.tilt.abs() >= 0.5 || widget.tilt_y.abs() >= 0.5;
-        let by = if turned { r.w.max(r.h) * 0.3 } else { 0.0 } + 24.0;
-        let (x, y) = ((r.x - by).max(bounds.x), (r.y - by).max(bounds.y));
+        let all = reach(widget, r, SHADOW);
+        let (x, y) = (all.x.max(bounds.x), all.y.max(bounds.y));
         let reach = Rect::new(
             x.floor(),
             y.floor(),
-            (r.right() + by).min(bounds.right()).ceil() - x.floor(),
-            (r.bottom() + by).min(bounds.bottom()).ceil() - y.floor(),
+            all.right().min(bounds.right()).ceil() - x.floor(),
+            all.bottom().min(bounds.bottom()).ceil() - y.floor(),
         );
         if around.iter().any(|a| touch(a, &reach))
             || placed
@@ -548,6 +592,16 @@ pub fn moving(
         out.push((i, r, reach));
     }
     out
+}
+
+/// The widgets' indices from the one drawn first (at the back) to the one
+/// drawn last (in front): those in depth, then by layer, then in the list's
+/// order.
+#[must_use]
+pub fn drawing_order(widgets: &[Widget]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..widgets.len()).collect();
+    order.sort_by_key(|&i| (!widgets[i].in_depth(), widgets[i].layer));
+    order
 }
 
 /// `r` in physical pixels.
@@ -3311,7 +3365,8 @@ fn music_wave(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
 // ---- Claude ----------------------------------------------------------------
 
 /// Claude Code's tokens: today in large, the last five hours and the week,
-/// and a bar for each of the last seven days.
+/// and a bar for each of the last seven days; below, a row for each window
+/// of the plan's quota while its snapshot is fresh.
 fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
     use norbanner_shell::claude_usage::short;
     let t = *ui.t;
@@ -3342,6 +3397,16 @@ fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
         );
         return;
     };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    let rows = ui
+        .state
+        .claude_quota
+        .as_ref()
+        .map_or_else(Vec::new, |quota| quota.rows(now));
+    let rows_h = claude_quota(ui, &rows, now, main, r);
+    let r = Rect::new(r.x, r.y, r.w, (r.h - rows_h).max(0.0));
     if !usage.found {
         ui.p.text(
             crate::strings::word("no_claude"),
@@ -3495,6 +3560,66 @@ fn claude(ui: &mut Ui, widget: &Widget, r: Rect) {
             },
         );
     }
+}
+
+/// A row for each window of the plan's quota at the bottom of `r`: its
+/// name, the percent used, the time to its reset and a thin bar. Returns
+/// the height they take.
+fn claude_quota(
+    ui: &mut Ui,
+    rows: &[(&str, norbanner_config::quota::Window)],
+    now: i64,
+    main: Color,
+    r: Rect,
+) -> f32 {
+    let t = *ui.t;
+    let p = *ui.pal;
+    let style = TextStyle::new(t.font.small);
+    let line_h = t.font.small * 1.5;
+    let rows_h = (t.spacing.extra_small + line_h + 3.0) * rows.len() as f32;
+    let mut y = r.bottom() - rows_h;
+    for &(key, window) in rows {
+        y += t.spacing.extra_small;
+        let label = crate::strings::word(key);
+        let (percent, left) = window.texts(now);
+        let reset = crate::strings::word("resets_in").replace("{}", &left);
+        let (lw, _) = ui.p.measure(label, style);
+        let (pw, _) = ui.p.measure(&percent, style.weight(650.0));
+        let (rw, _) = ui.p.measure(&reset, style);
+        let rw = rw.min(r.w - lw - pw - 24.0).max(0.0);
+        ui.p.text(
+            label,
+            Rect::new(r.x, y, lw, line_h),
+            style,
+            p.on_surface_variant,
+        );
+        ui.p.text(
+            &percent,
+            Rect::new(r.x + lw + 8.0, y, pw, line_h),
+            style.weight(650.0),
+            p.on_surface,
+        );
+        ui.p.text(
+            &reset,
+            Rect::new(r.right() - rw, y, rw, line_h),
+            style,
+            p.on_surface_variant,
+        );
+        let track = Rect::new(r.x, y + line_h, r.w, 3.0);
+        ui.p.rect(track, 1.5, p.on_surface.with_alpha(0.12));
+        ui.p.rect(
+            Rect::new(
+                track.x,
+                track.y,
+                track.w * f32::from(window.used) / 100.0,
+                track.h,
+            ),
+            1.5,
+            main,
+        );
+        y += line_h + 3.0;
+    }
+    rows_h
 }
 
 // ---- calendar ------------------------------------------------------------
@@ -4679,6 +4804,22 @@ pub fn place_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widgets_in_front_are_drawn_last() {
+        let at = |layer: i32| Widget {
+            layer,
+            ..Widget::default()
+        };
+        assert_eq!(drawing_order(&[at(0), at(0), at(0)]), [0, 1, 2]);
+        assert_eq!(drawing_order(&[at(2), at(0), at(-1), at(0)]), [2, 1, 3, 0]);
+        // Behind the wallpaper's subject, behind the rest too.
+        let deep = Widget {
+            depth: true,
+            ..at(5)
+        };
+        assert_eq!(drawing_order(&[at(2), deep, at(-1)]), [1, 2, 0]);
+    }
 
     #[test]
     fn icons_keep_out_of_widgets() {
