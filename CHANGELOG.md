@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.30]
+
+### English
+
+- **The depth tools read in the dark theme**: with liquid glass, the panel of brushes came out white with white letters. It now takes the theme's colour, light or dark, and the active tools stand out from the rest. The button that takes a file off the shelf had the same problem.
+
+### Español
+
+- **Las herramientas de profundidad se leen en el tema oscuro**: con el cristal líquido, el panel de los pinceles salía blanco con letras blancas. Ahora toma el color del tema, claro u oscuro, y las herramientas activas se distinguen de las demás. El botón que quita un archivo de la bandeja tenía el mismo problema.
+
 ## [0.2.29]
 
 ### English
