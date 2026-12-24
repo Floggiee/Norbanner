@@ -15,6 +15,9 @@ export type VariantId = typeof VARIANTS[number];
 
 export const LYRICS_ANIMATIONS = ["beautiful", "sweep", "word", "line", "fade"] as const;
 export type LyricsAnimation = typeof LYRICS_ANIMATIONS[number];
+/** Where the lyrics are looked up: every server at once, or only one. */
+export const LYRICS_SOURCES = ["auto", "lrclib", "unison", "betterLyrics", "netease", "kugou", "qq"] as const;
+export type LyricsSource = typeof LYRICS_SOURCES[number];
 
 export interface Entry { id: string; enabled: boolean }
 export interface BarPin { id: string; name: string }
@@ -29,6 +32,7 @@ export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
   text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; dateFree?: boolean; dateX?: number; dateY?: number; dateSize?: number; drip?: string; note?: number;
+  bars?: number; flow?: string; grow?: string; sense?: string; tone?: string; look?: string; blend?: string;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -131,6 +135,8 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     /** The lyrics island, how its lyrics move, and the dashboard's size (1 = normal). */
     lyrics: boolean; lyricsAnimation: LyricsAnimation; scale: number;
+    /** The lyrics server: `auto` asks them all. */
+    lyricsSource?: LyricsSource;
     /** How the playing song looks: the cover filling the card, or round. */
     mediaStyle?: "front" | "classic";
     /** Arrangement of the Performance page gauges. */
@@ -190,6 +196,13 @@ export interface Config {
     icons?: boolean;
     /** The GIF or video that plays as the wallpaper; empty for none. */
     liveWallpaper?: string;
+    /** The word being sung over a gradient, in place of the wallpaper. */
+    musicWallpaper?: boolean;
+    /** Its colours: `song`, `theme` or `own`. */
+    musicColor?: string;
+    /** The user's own, at each side of the gradient (`#rrggbb`). */
+    musicLeft?: string;
+    musicRight?: string;
     arrange?: "free" | "categories";
     widgets?: DeskWidget[];
     themes?: DeskTheme[];
@@ -246,6 +259,17 @@ export const clearWallpaper = async () => {
   wallpaperRequest = undefined;
   wallpaperSelectionRequest = undefined;
 };
+/** What a setup file has. */
+export interface SetupInfo { path: string; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
+/** Asks where and saves the whole setup there; null when cancelled. `engine`:
+ * Wallpaper Engine's wallpaper is not in it. */
+export const saveSetup = (filter: string, name: string) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name });
+/** Asks for a setup file and says what is in it, changing nothing. */
+export const pickSetup = (filter: string) => invoke<SetupInfo | null>("pick_setup", { filter });
+export const loadSetup = (path: string) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path });
+/** Whether the setup before the last one loaded can come back. */
+export const canUndoSetup = () => invoke<boolean>("can_undo_setup");
+export const undoSetup = () => invoke<Config>("undo_setup");
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
@@ -274,7 +298,7 @@ let wallpaperRequest: Promise<string | null> | undefined;
 export const loadWallpaperPreview = () =>
   wallpaperRequest ??= invoke<string | null>("wallpaper_preview").catch(() => null);
 /** Reads the wallpaper again next time (it may have changed outside Settings). */
-export const forgetWallpaperPreview = () => { wallpaperRequest = undefined; };
+export const forgetWallpaperPreview = () => { wallpaperRequest = undefined; wallpaperSelectionRequest = undefined; };
 let wallpaperSelectionRequest: Promise<number | null> | undefined;
 /** Share overlapping reads from StrictMode or quick section navigation. */
 export const loadWallpaperSelection = () => {

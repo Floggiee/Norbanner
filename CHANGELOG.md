@@ -6,6 +6,90 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.36]
+
+### English
+
+- **The clock is only the time**: no clock style shows the date any more. The date is the *Date* widget, to add, move, size and colour on its own. A date you had moved apart from its clock becomes that widget, where you left it.
+- **Hours and minutes apart in every style**: analog (a dial for each), stacked, words, rings, orbit and liquid glass can now be split too, like the rest.
+
+### Español
+
+- **El reloj es solo la hora**: ningún diseño de reloj muestra ya la fecha. La fecha es el widget *Fecha*, que se añade, se mueve, se cambia de tamaño y de color por su cuenta. Si habías movido la fecha aparte de su reloj, se convierte en ese widget, donde la dejaste.
+- **Horas y minutos por separado en todos los diseños**: ahora también se dividen el analógico (una esfera para cada uno), el apilado, el de palabras, el de anillos, el de órbita y el de cristal líquido, como los demás.
+
+## [0.2.35]
+
+### English
+
+- **Your whole setup in one file**: *Settings → Wallpapers → Your whole setup* saves the wallpaper (animated or not), the widgets, the colours, the bar, the logo, the fonts, what you chose as each wallpaper's front and the layout for each arrangement of screens in a single `.norbanner` file. Load it on this computer or on another: Norbanner finds your folders there, fits the widgets to its screens and installs the fonts it lacks. Before you load one it says what is in it, and *Undo last load* brings back what you had. Apps that are not on that computer are left out of the bar.
+
+### Español
+
+- **Toda tu configuración en un archivo**: *Ajustes → Fondos → Toda tu configuración* guarda el fondo (animado o no), los widgets, los colores, la barra, el logo, las fuentes, lo que elegiste como frente de cada fondo y la disposición de cada combinación de pantallas en un solo archivo `.norbanner`. Cárgalo en esta computadora o en otra: Norbanner encuentra allí tus carpetas, ajusta los widgets a sus pantallas e instala las fuentes que falten. Antes de cargarlo te dice qué trae, y *Deshacer la última carga* te devuelve lo que tenías. Las apps que no estén en esa computadora se quitan de la barra.
+
+## [0.2.34]
+
+### English
+
+- **Hours and minutes apart**: a clock in a digit style (digital, flip, neon, dots, gradient, LCD, outline or huge) has *Hours and minutes apart* in its menu and in the editor. The minutes then go on their own: drag them anywhere and size them from their corner, like the hours. Its date goes on its own too.
+- **A Date widget**: the date has a widget of its own, with its colour and font, to put wherever you like, apart from any clock.
+- **Choose the lyrics server, and three more servers**: Settings (Music) and the lyrics' right-click menu have *Lyrics server*: every server at once (as before, it keeps the best version) or only the one you pick. Besides LRCLIB, Unison and Better Lyrics, lyrics now also come from NetEase, Kugou and QQ Music, which have many songs the others lack.
+
+### Español
+
+- **Horas y minutos por separado**: un reloj de dígitos (digital, flip, neón, puntos, degradado, LCD, contorno o enorme) tiene *Separar horas y minutos* en su menú y en el editor. Entonces los minutos van por su cuenta: los arrastras a donde quieras y les cambias el tamaño desde su esquina, igual que a las horas. Su fecha también va aparte.
+- **Un widget de Fecha**: la fecha tiene su propio widget, con su color y su tipo de letra, para ponerlo donde quieras, sin depender del reloj.
+- **Elige el servidor de las letras, y tres servidores más**: Ajustes (Música) y el menú de clic derecho de la letra tienen *Servidor de letras*: todos a la vez (como antes, se queda con la mejor versión) o solo el que elijas. Además de LRCLIB, Unison y Better Lyrics, ahora las letras también vienen de NetEase, Kugou y QQ Music, que tienen muchas canciones que los otros no.
+
+## [0.2.33]
+
+### English
+
+- **The bar waits before showing an app's windows**: crossing the bar no longer covers what is behind it with the windows' card. Rest the pointer on an app for about 0.4 seconds and the card comes out; with a card already open, moving to another app switches at once, as before.
+
+### Español
+
+- **La barra espera antes de mostrar las ventanas de una app**: al cruzar la barra ya no sale al instante la tarjeta de ventanas tapando lo que hay detrás. Deja el puntero unos 0,4 segundos sobre una app y la tarjeta aparece; con una tarjeta ya abierta, pasar a otra app la cambia al momento, como antes.
+
+## [0.2.32]
+
+### English
+
+- **The musical wallpaper shows with white covers**: a song whose cover has no colour left the screen black when the theme was black too. It now turns black and white: black letters over white for a white cover, white over black for a dark one.
+
+### Español
+
+- **El fondo musical se ve con las portadas blancas**: una canción con una portada sin color dejaba la pantalla en negro si el tema también era negro. Ahora pasa a blanco y negro: letras negras sobre blanco si la portada es blanca, y blancas sobre negro si es oscura.
+
+## [0.2.31]
+
+### English
+
+- **Musical wallpaper**: the word being sung fills the desktop in huge capital letters, over a gradient that swaps with the hits of the song, whether they are low, high or a sudden rise in volume: bright letters over the dark, then dark ones over the light. Its colours are the song's cover's, the theme's or two of your own, picked on a wheel over the wallpaper itself; the letters take the colour that reads best on them. Whatever you chose as your wallpaper's front stays in front of the words. Turn it on from the desktop's right-click menu, in Settings → Wallpaper or by typing *musical wallpaper* in the launcher. While it is on it takes the place of your wallpaper, of the widgets in depth and of the lyrics widget, which come back afterwards. Wallpaper Engine has priority: while it runs, Norbanner tells you the musical wallpaper can't be turned on.
+- **Choose how the visualizer moves**: how many bars (up to 128), which way the sound spreads (left to right, right to left, from the centre or towards it), whether bars grow from the bottom, the middle or the top, how much they move, and an equaliser that brings out the bass, the voice or the treble. The bars and the circle can also show peaks. It is all in the widget's right-click menu and in its panel while editing the desktop.
+- **Better visualizers**: a stretched one gets more bars instead of wider ones; low notes move on their own instead of in blocks; a soft song fills as much room as a loud one, and the movement is smoother. The wave, the circle, the fluid and the pulse are drawn anew.
+- **A mouth that sings along**: the visualizer's new *Mouth* style, with fangs and no lips, says the words of what plays: it shuts between syllables, with only its fangs out while nobody sings, opens with the voice, rounds for an *o* and stretches for an *e*, which leaves furrows at its sides. An eye above it follows the pointer, blinks now and then and beats with the music; its switch is in the same menu. *Blend with wallpaper* lets the shades and shines of your wallpaper fall on the drawing, as if it were part of the picture. The tongue takes the widget's colour. With *Look → Line art* only its lines are drawn, with nothing behind, in a colour of the theme or your own; *Neon* lights them up, brighter with the voice.
+- **The music widget's Spectrum style follows the real sound**: its bars were only a drawing. They have the same choices.
+
+### Español
+
+- **Fondo musical**: la palabra que se canta llena el escritorio en mayúsculas enormes, sobre un degradado que cambia con los golpes de la canción, sean graves, agudos o una subida de volumen: letras vivas sobre oscuro y luego letras oscuras sobre claro. Los colores salen de la portada de la canción, del tema o de dos que elijas en una rueda, sobre el propio fondo; las letras toman el que mejor se lee. Lo que marcaste como frente de tu fondo queda por delante de las palabras. Se activa en el menú de clic derecho del escritorio, en Configuración → Fondo de pantalla o escribiendo *fondo musical* en el lanzador. Mientras está puesto ocupa el lugar de tu fondo, de los widgets en profundidad y del widget de letras, que vuelven al quitarlo. Wallpaper Engine tiene prioridad: mientras está activo, Norbanner te avisa de que no se puede activar el fondo musical.
+- **Elige cómo se mueve el visualizador**: cuántas barras (hasta 128), hacia dónde se expande el sonido (de izquierda a derecha, de derecha a izquierda, del centro a los lados o de los lados al centro), si las barras crecen desde abajo, el medio o arriba, cuánto se mueven, y un ecualizador que resalta los graves, la voz o los agudos. Las barras y el círculo también pueden mostrar picos. Todo está en el menú de clic derecho del widget y en su panel al editar el escritorio.
+- **Mejores visualizadores**: al agrandarlo salen más barras, no barras más anchas; los graves se mueven cada uno por su lado y no en bloque; una canción suave llena tanto como una fuerte, y el movimiento es más fluido. La onda, el círculo, el fluido y el pulso tienen un dibujo nuevo.
+- **Una boca que canta**: el nuevo estilo *Boca* del visualizador, con colmillos y sin labios, vocaliza lo que suena: se cierra entre sílabas, en silencio solo asoman los colmillos, se abre con la voz, se redondea en la *o* y se estira en la *e*, con surcos de expresión a los lados. Un ojo encima sigue el puntero, parpadea de vez en cuando y late con la música; se activa y desactiva en el mismo menú. *Mezclar con el fondo* hace que las sombras y los brillos del fondo de pantalla caigan sobre el dibujo, como si fuera parte de la imagen. La lengua toma el color del widget. Con *Aspecto → Trazo* solo se dibujan sus líneas, sin nada detrás, en un color del tema o en el que elijas; *Neón* las ilumina, con más brillo cuando sube la voz.
+- **El estilo Espectro del widget de música sigue el sonido real**: sus barras eran solo un dibujo. Tiene las mismas opciones.
+
+## [0.2.30]
+
+### English
+
+- **The depth tools read in the dark theme**: with liquid glass, the panel of brushes came out white with white letters. It now takes the theme's colour, light or dark, and the active tools stand out from the rest. The button that takes a file off the shelf had the same problem.
+
+### Español
+
+- **Las herramientas de profundidad se leen en el tema oscuro**: con el cristal líquido, el panel de los pinceles salía blanco con letras blancas. Ahora toma el color del tema, claro u oscuro, y las herramientas activas se distinguen de las demás. El botón que quita un archivo de la bandeja tenía el mismo problema.
+
 ## [0.2.29]
 
 ### English

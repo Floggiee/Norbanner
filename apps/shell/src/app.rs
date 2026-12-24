@@ -151,6 +151,8 @@ const TIMER_LANGUAGE: usize = 42;
 const TIMER_START: usize = 43;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
+/// The visualizer's eye is about to blink.
+pub(crate) const TIMER_BLINK: usize = 45;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -164,6 +166,8 @@ const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 const EDGE_DWELL: Duration = Duration::from_millis(280);
 /// How long the pointer rests at the sliders' edge before they come out.
 const OSD_DWELL: Duration = Duration::from_millis(100);
+/// How long the pointer rests on an app before its windows' card comes out.
+const PREVIEW_DWELL: Duration = Duration::from_millis(400);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -423,6 +427,8 @@ pub fn is_known_command(command: &str) -> bool {
 /// looking the song up again. Above those of the desktop widgets' menus.
 const LYRICS_MENU: u32 = 900;
 const LYRICS_AGAIN: u32 = 950;
+/// "Every service", then each of [`crate::lyrics::SOURCES`].
+const LYRICS_SERVER: u32 = 960;
 
 /// How long an app started with Win+number may take to show a window
 /// before pressing again starts it once more.
@@ -1277,6 +1283,12 @@ pub struct App {
     captured_at: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
+    /// The pointer, and where the visualizer's eye looks on its way to it, in
+    /// pixels of the whole desktop.
+    eye_target: (f32, f32),
+    eye_look: (f32, f32),
+    /// The musical wallpaper moved in the last frame.
+    wall_moved: bool,
     /// When the open dashboard was last redrawn for what moves in it.
     dashboard_tick: Instant,
     /// When the mouse last moved, when the pointer was last looked at, and
@@ -1513,6 +1525,9 @@ impl App {
             engine_checked: Instant::now(),
             captured_at: Instant::now(),
             spectrum: None,
+            eye_target: (0.0, 0.0),
+            eye_look: (0.0, 0.0),
+            wall_moved: false,
             dashboard_tick: Instant::now(),
             pointer_seen: Instant::now(),
             pointer_polled: None,
@@ -2624,8 +2639,10 @@ impl App {
                 d.wallpaper,
                 d.sample_screen,
                 d.live_wallpaper.clone(),
+                d.music_wallpaper,
             )
         };
+        let musical = !self.config.desktop.music_wallpaper && config.desktop.music_wallpaper;
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
         self.configure_notifications();
@@ -2636,9 +2653,17 @@ impl App {
             self.desk_note = None;
             self.sync_desks();
         }
+        if musical && self.state.engine {
+            // Turned on from the settings, over Wallpaper Engine's.
+            self.save_music_wall(false);
+            self.tell(
+                crate::modules::notice::Kind::Failed,
+                strings::word("music_wall_failed"),
+                strings::word("music_wall_engine_body"),
+            );
+        }
         if wallpaper_changed {
-            self.read_wallpaper();
-            self.sync_live();
+            self.music_wall_changed();
         }
         self.config_stamp = std::fs::metadata(&self.config_path)
             .and_then(|m| m.modified())
@@ -2752,6 +2777,10 @@ impl App {
         match norbanner_config::update(&self.config_path, |mut saved| {
             saved.theme = config.theme.clone();
             saved.dashboard.lyrics = config.dashboard.lyrics;
+            saved
+                .dashboard
+                .lyrics_source
+                .clone_from(&config.dashboard.lyrics_source);
             saved.bar.pins.clone_from(&config.bar.pins);
             saved.bar.folders.clone_from(&config.bar.folders);
             // The bar's menu swaps the app icons and the app's name.
@@ -2778,6 +2807,19 @@ impl App {
                 .desktop
                 .live_wallpaper
                 .clone_from(&config.desktop.live_wallpaper);
+            saved.desktop.music_wallpaper = config.desktop.music_wallpaper;
+            saved
+                .desktop
+                .music_color
+                .clone_from(&config.desktop.music_color);
+            saved
+                .desktop
+                .music_left
+                .clone_from(&config.desktop.music_left);
+            saved
+                .desktop
+                .music_right
+                .clone_from(&config.desktop.music_right);
             // Each arrangement of screens keeps its widgets; this one's are
             // always the current ones.
             saved.desktop.layouts.clone_from(&config.desktop.layouts);
@@ -2807,6 +2849,10 @@ impl App {
                 self.config.desktop.arrange = saved.desktop.arrange;
                 self.config.desktop.fences = saved.desktop.fences;
                 self.config.desktop.live_wallpaper = saved.desktop.live_wallpaper;
+                self.config.desktop.music_wallpaper = saved.desktop.music_wallpaper;
+                self.config.desktop.music_color = saved.desktop.music_color;
+                self.config.desktop.music_left = saved.desktop.music_left;
+                self.config.desktop.music_right = saved.desktop.music_right;
                 self.config.desktop.layouts = saved.desktop.layouts;
                 self.config.desktop.layout_key = saved.desktop.layout_key;
                 self.config.desktop.icon_categories = saved.desktop.icon_categories;
@@ -2835,6 +2881,10 @@ impl App {
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.live_wallpaper = config.desktop.live_wallpaper;
+                self.config.desktop.music_wallpaper = config.desktop.music_wallpaper;
+                self.config.desktop.music_color = config.desktop.music_color;
+                self.config.desktop.music_left = config.desktop.music_left;
+                self.config.desktop.music_right = config.desktop.music_right;
                 self.config.desktop.icon_cells = config.desktop.icon_cells;
                 self.config.desktop.layouts = config.desktop.layouts;
                 self.config.desktop.layout_key = config.desktop.layout_key;
@@ -3715,7 +3765,10 @@ impl App {
         use crate::menu::Entry;
         let word = crate::strings::word;
         let fetcher = self.lyrics.as_ref()?;
-        let (versions, auto) = fetcher.versions(song)?;
+        let Some((versions, auto)) = fetcher.versions(song) else {
+            // Still looking: where to look can be changed already.
+            return Some(vec![self.lyrics_servers()]);
+        };
         // A chosen service that has nothing now leaves the automatic one.
         let chosen = fetcher
             .chosen(song)
@@ -3745,6 +3798,7 @@ impl App {
         if !versions.is_empty() {
             entries.push(Entry::Separator);
         }
+        entries.push(self.lyrics_servers());
         entries.push(Entry::Icon(
             LYRICS_AGAIN,
             word("lyrics_again").into(),
@@ -3753,8 +3807,48 @@ impl App {
         Some(entries)
     }
 
+    /// The submenu of where lyrics are looked up: every service, or one.
+    fn lyrics_servers(&self) -> crate::menu::Entry {
+        use crate::menu::Entry;
+        let word = crate::strings::word;
+        let only = crate::lyrics::source_of(&self.config.dashboard.lyrics_source);
+        let mut servers = vec![
+            Entry::Check(LYRICS_SERVER, word("lyrics_all").into(), only.is_none()),
+            Entry::Separator,
+        ];
+        servers.extend(
+            crate::lyrics::SOURCES
+                .iter()
+                .enumerate()
+                .map(|(i, (name, ..))| {
+                    Entry::Check(
+                        LYRICS_SERVER + 1 + i as u32,
+                        (*name).to_string(),
+                        only == Some(i),
+                    )
+                }),
+        );
+        Entry::SubIcon(
+            word("lyrics_servers").into(),
+            crate::icons::TRAVEL_EXPLORE,
+            servers,
+        )
+    }
+
     /// Does what was picked in the menu of [`Self::lyrics_entries`].
     fn lyrics_chosen(&mut self, song: &crate::lyrics::Song, id: u32) {
+        if id >= LYRICS_SERVER {
+            let key = (id - LYRICS_SERVER)
+                .checked_sub(1)
+                .and_then(|i| crate::lyrics::SOURCES.get(i as usize))
+                .map_or("auto", |(_, key, _)| *key);
+            self.config.dashboard.lyrics_source = key.into();
+            self.save_config(|config| config.dashboard.lyrics_source = key.into());
+            self.lyrics_offsets.remove(song);
+            self.sync_lyrics();
+            self.mark_desks_dirty();
+            return;
+        }
         let Some(fetcher) = &mut self.lyrics else {
             return;
         };
@@ -3840,6 +3934,11 @@ impl App {
         let song = track.and_then(song_of);
         // `None` while not known yet (looking, or the last look failed);
         // `Some(None)` when the song has no synced lyrics.
+        if let Some(fetcher) = &mut self.lyrics {
+            fetcher.use_source(crate::lyrics::source_of(
+                &self.config.dashboard.lyrics_source,
+            ));
+        }
         let looked = match (&mut self.lyrics, track, &song) {
             (Some(fetcher), Some(track), Some(song)) => {
                 fetcher.get(song, track.timeline.map(|timeline| timeline.duration))
@@ -3878,8 +3977,11 @@ impl App {
         let current =
             position.and_then(|position| norbanner_core::lyrics::index_at(&lines, position));
         // Whole-line animations need no word steps (and no wake-ups for them).
-        let by_word =
+        let island_by_word =
             crate::modules::lyrics::Mode::from(&self.config.dashboard.lyrics_animation).by_word();
+        // The musical wallpaper goes word by word, where it is seen.
+        let by_word = island_by_word
+            || (self.music_wall() && self.desks.iter().any(|d| !d.covered || d.raised()));
         let words = current
             .zip(position)
             .filter(|_| by_word)
@@ -3887,6 +3989,7 @@ impl App {
                 norbanner_core::lyrics::words_at(&lines[i], position)
             });
         let mut dirty = false;
+        let mut word_only = false;
         match &mut self.state.lyrics {
             Some(view) if Arc::ptr_eq(&view.lines, &lines) => {
                 if view.current != current {
@@ -3901,7 +4004,7 @@ impl App {
                     view.previous_words = view.words;
                     view.words = words;
                     view.word_changed = now;
-                    dirty = true;
+                    word_only = true;
                 }
                 if view.offset_ms != offset_ms {
                     view.offset_ms = offset_ms;
@@ -3924,8 +4027,10 @@ impl App {
                 dirty = true;
             }
         }
-        if dirty {
+        if dirty || (word_only && island_by_word) {
             self.mark_all_dirty();
+        } else if word_only {
+            self.mark_desks_dirty();
         }
         let next = timeline
             .filter(|timeline| timeline.advancing(now))
@@ -5012,6 +5117,7 @@ impl App {
                             | Action::ToggleDesktopIcons
                             | Action::NextWallpaper
                             | Action::StopLiveWallpaper
+                            | Action::ToggleMusicWall
                             | Action::SetWallpaper(_)
                     );
                     if !stays && !matches!(action, Action::CopyText(_) | Action::Launch(_)) {
@@ -5762,6 +5868,9 @@ impl App {
                 self.pick_live_wallpaper(self.control);
             }
             Action::StopLiveWallpaper => self.stop_live_wallpaper(),
+            Action::ToggleMusicWall => {
+                self.set_music_wall(!self.config.desktop.music_wallpaper);
+            }
             Action::ChooseWallpaperFolder => {
                 self.close_keyboard_drawers();
                 self.choose_wallpaper_folder(self.control);
@@ -6559,7 +6668,7 @@ impl App {
                 // The sound, for the visualizers and the neon frame (the
                 // desktop's widgets redraw on their own while music plays).
                 if let Some(spectrum) = &self.spectrum {
-                    self.state.spectrum = spectrum.frame();
+                    self.state.spectrum = spectrum.frame(now);
                     // Not behind a full-screen app, where it doesn't show.
                     let dashboard_music = self.screens.iter().any(|screen| {
                         screen.dashboard.wanted
@@ -6660,6 +6769,12 @@ impl App {
                                 strings::word("wall_engine_took_over"),
                                 strings::word("wall_engine_took_over_body"),
                             );
+                        } else if folder.is_some() && self.music_wall() {
+                            self.tell(
+                                crate::modules::notice::Kind::Info,
+                                strings::word("wall_engine_took_over"),
+                                strings::word("music_wall_waits_body"),
+                            );
                         }
                         self.engine_changed(folder);
                         self.sync_live();
@@ -6684,9 +6799,7 @@ impl App {
                 self.reconcile_desktops();
                 self.see_maximized();
                 self.keep_desks_low();
-                for desk in &mut self.desks {
-                    desk.check_covered();
-                }
+                self.look_for_cover();
             }
             Event::Timer(TIMER_DESKTOPS) => self.check_desktop_switch(),
             Event::Timer(TIMER_WALLPAPER) => {
@@ -6699,6 +6812,12 @@ impl App {
             }
             Event::Timer(TIMER_LYRICS) => self.sync_lyrics(),
             Event::Timer(TIMER_DESK_ANIM) => self.desk_anim_tick(),
+            Event::Timer(TIMER_BLINK) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_BLINK);
+                }
+            }
             Event::Timer(TIMER_LOGO) => {
                 if self.logo_running
                     && let Some((_, logo)) = &self.state.logo
@@ -6809,9 +6928,7 @@ impl App {
                     self.refresh_active();
                 }
                 self.keep_desks_low();
-                for desk in &mut self.desks {
-                    desk.check_covered();
-                }
+                self.look_for_cover();
             }
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
@@ -7464,12 +7581,10 @@ impl App {
             || self.screens.iter().any(|s| s.session.wanted)
             // Not under windows that cover the desktop.
             || (self.desks.iter().any(|d| !d.covered || d.raised())
-                && self
-                    .config
-                    .desktop
-                    .widgets
-                    .iter()
-                    .any(|w| w.kind == "visualizer"));
+                && (self.music_wall()
+                    || self.config.desktop.widgets.iter().any(|w| {
+                        w.kind == "visualizer" || (w.kind == "music" && w.style == "spectrum")
+                    })));
         let wanted = playing && shown;
         if wanted == self.spectrum.is_some() {
             return;
@@ -8093,7 +8208,7 @@ impl App {
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {
-                let tile = pointer.and_then(|(x, y)| {
+                let mut tile = pointer.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .app_tiles
@@ -8102,6 +8217,27 @@ impl App {
                         .find(|(rect, app)| rect.contains(x, y) && !app.windows.is_empty())
                         .cloned()
                 });
+                // Only resting on an app opens the card, not crossing the bar.
+                // With the card already out, moving to another app is at once.
+                if let Some((_, app)) = &tile
+                    && !screen.windows.wanted
+                {
+                    let since = match &screen.preview_dwell {
+                        Some((on, since)) if *on == app.app_id => *since,
+                        _ => {
+                            screen.preview_dwell = Some((app.app_id.clone(), now));
+                            now
+                        }
+                    };
+                    let remaining = PREVIEW_DWELL.saturating_sub(now.duration_since(since));
+                    if !remaining.is_zero() {
+                        // The preview and audio edge share one timer. Wake for whichever is due first.
+                        next_dwell = Some(next_dwell.map_or(remaining, |old| old.min(remaining)));
+                        tile = None;
+                    }
+                } else {
+                    screen.preview_dwell = None;
+                }
                 let panel = p.windows.content;
                 let over_panel = screen.windows.wanted
                     && free_for(BarSpot::App)
