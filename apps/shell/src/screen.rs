@@ -441,7 +441,12 @@ pub struct Screen {
     /// its way there, so only resting on it opens something.
     pub right_shared: bool,
     pub left_shared: bool,
-    /// Since when the pointer rests on the shared edge the sliders use.
+    /// Pending hover openings belong to this monitor and the specific button.
+    pub dashboard_dwell: Option<Instant>,
+    pub status_dwell: Option<(StatusPanel, Instant)>,
+    pub tray_dwell: Option<Instant>,
+    pub session_dwell: Option<Instant>,
+    pub folder_dwell: Option<(usize, Instant)>,
     pub osd_dwell: Option<Instant>,
     /// The app the pointer rests on, and since when, before its windows' card.
     pub preview_dwell: Option<(String, Instant)>,
@@ -653,6 +658,11 @@ impl Screen {
             osd_state: OsdState::default(),
             right_shared: false,
             left_shared: false,
+            dashboard_dwell: None,
+            status_dwell: None,
+            tray_dwell: None,
+            session_dwell: None,
+            folder_dwell: None,
             osd_dwell: None,
             preview_dwell: None,
             top_shared: false,
