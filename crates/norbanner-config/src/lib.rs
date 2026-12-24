@@ -336,7 +336,6 @@ section!(Workspaces {
     /// the pins); otherwise every bar shows them all.
     per_monitor: bool = true,
     show_workspace_buttons: bool = true,
-    app_icon_scale: f32 = 1.0,
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
 });
 
@@ -1099,7 +1098,6 @@ impl Config {
         }
         self.bar.logo_size = self.bar.logo_size.clamp(0.4, 1.0);
         self.bar.logo_rounding = self.bar.logo_rounding.clamp(0.0, 0.5);
-        self.bar.workspaces.app_icon_scale = self.bar.workspaces.app_icon_scale.clamp(0.75, 1.5);
         // Lists saved before an item existed lack it: it joins, switched off,
         // after workspaces (or logo), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "desktops") {
@@ -1575,7 +1573,6 @@ mod tests {
             config.bar.workspaces.open_indicator_scope,
             WorkspaceIndicatorScope::Current
         );
-        assert_eq!(config.bar.workspaces.app_icon_scale, 1.0);
         assert_eq!(config.bar.drawer_icon_scale, 1.0);
         assert_eq!(
             config.bar.active_window_overflow,
@@ -1617,6 +1614,21 @@ mod tests {
         let config: Config =
             serde_json::from_str(r#"{"dashboard":{"sections":["media"],"scale":1.2}}"#)?;
         assert_eq!(config.dashboard.scale, 1.2);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_app_scale_leaves_the_selected_bar_icon_size_intact() -> serde_json::Result<()> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"iconSize":"custom","customIconSize":64,"workspaces":{"appIconScale":1.5}}}"#,
+        )?;
+        let bar = config.sanitized().bar;
+        assert_eq!(bar.icon_step(), 64);
+        assert!(
+            serde_json::to_value(bar.workspaces)?
+                .get("appIconScale")
+                .is_none()
+        );
         Ok(())
     }
 
@@ -1804,7 +1816,6 @@ mod tests {
         config.bar.drawer_icon_scale = 9.0;
         config.bar.logo_size = 1.5;
         config.bar.logo_rounding = 1.0;
-        config.bar.workspaces.app_icon_scale = 9.0;
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
@@ -1819,7 +1830,6 @@ mod tests {
         assert_eq!(config.bar.drawer_icon_scale, 1.5);
         assert_eq!(config.bar.logo_size, 1.0);
         assert_eq!(config.bar.logo_rounding, 0.5);
-        assert_eq!(config.bar.workspaces.app_icon_scale, 1.5);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");
@@ -1828,9 +1838,6 @@ mod tests {
         assert_eq!(config.appearance.neon_height, 4.0);
         assert_eq!(config.appearance.neon_expand, 0.0);
         assert_eq!(config.appearance.neon_intensity, 2.0);
-        let mut config = config;
-        config.bar.workspaces.app_icon_scale = 0.0;
-        assert_eq!(config.sanitized().bar.workspaces.app_icon_scale, 0.75);
     }
 
     #[test]

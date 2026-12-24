@@ -429,7 +429,7 @@ export function App() {
     { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
-    { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
+    { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size taskbar app icon size tamaño iconos barra pequeño mediano grande small large" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaceButtons, target: "bar-workspaces", keywords: "move windows virtual desktop workspace buttons" },
@@ -439,7 +439,6 @@ export function App() {
     { section: "panels", label: t.notificationCenter, hint: t.notificationCenterHint, target: "notifications", keywords: "toast alerts banners win+n do not disturb" },
     { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
-    { section: "bar", label: t.taskbarIconSize, target: "bar-workspaces", keywords: "taskbar app icon size larger" },
     { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
     { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
     { section: "bar", label: t.themeActiveIndicator, target: "bar-workspaces", keywords: "taskbar active app bar marker theme accent color monochrome" },
@@ -1001,11 +1000,6 @@ export function App() {
           <Toggle label={t.showAddFolder} checked={config.bar.showAddFolder ?? true}
             onChange={(showAddFolder) => change({ bar: { showAddFolder } })} />
         </Row>
-        <SubRow open={config.bar.workspaces.showWindows} label={t.taskbarIconSize}>
-          <Slider label={t.taskbarIconSize} unit="%" min={75} max={150}
-            value={Math.round(config.bar.workspaces.appIconScale * 100)}
-            onChange={(size) => change({ bar: { workspaces: { appIconScale: size / 100 } } })} />
-        </SubRow>
         <Row label={t.barDesktops} hint={t.barDesktopsHint}>
           <Toggle
             label={t.barDesktops}

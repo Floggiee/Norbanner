@@ -116,7 +116,7 @@ export interface Config {
     statusIcons: Entry[];
     workspaces: {
       shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean; showWorkspaceButtons: boolean;
-      appIconScale: number; appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
+      appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
       windowsSwitchAnimation: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;
       openIndicatorStyle: OpenIndicatorStyle; themeActiveIndicator: boolean; themeOpenIndicators: boolean;
