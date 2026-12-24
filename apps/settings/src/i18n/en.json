@@ -340,7 +340,6 @@
   "logoRounding": "Corner rounding",
   "workspacesApps": "Apps per workspace",
   "drawerIconSize": "Tray and folder icon size",
-  "taskbarIconSize": "Taskbar app icon size",
   "workspaceAppDisplay": "Running apps on the bar",
   "workspaceAppDisplayHint": "Pinned apps stay fixed; choose how open apps are shown.",
   "workspaceGrouped": "Grouped by workspace",

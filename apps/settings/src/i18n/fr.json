@@ -340,7 +340,6 @@
   "logoRounding": "Arrondi des coins",
   "workspacesApps": "Applis par bureau",
   "drawerIconSize": "Taille des icônes de la zone de notification et des dossiers",
-  "taskbarIconSize": "Taille des icônes des applications",
   "workspaceAppDisplay": "Applis ouvertes dans la barre",
   "workspaceAppDisplayHint": "Les applis épinglées restent fixes ; choisissez comment afficher les applis ouvertes.",
   "workspaceGrouped": "Groupées par bureau",

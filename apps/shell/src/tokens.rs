@@ -127,8 +127,7 @@ impl Tokens {
         // Keep the saved thickness as the baseline for the medium preset.
         let thickness = config.bar.thickness;
         let step = config.bar.icon_step() as f32;
-        let bar_tile =
-            (12.0 + step * 0.4) * config.bar.workspaces.app_icon_scale * (thickness / 44.0);
+        let bar_tile = (12.0 + step * 0.4) * (thickness / 44.0);
         let gutter = (thickness - thickness * (32.0 / 44.0)).min(12.0);
         Self {
             material,
