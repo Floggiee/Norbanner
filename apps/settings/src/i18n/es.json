@@ -92,6 +92,8 @@
   "swapAppsNameButton": "Intercambiar",
   "keyboardLanguage": "Idioma del teclado",
   "keyboardLanguageHint": "Aparece en la barra si tienes dos o más distribuciones instaladas. Haz clic para cambiar de idioma; Win+Espacio lo usa en lugar del selector de Windows.",
+  "hoverDelay": "Retardo al pasar el cursor",
+  "hoverDelayHint": "Tiempo para mostrar las vistas previas de ventanas o los controles del borde de la pantalla. Entre monitores, el mínimo es de 0,28 s.",
   "hoverPanels": "Abrir paneles al pasar el cursor",
   "hoverPanelsHint": "Se aplica a los iconos de estado, la bandeja del sistema y tu perfil. Desactívalo para abrirlos solo con un clic.",
   "weatherAnimations": "Animar los iconos del tiempo",

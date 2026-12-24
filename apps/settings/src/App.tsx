@@ -453,6 +453,7 @@ export function App() {
     { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
+    { section: "bar", label: t.hoverDelay, hint: t.hoverDelayHint, target: "bar-position", keywords: "hover delay preview audio volume slider timer windows" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size taskbar app icon size tamaño iconos barra pequeño mediano grande small large" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
@@ -951,6 +952,21 @@ export function App() {
         <SubRow open={config.bar.iconSize === "custom"} label={t.iconSizeCustom}>
           <Slider label={t.barIconSize} min={20} max={100} value={config.bar.customIconSize ?? 50} format={String}
             onChange={(customIconSize) => change({ bar: { customIconSize } })} />
+        </SubRow>
+        <Row label={t.hoverDelay} hint={t.hoverDelayHint} stacked>
+          <Segmented<Config["bar"]["hoverDelay"]> label={t.hoverDelay} value={config.bar.hoverDelay ?? "normal"}
+            options={[
+              { value: "none", label: t.hoverNone },
+              { value: "quick", label: "0.1 s" },
+              { value: "normal", label: "0.4 s" },
+              { value: "custom", label: t.iconSizeCustom },
+            ]}
+            onChange={(hoverDelay) => change({ bar: { hoverDelay } })} />
+        </Row>
+        <SubRow open={config.bar.hoverDelay === "custom"} label={t.iconSizeCustom}>
+          <Slider label={t.hoverDelay} min={1} max={200} value={Math.round((config.bar.customHoverDelayMs ?? 400) / 10)}
+            format={(v) => (v / 100).toFixed(2) + " s"}
+            onChange={(v) => change({ bar: { customHoverDelayMs: v * 10 } })} />
         </SubRow>
         <Row label={t.replaceTaskbar} hint={t.replaceTaskbarHint}>
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}

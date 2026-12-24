@@ -92,6 +92,8 @@
   "swapAppsNameButton": "Échanger",
   "keyboardLanguage": "Langue du clavier",
   "keyboardLanguageHint": "S'affiche dans la barre avec au moins deux dispositions installées. Cliquez pour changer de langue ; Win+Espace l'utilise à la place du sélecteur de Windows.",
+  "hoverDelay": "Délai de survol",
+  "hoverDelayHint": "Temps avant l’affichage des aperçus de fenêtres ou des curseurs en bord d’écran. Entre deux écrans, le délai minimal est de 0,28 s.",
   "hoverPanels": "Ouvrir les panneaux au survol",
   "hoverPanelsHint": "Concerne les icônes d’état, la zone de notification et votre profil. Désactivez cette option pour les ouvrir uniquement d’un clic.",
   "weatherAnimations": "Animer les icônes météo",

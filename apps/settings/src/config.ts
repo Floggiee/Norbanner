@@ -117,6 +117,8 @@ export interface Config {
     entries: Entry[];
     pins?: string[] | null;
     hoverPanels: boolean;
+    hoverDelay: "none" | "quick" | "normal" | "custom";
+    customHoverDelayMs: number;
     statusIcons: Entry[];
     workspaces: {
       shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean; showWorkspaceButtons: boolean;

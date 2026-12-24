@@ -164,10 +164,6 @@ const KEYBOARD_SHOWN: Duration = Duration::from_millis(1600);
 const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 /// How long that is: longer than crossing to the other monitor takes.
 const EDGE_DWELL: Duration = Duration::from_millis(280);
-/// How long the pointer rests at the sliders' edge before they come out.
-const OSD_DWELL: Duration = Duration::from_millis(100);
-/// How long the pointer rests on an app before its windows' card comes out.
-const PREVIEW_DWELL: Duration = Duration::from_millis(400);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -1022,11 +1018,14 @@ fn hover_panel(dismissed: &mut bool, over_button: bool, over_panel: bool, busy: 
     !busy && !*dismissed && (over_button || over_panel)
 }
 
-/// Schedule the wakeup for the edge actually being hovered. A timer that
-/// fires before this deadline must re-arm even if the pointer has stopped.
-fn osd_remaining(shared: bool, elapsed: Duration) -> Duration {
-    let delay = if shared { EDGE_DWELL } else { OSD_DWELL };
-    delay.saturating_sub(elapsed)
+/// The edge and app previews share one timer. Re-arm for the earliest pending hover.
+fn hover_ready(delay: Duration, elapsed: Duration, next: &mut Option<Duration>) -> bool {
+    let remaining = delay.saturating_sub(elapsed);
+    if remaining.is_zero() {
+        return true;
+    }
+    *next = Some(next.map_or(remaining, |old| old.min(remaining)));
+    false
 }
 
 /// Dismissal belongs to one button, so moving straight to a neighbour
@@ -7853,7 +7852,8 @@ impl App {
         let mut refresh_audio = false;
         let mut refresh_wifi = false;
         let mut refresh_bluetooth = false;
-        let mut next_dwell: Option<Duration> = None;
+        let delay = config.bar.hover_duration();
+        let mut next_dwell = None;
         let mut wanted_keyboard = false;
         let mut dashboard_closed = false;
         // While something is carried over the bar only the folders open, to
@@ -7986,11 +7986,8 @@ impl App {
                 }
                 if hovered && !screen.osd.wanted {
                     let since = *screen.osd_dwell.get_or_insert(now);
-                    let remaining = osd_remaining(shared, now.duration_since(since));
-                    hovered = remaining.is_zero();
-                    if !hovered {
-                        next_dwell = Some(next_dwell.map_or(remaining, |old| old.min(remaining)));
-                    }
+                    let edge_delay = if shared { delay.max(EDGE_DWELL) } else { delay };
+                    hovered = hover_ready(edge_delay, now.duration_since(since), &mut next_dwell);
                 } else {
                     screen.osd_dwell = None;
                 }
@@ -8229,10 +8226,7 @@ impl App {
                             now
                         }
                     };
-                    let remaining = PREVIEW_DWELL.saturating_sub(now.duration_since(since));
-                    if !remaining.is_zero() {
-                        // The preview and audio edge share one timer. Wake for whichever is due first.
-                        next_dwell = Some(next_dwell.map_or(remaining, |old| old.min(remaining)));
+                    if !hover_ready(delay, now.duration_since(since), &mut next_dwell) {
                         tile = None;
                     }
                 } else {
@@ -8795,12 +8789,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn audio_edge_wakes_on_its_own_deadline() {
-        let early = Duration::from_millis(40);
-        assert_eq!(osd_remaining(false, early), OSD_DWELL - early);
-        assert!(osd_remaining(false, OSD_DWELL).is_zero());
-        assert_eq!(osd_remaining(true, OSD_DWELL), EDGE_DWELL - OSD_DWELL);
-        assert!(osd_remaining(true, EDGE_DWELL).is_zero());
+    fn hover_timer_tracks_the_earliest_deadline_and_skips_immediate_opens() {
+        let ms = Duration::from_millis;
+        let mut next = None;
+        assert!(hover_ready(Duration::ZERO, Duration::ZERO, &mut next));
+        assert_eq!(next, None);
+        assert!(!hover_ready(ms(400), ms(40), &mut next));
+        assert_eq!(next, Some(ms(360)));
+        assert!(!hover_ready(ms(400), ms(350), &mut next));
+        assert!(!hover_ready(ms(400), ms(10), &mut next));
+        assert_eq!(next, Some(ms(50)));
+        assert!(hover_ready(ms(400), ms(401), &mut next));
     }
 
     #[test]

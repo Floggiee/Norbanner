@@ -344,6 +344,16 @@ section!(Notifications {
     enabled: bool = false,
 });
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoverDelay {
+    None,
+    Quick,
+    #[default]
+    Normal,
+    Custom,
+}
+
 section!(BarClock {
     show_icon: bool = true,
     show_date: bool = false,
@@ -418,6 +428,9 @@ section!(
         ]),
         /// Hover opens a preview. Clicking the icon keeps the panel open.
         hover_panels: bool = true,
+        /// Shared by app previews and the screen-edge sliders.
+        hover_delay: HoverDelay = HoverDelay::Normal,
+        custom_hover_delay_ms: u32 = 400,
         status_icons: Vec<Entry> = entries(&[
             // Only the battery: the rest is in the control centre.
             ("lockStatus", false),
@@ -447,6 +460,16 @@ section!(
 );
 
 impl Bar {
+    #[must_use]
+    pub fn hover_duration(&self) -> Duration {
+        Duration::from_millis(match self.hover_delay {
+            HoverDelay::None => 0,
+            HoverDelay::Quick => 100,
+            HoverDelay::Normal => 400,
+            HoverDelay::Custom => u64::from(self.custom_hover_delay_ms),
+        })
+    }
+
     /// Whether the logo's image fills its square (else it shows whole).
     #[must_use]
     pub fn logo_covers(&self) -> bool {
@@ -1318,6 +1341,7 @@ impl Config {
             );
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        self.bar.custom_hover_delay_ms = self.bar.custom_hover_delay_ms.clamp(10, 2000);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1797,6 +1821,26 @@ mod tests {
         assert_eq!(saved["openIndicatorStyle"], "edge");
         assert_eq!(saved["themeActiveIndicator"], false);
         assert_eq!(saved["themeOpenIndicators"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn hover_presets_keep_the_custom_delay() -> serde_json::Result<()> {
+        let mut config: Config = serde_json::from_str(r#"{"bar":{"customHoverDelayMs":250}}"#)?;
+        assert_eq!(config.bar.hover_duration(), Duration::from_millis(400));
+        for (preset, ms) in [
+            (HoverDelay::Quick, 100),
+            (HoverDelay::None, 0),
+            (HoverDelay::Custom, 250),
+        ] {
+            config.bar.hover_delay = preset;
+            assert_eq!(config.bar.hover_duration(), Duration::from_millis(ms));
+        }
+        config.bar.custom_hover_delay_ms = 9000;
+        assert_eq!(
+            config.sanitized().bar.hover_duration(),
+            Duration::from_secs(2)
+        );
         Ok(())
     }
 
