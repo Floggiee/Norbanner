@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Kinds the toolbar can add, in its order.
-pub const KINDS: [&str; 8] = [
+pub const KINDS: [&str; 9] = [
     "clock",
     "music",
     "lyrics",
@@ -34,6 +34,7 @@ pub const KINDS: [&str; 8] = [
     "system",
     "claude",
     "visualizer",
+    "date",
 ];
 
 /// Size of an icon's cell on the desktop, in logical pixels.
@@ -196,7 +197,8 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         let (mw, mh) = norbanner_config::widget_min_size(&w.kind, &w.style);
         w.width = (w.width * ratio).max(mw).min(tw * 0.9).max(1.0);
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
-        w.date_size *= ratio;
+        w.minutes_w *= ratio;
+        w.minutes_h *= ratio;
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
         let want = rect_of(&w, bounds, bounds);
@@ -249,7 +251,7 @@ pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Re
 }
 
 /// The theme colour a widget is drawn in, and the one on top of it.
-fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
+pub(super) fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
     let p = ui.pal;
     // A colour of the user's own: dark or light text on it, as it reads.
     if let Some(rgb) = norbanner_config::parse_hex(&widget.color) {
@@ -286,7 +288,10 @@ pub fn draw(
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
     // drawn over it (its moving picture shows through).
     // Nor over the animated one, already painted.
-    if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+    let music = crate::ui::music_wall(ui.config, ui.state);
+    if music {
+        super::music_wall::draw(ui, bounds);
+    } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
         wallpaper(ui, bounds);
     }
     // The wallpaper's subject covers the widgets in depth, and nothing else:
@@ -295,7 +300,7 @@ pub fn draw(
     let mut order = order.as_slice();
     if !view.editing {
         let (behind, rest) = order.split_at(order.partition_point(|&i| widgets[i].in_depth()));
-        for &i in behind {
+        for &i in behind.iter().filter(|_| !music) {
             draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
         }
         order = rest;
@@ -395,6 +400,9 @@ pub fn draw(
         grid(ui, bounds);
     }
     for &i in order {
+        if music && !view.editing && gives_way(&widgets[i]) {
+            continue;
+        }
         draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
     }
     if view.editing {
@@ -426,8 +434,21 @@ fn draw_placed(
     if widget.screen != view.screen {
         return;
     }
-    let r = rect_of(widget, bounds, safe_area(ui.config, ui.t, bounds));
+    let safe = safe_area(ui.config, ui.t, bounds);
+    let r = rect_of(widget, bounds, safe);
     placed.push((i, r));
+    // A clock with its time apart: the hours here, the minutes on their own.
+    let split = widget.split_time();
+    let hours;
+    let widget = if split {
+        hours = Widget {
+            piece: 1,
+            ..widget.clone()
+        };
+        &hours
+    } else {
+        widget
+    };
     if view.editing && widget.in_depth() && ui.state.subject.is_some() {
         // Its piece of the subject is drawn as the wallpaper has it: so
         // is the rest of its place, not under the editor's shade.
@@ -435,19 +456,52 @@ fn draw_placed(
         wallpaper(ui, bounds);
         ui.p.unclip();
     }
-    let date = draw_one(ui, widget, i, r, bounds, view, palettes);
+    draw_one(ui, widget, i, r, bounds, view, palettes);
     if view.editing {
         ui.hits
             .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
         handles(ui, r, view.focus == Some(i));
     }
-    // A clock's date apart from it is the same widget, elsewhere.
-    if let Some(date) = date {
-        placed.push((i, date));
+    if split {
+        let m = minutes_rect(widget, r, bounds, safe);
+        placed.push((i, m));
+        let minutes = Widget {
+            piece: 2,
+            ..widget.clone()
+        };
+        if view.editing && minutes.in_depth() && ui.state.subject.is_some() {
+            ui.p.clip(reach(&minutes, m, 0.0));
+            wallpaper(ui, bounds);
+            ui.p.unclip();
+        }
+        draw_one(ui, &minutes, i, m, bounds, view, palettes);
         if view.editing {
-            handles(ui, date, view.focus == Some(i));
+            handles(ui, m, view.focus == Some(i));
         }
     }
+}
+
+/// Where the minutes of a clock whose time is apart go, the hours being at
+/// `r`: where the user left them, or just right of the hours.
+#[must_use]
+pub fn minutes_rect(widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> Rect {
+    let size = |own: f32, whole: f32| if own > 0.0 { own } else { whole };
+    let w = size(widget.minutes_w, widget.width).min(safe.w);
+    let h = size(widget.minutes_h, widget.height).min(safe.h);
+    let (x, y) = if widget.minutes_x < 0.0 || widget.minutes_y < 0.0 {
+        (r.right() + 8.0, r.y)
+    } else {
+        (
+            bounds.x + widget.minutes_x * bounds.w,
+            bounds.y + widget.minutes_y * bounds.h,
+        )
+    };
+    Rect::new(
+        x.clamp(safe.x, (safe.right() - w).max(safe.x)),
+        y.clamp(safe.y, (safe.bottom() - h).max(safe.y)),
+        w,
+        h,
+    )
 }
 
 /// How far a widget's shadow and light go.
@@ -468,8 +522,7 @@ fn reach(widget: &Widget, r: Rect, more: f32) -> Rect {
     r.inset(-(turned + more))
 }
 
-/// Draws one widget in `r`, turned in depth if it is. Returns where its
-/// date went when it goes on its own.
+/// Draws one widget in `r`, turned in depth if it is.
 fn draw_one(
     ui: &mut Ui,
     widget: &Widget,
@@ -478,7 +531,7 @@ fn draw_one(
     bounds: Rect,
     view: DeskView,
     palettes: (Palette, Palette, bool),
-) -> Option<Rect> {
+) {
     // Each widget in the palette that reads over what is behind it.
     let palette = palette_for(ui, widget, bounds, r, palettes);
     let mut w_ui = Ui {
@@ -506,22 +559,18 @@ fn draw_one(
     let inner = r.inset(w_ui.t.padding.large);
     let mut covered = None;
     match widget.kind.as_str() {
-        "clock" => {
-            covered = if widget.free_date() {
-                let mut dateless = widget.clone();
-                dateless.set_part("date", false);
-                clock(&mut w_ui, &dateless, inner, bounds, i)
-            } else {
-                clock(&mut w_ui, widget, inner, bounds, i)
-            };
-        }
+        "clock" => covered = clock(&mut w_ui, widget, inner, bounds, i),
         "music" => music(&mut w_ui, widget, r, inner),
         "lyrics" => lyrics(&mut w_ui, widget, r, inner),
         "calendar" => month(&mut w_ui, widget, inner, i),
         "notes" => notes(&mut w_ui, widget, r, inner, i, view),
         "system" => system(&mut w_ui, widget, inner, i),
         "claude" => claude(&mut w_ui, widget, inner),
-        "visualizer" => visualizer(&mut w_ui, widget, inner),
+        "visualizer" => super::visualizer::draw(&mut w_ui, widget, inner, bounds),
+        "date" => {
+            let (ink, _, _) = accent(&w_ui, widget);
+            crate::modules::clocks::date_widget(&mut w_ui, widget, inner, ink);
+        }
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
@@ -532,11 +581,6 @@ fn draw_one(
         });
         crate::modules::depth::subject_over(&mut w_ui, covered, bounds);
     }
-    widget.free_date().then(|| {
-        let safe = safe_area(w_ui.config, w_ui.t, bounds);
-        let (ink, _, _) = accent(&w_ui, widget);
-        crate::modules::clocks::draw_free_date(&mut w_ui, widget, r, bounds, safe, ink)
-    })
 }
 
 /// Whether the widget moves all the time while a song plays, within its own
@@ -550,6 +594,13 @@ pub fn moves_with_music(widget: &Widget) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Whether a widget is put away while the musical wallpaper shows: it is
+/// where those in depth would be, and it says the lyrics itself.
+#[must_use]
+pub fn gives_way(widget: &Widget) -> bool {
+    widget.in_depth() || widget.kind == "lyrics"
 }
 
 /// The widgets that move with the music among those `placed`: their index,
@@ -624,7 +675,11 @@ pub fn draw_moving(
 ) {
     for &(i, r, reach) in which {
         ui.p.wipe(reach);
-        if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+        if crate::ui::music_wall(ui.config, ui.state) {
+            ui.p.clip(reach);
+            super::music_wall::draw(ui, bounds);
+            ui.p.unclip();
+        } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
             ui.p.clip(reach);
             wallpaper(ui, bounds);
             ui.p.unclip();
@@ -807,7 +862,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
 /// Where dragged items can land: a soft glass slot in every free cell, and
 /// the cells they will take lit in the accent.
 /// Seconds since the shell started, for animations that run on their own.
-fn anim_time(now: Instant) -> f32 {
+pub fn anim_time(now: Instant) -> f32 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     now.duration_since(*START.get_or_init(Instant::now))
         .as_secs_f32()
@@ -1232,18 +1287,16 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
             main.with_alpha(0.17),
             60.,
         );
-        let seconds = widget.shows("seconds");
-        let time = if seconds {
-            format!("{}:{:02}:{:02}", c.hour_text(twelve), c.minute, c.second)
-        } else {
-            format!("{}:{:02}", c.hour_text(twelve), c.minute)
-        };
-        let date = widget.shows("date");
-        let size = side * if seconds { 0.146 } else { 0.22 };
-        let y = cy - if date { side * 0.055 } else { 0. };
+        let time = super::clocks::time_text(ui, widget, &c);
+        let size = side
+            * match time.len() {
+                0..=2 => 0.38,
+                3..=5 => 0.22,
+                _ => 0.146,
+            };
         ui.p.text(
             &time,
-            Rect::new(cx - side * 0.4, y - size * 0.65, side * 0.8, size * 1.3),
+            Rect::new(cx - side * 0.4, cy - size * 0.65, side * 0.8, size * 1.3),
             TextStyle::new(size)
                 .weight(760.)
                 .center()
@@ -1251,14 +1304,6 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
                 .clock(widget.font.is_empty()),
             main,
         );
-        if date {
-            ui.p.text(
-                &capitalize(&format_date(c.year, c.month, c.day, "ddd, d MMM")),
-                Rect::new(cx - side * 0.32, cy + side * 0.09, side * 0.64, side * 0.12),
-                TextStyle::new(side * 0.078).weight(600.).center(),
-                p.on_surface,
-            );
-        }
         return None;
     }
     if widget.style == "huge" {
@@ -1279,6 +1324,10 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
             for i in 0..60 {
                 let angle = i as f32 / 60.0 * TAU;
                 let major = i % 5 == 0;
+                // A dial of the hours alone has only their marks.
+                if widget.piece == 1 && !major {
+                    continue;
+                }
                 let (outer, inner) = (radius * 0.92, radius * if major { 0.8 } else { 0.86 });
                 let at = |len: f32| (cx + angle.sin() * len, cy - angle.cos() * len);
                 let colour = if major { p.on_surface } else { p.outline };
@@ -1293,27 +1342,31 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
                 let tail = (cx - angle.sin() * len * 0.12, cy + angle.cos() * len * 0.12);
                 ui.p.line(tail, tip, width, colour);
             };
-            hand(ui, hours / 12.0, radius * 0.5, radius * 0.07, p.on_surface);
-            hand(
-                ui,
-                minutes / 60.0,
-                radius * 0.75,
-                radius * 0.05,
-                p.on_surface,
-            );
-            if widget.shows("seconds") {
+            if widget.piece != 2 {
+                hand(ui, hours / 12.0, radius * 0.5, radius * 0.07, p.on_surface);
+            }
+            if widget.piece != 1 {
+                hand(
+                    ui,
+                    minutes / 60.0,
+                    radius * 0.75,
+                    radius * 0.05,
+                    p.on_surface,
+                );
+            }
+            if widget.shows("seconds") && widget.piece != 1 {
                 hand(ui, seconds / 60.0, radius * 0.82, radius * 0.02, main);
             }
             ui.p.circle(cx, cy, radius * 0.06, main);
         }
-        "stacked" => {
-            let line = (r.h / 2.3).min(r.w / 1.6);
+        "stacked" if widget.piece == 0 => {
+            let line = (r.h / 2.05).min(r.w / 1.6);
             let style = TextStyle::new(line * 0.95)
                 .weight(700.0)
                 .center()
                 .face(&widget.font)
                 .clock(ui.t.material && widget.font.is_empty());
-            let top = r.y + (r.h - line * 2.0 - line * 0.3) / 2.0;
+            let top = r.y + (r.h - line * 2.0) / 2.0;
             ui.p.text_gradient(
                 &c.hour_text(twelve),
                 Rect::new(r.x, top, r.w, line),
@@ -1327,16 +1380,23 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
                 style,
                 p.on_surface,
             );
-            if widget.shows("date") {
-                // In the hour's gradient, like the time.
-                ui.p.text_gradient(
-                    &capitalize(&format_date(c.year, c.month, c.day, "dddd d")),
-                    Rect::new(r.x, top + line * 2.0, r.w, line * 0.3),
-                    TextStyle::new(line * 0.2).weight(700.0).center(),
-                    main,
-                    p.secondary,
-                );
-            }
+        }
+        _ if widget.piece != 0 => {
+            // The hours or the minutes alone, as large as their place.
+            let time = crate::modules::clocks::piece_text(widget, &c, twelve).unwrap_or_default();
+            let plain = widget.style == "stacked" && widget.piece == 2;
+            let size = (r.h * 0.78).min(r.w / (0.8 + 0.48 * time.chars().count() as f32));
+            ui.p.text_gradient(
+                &time,
+                Rect::new(r.x, r.y + (r.h - size * 1.15) / 2.0, r.w, size * 1.15),
+                TextStyle::new(size)
+                    .weight(650.0)
+                    .center()
+                    .face(&widget.font),
+                // Stacked, the minutes are plain, as in the whole clock.
+                if plain { p.on_surface } else { main },
+                if plain { p.on_surface } else { p.secondary },
+            );
         }
         _ => {
             let seconds = widget.shows("seconds");
@@ -1346,13 +1406,7 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
             } else {
                 format!("{}:{:02}", c.hour_text(twelve), c.minute)
             };
-            let date = format_date(c.year, c.month, c.day, "dddd, d MMMM");
-            let date_h = if widget.shows("date") {
-                size * 0.32
-            } else {
-                0.0
-            };
-            let top = r.y + (r.h - size * 1.15 - date_h * 1.4) / 2.0;
+            let top = r.y + (r.h - size * 1.15) / 2.0;
             ui.p.text_gradient(
                 &time,
                 Rect::new(r.x, top, r.w, size * 1.15),
@@ -1364,16 +1418,6 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, index: usize) -> O
                 main,
                 p.secondary,
             );
-            if date_h > 0.0 {
-                // In the time's gradient.
-                ui.p.text_gradient(
-                    &capitalize(&date),
-                    Rect::new(r.x, top + size * 1.15, r.w, date_h * 1.4),
-                    TextStyle::new(date_h).weight(650.0).center(),
-                    main,
-                    p.secondary,
-                );
-            }
         }
     }
     None
@@ -1438,7 +1482,7 @@ pub fn player_card(ui: &mut Ui, track: &crate::media::Track, r: Rect) {
         p.on_surface_variant,
     );
     let bars = Rect::new(x, r.y + r.h * 0.4, w, r.h * 0.28);
-    spectrum_bars(ui, track, bars, main, playing);
+    spectrum_bars(ui, None, track, bars, main, playing);
     let controls_h = r.h * 0.3;
     let row = Rect::new(x, r.bottom() - controls_h, w, controls_h);
     trio(ui, track, row, main, on_main, p.on_surface);
@@ -1937,8 +1981,11 @@ fn trio(
 
 /// The song as a row of bars of a fixed shape (each song its own), lit up
 /// to where it has played and breathing while it plays.
+/// The song as a row of bars, lit as far as it has played. They follow the
+/// sound (as `widget` says) while it is heard, or stand for the song.
 fn spectrum_bars(
     ui: &mut Ui,
+    widget: Option<&Widget>,
     track: Option<&crate::media::Track>,
     r: Rect,
     main: Color,
@@ -1957,7 +2004,19 @@ fn spectrum_bars(
         })
     });
     let (bar, gap) = (3.0_f32, 3.5_f32);
-    let count = ((r.w + gap) / (bar + gap)).floor().max(1.0) as usize;
+    let fits = ((r.w + gap) / (bar + gap)).floor().max(1.0) as usize;
+    let count = match widget.map_or(0, |w| w.bars as usize) {
+        0 => fits,
+        n => n.min((r.w / 2.5) as usize).max(1),
+    };
+    let slot = (r.w + gap) / count as f32;
+    let (bar, gap) = if count == fits {
+        (bar, gap)
+    } else {
+        (slot * 0.5, slot * 0.5)
+    };
+    let sound = (playing && ui.state.spectrum.level > 0.01)
+        .then(|| super::visualizer::Sound::new(&ui.state.spectrum, widget));
     let cy = r.y + r.h / 2.0;
     let time = anim_time(Instant::now());
     for i in 0..count {
@@ -1970,6 +2029,10 @@ fn spectrum_bars(
         let mut amp = (0.22 + 0.78 * rnd) * shape;
         if playing {
             amp *= 0.82 + 0.18 * (time * 6.0 + i as f32 * 0.7).sin();
+        }
+        if let Some(sound) = &sound {
+            // A little of the song's own shape under the sound.
+            amp = 0.06 + 0.12 * rnd + 0.82 * sound.bar(i, count);
         }
         let bh = (r.h * amp).max(bar);
         let x = r.x + i as f32 * (bar + gap);
@@ -2046,7 +2109,7 @@ fn music_spectrum(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
         (r.bottom() - controls_h - t.spacing.small - top).max(0.0),
     );
     if widget.shows("progress") && bars.h > 8.0 {
-        spectrum_bars(ui, track, bars, main, playing);
+        spectrum_bars(ui, Some(widget), track, bars, main, playing);
     }
     if controls_h > 0.0 {
         let row = Rect::new(x, r.bottom() - controls_h, w, controls_h);
@@ -2868,7 +2931,10 @@ fn equalizer(ui: &mut Ui, right: f32, top: f32, h: f32, playing: bool, c: Color)
     let second = position * 2.2;
     let (bar, gap) = (3.0, 3.0);
     for i in 0..4 {
-        let level = if playing {
+        let sound = &ui.state.spectrum;
+        let level = if playing && sound.level > 0.01 {
+            sound.bands[[6, 22, 42, 66][i]].clamp(0.15, 1.0)
+        } else if playing {
             0.35 + 0.65 * (((second * 1.7 + i as f32 * 2.3).sin() + 1.0) / 2.0)
         } else {
             0.25
@@ -4086,201 +4152,6 @@ fn notes_terminal(ui: &mut Ui, widget: &Widget, r: Rect, shown: &str, empty: boo
 
 // ---- system --------------------------------------------------------------
 
-/// How loud the spectrum is at `u` (0–1, low to high), between bands.
-fn band_at(bands: &[f32], u: f32) -> f32 {
-    let x = u.clamp(0.0, 1.0) * (bands.len() - 1) as f32;
-    let i = x.floor() as usize;
-    let j = (i + 1).min(bands.len() - 1);
-    bands[i] + (bands[j] - bands[i]) * (x - i as f32)
-}
-
-/// The audio visualizer: the sound playing (whatever plays it) as bars,
-/// a wave, a ring, liquid, a few pills or a pulse. In the cover's colour
-/// unless the user picked another; it breathes quietly in silence.
-fn visualizer(ui: &mut Ui, widget: &Widget, r: Rect) {
-    let sound = ui.state.spectrum;
-    let clock = anim_time(ui.now);
-    let (picked, _, _) = accent(ui, widget);
-    let main = if widget.color == "primary" {
-        ui.state.cover_color.unwrap_or(picked)
-    } else {
-        picked
-    };
-    let light = main.mix(Color::rgba(1.0, 1.0, 1.0, 1.0), 0.35);
-    let quiet = sound.level < 0.01;
-    let level = |u: f32| -> f32 {
-        let idle = if quiet {
-            0.05 + 0.035 * (clock * 1.7 + u * 9.0).sin()
-        } else {
-            0.0
-        };
-        band_at(&sound.bands, u).max(idle).clamp(0.0, 1.0)
-    };
-    let (cx, cy) = r.center();
-    let side = r.w.min(r.h);
-    match widget.style.as_str() {
-        "material" => {
-            let count = (r.w / 10.).clamp(12., 80.) as usize;
-            let step = r.w / count as f32;
-            for i in 0..count {
-                let u = i as f32 / (count - 1) as f32;
-                let v = if quiet { 0. } else { level(u).sqrt() };
-                let h = (v * r.h).max(step * 0.65).min(r.h);
-                let bar = Rect::new(r.x + step * (i as f32 + 0.15), cy - h / 2., step * 0.7, h);
-                ui.p.rect(bar, step / 2., picked.mix(ui.pal.tertiary, u));
-            }
-        }
-        "wave" => {
-            let n = sound.wave.len();
-            let peak = sound.wave.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-            let gain = 1.0 / peak.max(0.25);
-            let amp = r.h * 0.42;
-            let points: Vec<(f32, f32)> = (0..n)
-                .map(|i| {
-                    let u = i as f32 / (n - 1) as f32;
-                    let edge = (u * PI).sin();
-                    let s = if quiet {
-                        0.06 * (u * TAU * 2.0 + clock * 2.0).sin()
-                    } else {
-                        sound.wave[i] * gain
-                    };
-                    (r.x + r.w * u, cy - s * amp * edge)
-                })
-                .collect();
-            let echo: Vec<(f32, f32)> = points
-                .iter()
-                .map(|&(x, y)| (x, cy + (cy - y) * 0.5))
-                .collect();
-            ui.p.polyline(&echo, 1.4, main.with_alpha(0.35));
-            ui.p.polyline(&points, 7.0, main.with_alpha(0.18));
-            ui.p.polyline(&points, 2.2, light);
-        }
-        "circle" => {
-            let base = side * 0.26 * (1.0 + sound.beat * 0.08);
-            let reach = side * 0.22;
-            let n = 72;
-            let width = (TAU * base / n as f32 * 0.55).max(1.5);
-            ui.p.radial(
-                cx,
-                cy,
-                base,
-                &[
-                    (0.0, main.with_alpha(0.2 + 0.3 * sound.beat)),
-                    (1.0, main.with_alpha(0.0)),
-                ],
-            );
-            for i in 0..n {
-                let u = i as f32 / n as f32;
-                // Mirrored: the low end at the top, the highs meet below.
-                let at = if u < 0.5 { u * 2.0 } else { (1.0 - u) * 2.0 };
-                let v = level(at);
-                let a = -PI / 2.0 + u * TAU;
-                let (c, s) = (a.cos(), a.sin());
-                let far = base + 2.0 + v * reach;
-                ui.p.line(
-                    (cx + c * base, cy + s * base),
-                    (cx + c * far, cy + s * far),
-                    width,
-                    main.mix(light, v),
-                );
-            }
-            ui.p.outline(
-                Rect::new(cx - base, cy - base, base * 2.0, base * 2.0),
-                base,
-                1.5,
-                light.with_alpha(0.6),
-            );
-        }
-        "fluid" => {
-            let layers = [
-                (main, 0.5, 0.0),
-                (light, 0.35, 1.7),
-                (ui.pal.tertiary.mix(main, 0.5), 0.28, 3.1),
-            ];
-            for (k, (colour, alpha, phase)) in layers.into_iter().enumerate() {
-                let k = k as f32;
-                let steps = 40;
-                let mut points: Vec<(f32, f32)> = (0..=steps)
-                    .map(|i| {
-                        let u = i as f32 / steps as f32;
-                        let swell =
-                            (u * TAU * (1.2 + k * 0.4) + clock * (0.9 + k * 0.35) + phase).sin();
-                        let h = r.h
-                            * (0.16 + 0.5 * level(u) + 0.07 * swell + 0.08 * sound.beat)
-                            * (1.0 - k * 0.18);
-                        (r.x + r.w * u, r.bottom() - h.max(4.0))
-                    })
-                    .collect();
-                points.push((r.right(), r.bottom()));
-                points.push((r.x, r.bottom()));
-                ui.p.shape(
-                    &points,
-                    colour.with_alpha(alpha),
-                    colour.with_alpha(alpha * 0.15),
-                    None,
-                );
-            }
-        }
-        "minimal" => {
-            let n = 5;
-            let bw = (r.h * 0.13).clamp(5.0, 14.0);
-            let gap = bw * 0.8;
-            let total = n as f32 * bw + (n - 1) as f32 * gap;
-            for i in 0..n {
-                let v = level((i as f32 + 0.5) / n as f32 * 0.8);
-                let h = (bw + v * r.h * 0.8).min(r.h);
-                let x = cx - total / 2.0 + i as f32 * (bw + gap);
-                ui.p.rect(
-                    Rect::new(x, cy - h / 2.0, bw, h),
-                    bw / 2.0,
-                    main.mix(light, v),
-                );
-            }
-        }
-        "pulse" => {
-            let base = side * 0.17;
-            let beat = sound.beat;
-            ui.p.radial(
-                cx,
-                cy,
-                side * 0.5 * (0.7 + 0.3 * beat),
-                &[
-                    (0.0, main.with_alpha(0.35 + 0.3 * beat)),
-                    (1.0, main.with_alpha(0.0)),
-                ],
-            );
-            for k in 0..3 {
-                let phase = (clock * 0.8 + k as f32 / 3.0).fract();
-                let radius = base + phase * side * 0.32;
-                ui.p.outline(
-                    Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0),
-                    radius,
-                    1.5,
-                    light.with_alpha((1.0 - phase) * (0.2 + 0.5 * sound.level)),
-                );
-            }
-            ui.p.circle(cx, cy, base * (1.0 + 0.35 * beat), light);
-            ui.p.circle(cx, cy, base * 0.55 * (1.0 + 0.2 * beat), main);
-        }
-        _ => {
-            let n = ((r.w / 11.0) as usize).clamp(12, 40);
-            let slot = r.w / n as f32;
-            let bw = (slot * 0.62).max(2.0);
-            for i in 0..n {
-                let v = level((i as f32 + 0.5) / n as f32);
-                let h = (v * r.h).max(bw.min(6.0));
-                let x = r.x + slot * i as f32 + (slot - bw) / 2.0;
-                ui.p.rect_vgradient(
-                    Rect::new(x, r.bottom() - h, bw, h),
-                    bw / 2.0,
-                    light,
-                    main.with_alpha(0.55),
-                );
-            }
-        }
-    }
-}
-
 fn system(ui: &mut Ui, widget: &Widget, r: Rect, index: usize) {
     let t = *ui.t;
     let p = *ui.pal;
@@ -4584,7 +4455,7 @@ fn palette_for(
 fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
     let p = *ui.pal;
     let s = text();
-    let kinds: [(&str, char); 8] = [
+    let kinds: [(&str, char); 9] = [
         (s.w_clock, icons::SCHEDULE),
         (s.w_music, icons::MUSIC_NOTE),
         (crate::strings::word("lyrics"), icons::CHAT),
@@ -4593,6 +4464,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
         (s.w_system, icons::MEMORY),
         ("Claude", icons::TERMINAL),
         (crate::strings::word("visualizer"), icons::GRAPHIC_EQ),
+        (crate::strings::word("w_date"), icons::APPS),
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;
@@ -4804,6 +4676,33 @@ pub fn place_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_minutes_start_beside_the_hours_and_stay_on_the_screen() {
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 600.0);
+        let clock = Widget {
+            kind: "clock".into(),
+            width: 200.0,
+            height: 100.0,
+            ..Widget::default()
+        };
+        let hours = Rect::new(100.0, 50.0, 200.0, 100.0);
+        assert_eq!(
+            minutes_rect(&clock, hours, bounds, bounds),
+            Rect::new(308.0, 50.0, 200.0, 100.0)
+        );
+        let moved = Widget {
+            minutes_x: 0.95,
+            minutes_y: 0.5,
+            minutes_w: 120.0,
+            minutes_h: 80.0,
+            ..clock
+        };
+        assert_eq!(
+            minutes_rect(&moved, hours, bounds, bounds),
+            Rect::new(880.0, 300.0, 120.0, 80.0)
+        );
+    }
 
     #[test]
     fn widgets_in_front_are_drawn_last() {

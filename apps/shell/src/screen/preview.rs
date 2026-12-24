@@ -399,18 +399,13 @@ fn depth_clock() -> Result<()> {
     };
     let behind = norbanner_config::Widget {
         depth: true,
-        date_free: true,
-        date_x: 0.1,
-        date_y: 0.6,
-        date_size: 34.0,
         ..outline.clone()
     };
     let apart = norbanner_config::Widget {
         x: 0.01,
         width: 300.0,
         height: 150.0,
-        date_x: -1.0,
-        date_size: 22.0,
+        split: true,
         ..behind.clone()
     };
     let editor = widgets::DeskView {
@@ -427,13 +422,46 @@ fn depth_clock() -> Result<()> {
         panel_scroll: 60.0,
         ..editor
     };
-    for (name, widget, view, (w, h)) in [
-        ("depth", &clock, widgets::DeskView::default(), (w, h)),
-        ("edit-panel", &outline, editor, (1366, 768)),
-        ("edit-list", &clock, list, (1366, 768)),
-        ("edit-depth", &behind, editor, (1366, 768)),
-        ("edit-apart", &apart, editor, (1366, 768)),
-        ("edit-small", &outline, small, (900, 560)),
+    // Every style with its hours and minutes apart, in a grid.
+    let styles = norbanner_config::WIDGET_STYLES
+        .iter()
+        .find(|(kind, _)| *kind == "clock")
+        .map_or(&[][..], |(_, styles)| *styles);
+    let split: Vec<_> = styles
+        .iter()
+        .enumerate()
+        .map(|(n, style)| {
+            let x = (n % 3) as f32 * 450.0 + 10.0;
+            let y = (n / 3) as f32 * 200.0 + 10.0;
+            norbanner_config::Widget {
+                kind: "clock".into(),
+                style: (*style).into(),
+                split: true,
+                background: "none".into(),
+                x: x / 1366.0,
+                y: y / 1020.0,
+                width: 215.0,
+                height: 190.0,
+                minutes_x: (x + 220.0) / 1366.0,
+                minutes_y: y / 1020.0,
+                ..Default::default()
+            }
+        })
+        .collect();
+    let one = std::slice::from_ref;
+    for (name, list, view, (w, h)) in [
+        (
+            "split",
+            split.as_slice(),
+            widgets::DeskView::default(),
+            (1366, 1020),
+        ),
+        ("depth", one(&clock), widgets::DeskView::default(), (w, h)),
+        ("edit-panel", one(&outline), editor, (1366, 768)),
+        ("edit-list", one(&clock), list, (1366, 768)),
+        ("edit-depth", one(&behind), editor, (1366, 768)),
+        ("edit-apart", one(&apart), editor, (1366, 768)),
+        ("edit-small", one(&outline), small, (900, 560)),
     ] {
         let rect = RECT {
             left: -20_000,
@@ -472,7 +500,7 @@ fn depth_clock() -> Result<()> {
                 palettes: (palette, palette, true),
             };
             let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
-            widgets::draw(&mut ui, bounds, std::slice::from_ref(widget), view, extras);
+            widgets::draw(&mut ui, bounds, list, view, extras);
         })?;
         // The frame drawn is the other buffer now.
         gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
@@ -485,7 +513,8 @@ fn depth_clock() -> Result<()> {
 }
 
 /// Every kind of widget in depth and the brush, over each picture
-/// `depth-*.jpg` of the folder: written as `<name>-{found,widgets,brush}.bgra`,
+/// `depth-*.jpg` of the folder: written as
+/// `<name>-{found,widgets,brush,glass-dark,glass-light,glass-small}.bgra`,
 /// 1920×1080.
 #[test]
 #[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
@@ -569,7 +598,7 @@ fn depth_everywhere() -> Result<()> {
         look(&Choice::default());
         let painted = look(&choice);
         let wall = Arc::new(wall);
-        let brush = Brush {
+        let brush = || Brush {
             stroke: Some(Stroke {
                 front: false,
                 fit: true,
@@ -581,18 +610,30 @@ fn depth_everywhere() -> Result<()> {
         for (n, (view, subject, brush)) in [
             ("found", found.clone(), Some(Brush::default())),
             ("widgets", found, None),
-            ("brush", painted, Some(brush)),
+            ("brush", painted.clone(), Some(brush())),
+            ("glass-dark", painted.clone(), Some(brush())),
+            ("glass-light", painted.clone(), Some(brush())),
+            ("glass-small", painted, Some(brush())),
         ]
         .into_iter()
         .enumerate()
         {
             // The brush, in the light theme and at 150 %.
-            let light = view == "brush";
-            let palette = theme(!light);
+            let light = matches!(view, "brush" | "glass-light");
+            // Liquid glass, whose containers are see-through.
+            config.theme.liquid_glass = view.starts_with("glass");
+            let palette = if config.theme.liquid_glass {
+                Theme::from_source(0x001e_88e5, !light, Variant::Monochrome)
+                    .palette
+                    .liquid(!light)
+            } else {
+                theme(!light)
+            };
             let scale = if light { 1.5 } else { 1.0 };
             // Found: the tools compact, at the right, one of them pointed at.
-            config.desktop.tools_compact = !light;
-            config.desktop.tools_x = if light { -1.0 } else { 0.98 };
+            let compact = matches!(view, "found" | "glass-small");
+            config.desktop.tools_compact = compact;
+            config.desktop.tools_x = if compact { 0.98 } else { -1.0 };
             config.desktop.tools_y = 0.3;
             let pointer = if light {
                 (900.0, 500.0)
@@ -617,6 +658,7 @@ fn depth_everywhere() -> Result<()> {
             let tokens = Tokens::for_scale(&config, scale);
             let mut hits = Vec::new();
             gpu.frame_clear(&mut screen.surface, 96.0 * scale, |p| {
+                p.glass = crate::ui::glass(&config, &palette);
                 let mut ui = Ui {
                     motion: &Default::default(),
                     p,

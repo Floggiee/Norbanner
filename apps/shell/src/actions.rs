@@ -206,6 +206,8 @@ pub enum Action {
     PickLiveWallpaper,
     /// Takes the animated wallpaper off.
     StopLiveWallpaper,
+    /// Puts the musical wallpaper on, or takes it off.
+    ToggleMusicWall,
     /// Asks for the folder the wallpaper gallery lists.
     ChooseWallpaperFolder,
     /// Shows or hides the desktop's icons.
@@ -226,6 +228,8 @@ pub enum Action {
 /// What can be done to the desktop's widgets.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Desk {
+    /// Something chosen in the musical wallpaper's panel of colours.
+    Wall(crate::modules::music_wall::Choose),
     /// Starts or ends editing the desktop.
     Edit(bool),
     /// Adds a widget of this kind on this screen (0 = main).
@@ -255,6 +259,8 @@ pub enum Desk {
     SetTiltY(usize, i32),
     SetFont(usize, String),
     TogglePart(usize, String),
+    /// How a widget shows the sound.
+    SetVisual(usize, norbanner_config::Visual, &'static str),
     /// Back to the style's designed size.
     ResetSize(usize),
     /// Puts a widget behind the wallpaper's subject, or back in front.
@@ -263,8 +269,8 @@ pub enum Desk {
     DepthByHand(bool),
     /// A tool of the brush that paints it.
     Pick(Pick),
-    /// Takes a clock's date out of it, to be moved, or puts it back.
-    ToggleDate(usize),
+    /// Puts a clock's hours and minutes apart, or back together.
+    ToggleSplit(usize),
     /// Opens a list of the inspector, scrolled this far.
     OpenList(DeskList, i32),
     CloseList,
@@ -300,4 +306,5 @@ pub enum DeskList {
     Style,
     Font,
     Background,
+    Visual(norbanner_config::Visual),
 }

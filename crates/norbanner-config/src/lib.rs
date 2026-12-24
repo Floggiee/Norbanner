@@ -366,6 +366,16 @@ section!(Notifications {
     enabled: bool = false,
 });
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoverDelay {
+    None,
+    Quick,
+    #[default]
+    Normal,
+    Custom,
+}
+
 section!(BarClock {
     show_icon: bool = true,
     show_date: bool = false,
@@ -440,6 +450,9 @@ section!(
         ]),
         /// Hover opens a preview. Clicking the icon keeps the panel open.
         hover_panels: bool = true,
+        /// Shared by app previews and the screen-edge sliders.
+        hover_delay: HoverDelay = HoverDelay::Normal,
+        custom_hover_delay_ms: u32 = 400,
         status_icons: Vec<Entry> = entries(&[
             // Only the battery: the rest is in the control centre.
             ("lockStatus", false),
@@ -469,6 +482,16 @@ section!(
 );
 
 impl Bar {
+    #[must_use]
+    pub fn hover_duration(&self) -> Duration {
+        Duration::from_millis(match self.hover_delay {
+            HoverDelay::None => 0,
+            HoverDelay::Quick => 100,
+            HoverDelay::Normal => 400,
+            HoverDelay::Custom => u64::from(self.custom_hover_delay_ms),
+        })
+    }
+
     /// Whether the logo's image fills its square (else it shows whole).
     #[must_use]
     pub fn logo_covers(&self) -> bool {
@@ -513,6 +536,10 @@ section!(
         /// (the word being sung stands out), `line` (whole lines slide in)
         /// or `fade` (lines fade into each other).
         lyrics_animation: String = "sweep".into(),
+        /// Where the lyrics are looked up: `auto` (every service at once) or
+        /// only one of them: `lrclib`, `unison`, `betterLyrics`, `netease`,
+        /// `kugou` or `qq`.
+        lyrics_source: String = "auto".into(),
         /// How the playing song looks: `front` (the cover fills the card,
         /// the title over it) or `classic` (a round cover in a progress arc).
         media_style: String = "front".into(),
@@ -646,18 +673,66 @@ section!(
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
+        /// How it shows the sound, for the ones that do (see [`Visual`]):
+        /// how many bars; 0 is as many as fit.
+        bars: u32 = 0,
+        /// Where the low end is, from which it spreads: `right` (left to
+        /// right), `left`, `center` (outwards) or `edges` (inwards); empty
+        /// is the style's own.
+        flow: String = String::new(),
+        /// What the bars grow from: `bottom`, `middle` or `top`.
+        grow: String = "bottom".into(),
+        /// How much it moves: `low`, `normal` or `high`.
+        sense: String = "normal".into(),
+        /// What it brings out: `even`, `bass`, `voice` or `treble`.
+        tone: String = "even".into(),
+        /// A mouth in full `color`, only its `line`, or that line in `neon`.
+        look: String = "color".into(),
+        /// How much of the wallpaper's light and shade a mouth takes: `none`,
+        /// `soft` or `strong`.
+        blend: String = "none".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
-        /// A clock's date apart from it, to be moved on its own.
+        /// Until 0.2.34 a clock had a date, which could be moved apart from
+        /// it. Only read, to turn that date into a widget of its own.
+        #[serde(skip_serializing)]
         date_free: bool = false,
-        /// Where that date is (top-left corner, as a fraction of the
+        /// Where that date was (top-left corner, as a fraction of the
         /// screen); below 0, under the clock.
+        #[serde(skip_serializing)]
         date_x: f32 = -1.0,
+        #[serde(skip_serializing)]
         date_y: f32 = -1.0,
         /// The size of its letters, in logical pixels.
+        #[serde(skip_serializing)]
         date_size: f32 = 22.0,
+        /// A clock's hours and minutes apart, each moved and sized on its
+        /// own.
+        split: bool = false,
+        /// Where the minutes are (top-left corner, as a fraction of the
+        /// screen); below 0, beside the hours.
+        minutes_x: f32 = -1.0,
+        minutes_y: f32 = -1.0,
+        /// Their size in logical pixels; 0, the clock's own.
+        minutes_w: f32 = 0.0,
+        minutes_h: f32 = 0.0,
+        /// While drawn: the whole time (0), only the hours (1) or only the
+        /// minutes (2). Never saved.
+        #[serde(skip)]
+        piece: u8 = 0,
     }
 );
+
+/// The values of `dashboard.lyrics_source`.
+pub const LYRICS_SOURCES: &[&str] = &[
+    "auto",
+    "lrclib",
+    "unison",
+    "betterLyrics",
+    "netease",
+    "kugou",
+    "qq",
+];
 
 /// How hard the shell works for its looks (`appearance.performance`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -776,7 +851,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
     (
         "visualizer",
         &[
-            "bars", "wave", "circle", "fluid", "minimal", "pulse", "material",
+            "bars", "wave", "circle", "fluid", "minimal", "pulse", "mouth", "material",
         ],
     ),
 ];
@@ -784,7 +859,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
 /// Pieces each widget kind can show or hide, and whether each shows by
 /// default.
 pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
-    ("clock", &[("date", true), ("seconds", false)]),
+    ("clock", &[("seconds", false)]),
     (
         "music",
         &[
@@ -797,7 +872,104 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
         ],
     ),
     ("lyrics", &[("title", true)]),
+    ("visualizer", &[("peaks", false), ("eye", true)]),
 ];
+
+/// The pieces a widget of this kind and style can show.
+#[must_use]
+pub fn widget_parts(kind: &str, style: &str) -> &'static [(&'static str, bool)] {
+    if kind == "visualizer" {
+        return match style {
+            "bars" | "circle" => &[("peaks", false)],
+            "mouth" => &[("eye", true)],
+            _ => &[],
+        };
+    }
+    WIDGET_PARTS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[], |(_, parts)| parts)
+}
+
+/// A choice about how a widget shows the sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visual {
+    Bars,
+    Flow,
+    Grow,
+    Sense,
+    Tone,
+    Look,
+    Blend,
+}
+
+impl Visual {
+    /// The ones a widget of this kind and style has.
+    #[must_use]
+    pub fn of(kind: &str, style: &str) -> &'static [Self] {
+        use Visual::{Bars, Blend, Flow, Grow, Look, Sense, Tone};
+        match (kind, style) {
+            ("visualizer", "wave") => &[Flow, Sense, Tone],
+            ("visualizer", "circle" | "minimal") => &[Bars, Flow, Sense, Tone],
+            ("visualizer", "fluid") => &[Flow, Grow, Sense, Tone],
+            ("visualizer", "pulse") => &[Sense, Tone],
+            ("visualizer", "mouth") => &[Look, Blend, Sense],
+            ("visualizer", "material") => &[Bars, Flow, Sense, Tone],
+            ("visualizer", _) => &[Bars, Flow, Grow, Sense, Tone],
+            ("music", "spectrum") => &[Bars, Flow, Sense, Tone],
+            _ => &[],
+        }
+    }
+
+    /// What can be chosen, as it is kept.
+    #[must_use]
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            Self::Bars => &["0", "16", "24", "32", "48", "64", "96", "128"],
+            Self::Flow => &["right", "left", "center", "edges"],
+            Self::Grow => &["bottom", "middle", "top"],
+            Self::Sense => &["low", "normal", "high"],
+            Self::Tone => &["even", "bass", "voice", "treble"],
+            Self::Look => &["color", "line", "neon"],
+            Self::Blend => &["none", "soft", "strong"],
+        }
+    }
+
+    /// Whether `widget` has this choice made.
+    #[must_use]
+    pub fn chosen(self, widget: &Widget, choice: &str) -> bool {
+        match self {
+            Self::Bars => choice == widget.bars.to_string(),
+            Self::Flow => choice == widget.flow(),
+            Self::Grow => choice == widget.grow,
+            Self::Sense => choice == widget.sense,
+            Self::Tone => choice == widget.tone,
+            Self::Look => choice == widget.look,
+            Self::Blend => choice == widget.blend,
+        }
+    }
+
+    pub fn choose(self, widget: &mut Widget, choice: &str) {
+        if !self.choices().contains(&choice) {
+            return;
+        }
+        match self {
+            Self::Bars => widget.bars = choice.parse().unwrap_or(0),
+            Self::Flow => widget.flow = choice.into(),
+            Self::Grow => widget.grow = choice.into(),
+            Self::Sense => widget.sense = choice.into(),
+            Self::Tone => widget.tone = choice.into(),
+            Self::Blend => widget.blend = choice.into(),
+            Self::Look => {
+                widget.look = choice.into();
+                // Only the line: no card behind it either.
+                if choice != "color" {
+                    widget.background = "none".into();
+                }
+            }
+        }
+    }
+}
 
 impl Widget {
     /// Whether it goes behind the wallpaper's subject.
@@ -806,10 +978,49 @@ impl Widget {
         self.depth
     }
 
-    /// Whether its date goes on its own.
+    /// Which way the sound spreads over it: the user's choice, or the
+    /// style's own.
     #[must_use]
-    pub fn free_date(&self) -> bool {
-        self.date_free && self.kind == "clock" && self.shows("date")
+    pub fn flow(&self) -> &str {
+        match (self.flow.as_str(), self.style.as_str()) {
+            ("", "circle" | "wave" | "pulse") => "center",
+            ("", _) => "right",
+            (flow, _) => flow,
+        }
+    }
+
+    /// Whether its hours and minutes go apart.
+    #[must_use]
+    pub fn split_time(&self) -> bool {
+        self.split && self.kind == "clock"
+    }
+
+    /// The date an older version let the user move apart from this clock,
+    /// as a widget of its own where they had put it.
+    fn take_date(&mut self) -> Option<Widget> {
+        let shown = self.parts.is_empty() || self.parts.iter().any(|p| p == "date");
+        let moved = self.date_x >= 0.0 && self.date_y >= 0.0;
+        let apart = std::mem::take(&mut self.date_free) || self.split;
+        let (x, y) = (self.date_x, self.date_y);
+        (self.date_x, self.date_y) = (-1.0, -1.0);
+        if self.kind != "clock" || !(shown && moved && apart) {
+            return None;
+        }
+        let size = self.date_size.clamp(10.0, 160.0);
+        Some(Widget {
+            kind: "date".into(),
+            style: String::new(),
+            x,
+            y,
+            width: (size * 13.0 + 30.0).max(120.0),
+            height: (size * 1.62 + 30.0).max(36.0),
+            background: "none".into(),
+            color: self.color.clone(),
+            font: self.font.clone(),
+            screen: self.screen,
+            layer: self.layer,
+            ..Widget::default()
+        })
     }
 
     /// Whether it shows `part` (its own choice, or the kind's default).
@@ -868,6 +1079,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "orbit") => (180.0, 180.0),
         ("clock", "dots") => (250.0, 110.0),
         ("clock", _) => (230.0, 120.0),
+        ("date", _) => (120.0, 36.0),
         ("music", "wave") => (360.0, 160.0),
         ("music", "vinyl") => (400.0, 170.0),
         ("music", "poster") => (230.0, 320.0),
@@ -890,6 +1102,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("claude", "chart") => (270.0, 220.0),
         ("claude", _) => (270.0, 170.0),
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
+        ("visualizer", "mouth") => (180.0, 120.0),
         ("visualizer", _) => (160.0, 70.0),
         _ => (120.0, 80.0),
     }
@@ -905,6 +1118,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("music", "material") => (420., 220.),
         ("lyrics", "material") => (480., 220.),
         ("clock", "analog") => (240.0, 240.0),
+        ("date", _) => (340.0, 70.0),
         ("clock", "stacked") => (220.0, 300.0),
         ("clock", "flip") => (380.0, 180.0),
         ("clock", "neon") => (360.0, 170.0),
@@ -940,6 +1154,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("claude", _) => (330.0, 180.0),
         ("visualizer", "circle" | "pulse") => (240.0, 240.0),
         ("visualizer", "minimal") => (220.0, 100.0),
+        ("visualizer", "mouth") => (400.0, 340.0),
         ("visualizer", _) => (380.0, 160.0),
         _ => (240.0, 160.0),
     }
@@ -1032,6 +1247,14 @@ section!(
         /// while it runs, always comes first.
         #[serde(skip_serializing_if = "String::is_empty")]
         live_wallpaper: String = String::new(),
+        /// The musical wallpaper: the word being sung over a gradient, in
+        /// place of any other wallpaper but Wallpaper Engine's.
+        music_wallpaper: bool = false,
+        /// Its colours: `song` (the cover's), `theme`, or the user's `own`.
+        music_color: String = "song".into(),
+        /// The user's own, at the left and at the right (`#rrggbb`).
+        music_left: String = String::new(),
+        music_right: String = String::new(),
         /// Arrangements the user saved as themes.
         themes: Vec<DesktopTheme> = Vec::new(),
         /// The widgets of each arrangement of screens (keyed by their sizes,
@@ -1182,6 +1405,7 @@ impl Config {
             );
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        self.bar.custom_hover_delay_ms = self.bar.custom_hover_delay_ms.clamp(10, 2000);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1265,16 +1489,22 @@ impl Config {
                 }),
             }
         }
+        let desktop = &mut self.desktop;
+        for list in std::iter::once(&mut desktop.widgets)
+            .chain(desktop.layouts.values_mut())
+            .chain(desktop.themes.iter_mut().map(|t| &mut t.widgets))
+        {
+            let dates: Vec<Widget> = list.iter_mut().filter_map(Widget::take_date).collect();
+            list.extend(dates);
+        }
         // 0.1.96 had depth as a style of its own, always without a card and
         // white unless given a colour.
-        let desktop = &mut self.desktop;
         for w in desktop
             .widgets
             .iter_mut()
             .chain(desktop.layouts.values_mut().flatten())
             .chain(desktop.themes.iter_mut().flat_map(|t| &mut t.widgets))
         {
-            w.date_size = w.date_size.clamp(10.0, 160.0);
             if w.kind == "clock" && w.style == "depth" {
                 w.style = "huge".into();
                 w.depth = true;
@@ -1294,6 +1524,9 @@ impl Config {
             "beautiful" | "sweep" | "word" | "line" | "fade"
         ) {
             self.dashboard.lyrics_animation = "sweep".into();
+        }
+        if !LYRICS_SOURCES.contains(&self.dashboard.lyrics_source.as_str()) {
+            self.dashboard.lyrics_source = "auto".into();
         }
         if !matches!(self.osd.position.as_str(), "top" | "center" | "bottom") {
             self.osd.position = "center".into();
@@ -1332,6 +1565,21 @@ impl Config {
             }
             if !matches!(w.background.as_str(), "glass" | "liquid" | "solid" | "none") {
                 w.background = "glass".into();
+            }
+            w.bars = w.bars.min(256);
+            if !Visual::Flow.choices().contains(&w.flow.as_str()) {
+                w.flow.clear();
+            }
+            for (value, choices, own) in [
+                (&mut w.grow, Visual::Grow.choices(), "bottom"),
+                (&mut w.sense, Visual::Sense.choices(), "normal"),
+                (&mut w.tone, Visual::Tone.choices(), "even"),
+                (&mut w.look, Visual::Look.choices(), "color"),
+                (&mut w.blend, Visual::Blend.choices(), "none"),
+            ] {
+                if !choices.contains(&value.as_str()) {
+                    *value = own.into();
+                }
             }
             let (min_w, min_h) = widget_min_size(&w.kind, &w.style);
             w.width = w.width.clamp(min_w, 2000.0);
@@ -1517,6 +1765,50 @@ mod tests {
     }
 
     #[test]
+    fn every_clock_style_splits_and_none_has_a_date() {
+        for (_, styles) in WIDGET_STYLES.iter().filter(|(kind, _)| *kind == "clock") {
+            for style in *styles {
+                let clock = Widget {
+                    kind: "clock".into(),
+                    style: (*style).into(),
+                    split: true,
+                    piece: 2,
+                    ..Widget::default()
+                };
+                assert!(clock.split_time() && !clock.shows("date"), "{style}");
+                // Which piece is being drawn is never saved.
+                let saved = serde_json::to_string(&clock).unwrap_or_default();
+                assert!(!saved.contains("piece") && saved.contains("\"split\":true"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_date_moved_apart_from_its_clock_becomes_a_widget() -> Result<(), serde_json::Error> {
+        let mut config: Config = serde_json::from_str(
+            r#"{"desktop":{"widgets":[
+                {"kind":"clock","dateFree":true,"dateX":0.4,"dateY":0.6,"dateSize":40,"font":"Impact"},
+                {"kind":"clock","dateFree":true},
+                {"kind":"clock","dateFree":true,"dateX":0.4,"dateY":0.6,"parts":["seconds"]},
+                {"kind":"clock"}]}}"#,
+        )?;
+        config = config.sanitized();
+        let kinds = |c: &Config| -> Vec<String> {
+            c.desktop.widgets.iter().map(|w| w.kind.clone()).collect()
+        };
+        assert_eq!(kinds(&config), ["clock", "clock", "clock", "clock", "date"]);
+        let date = &config.desktop.widgets[4];
+        assert_eq!((date.x, date.y, date.font.as_str()), (0.4, 0.6, "Impact"));
+        // Once: neither here nor from what is saved.
+        config = config.sanitized();
+        assert_eq!(kinds(&config).len(), 5);
+        let mut again: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+        again = again.sanitized();
+        assert_eq!(kinds(&again).len(), 5);
+        Ok(())
+    }
+
+    #[test]
     fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
         let mut config = Config::default();
         assert_eq!(config.launcher.win_numbers, "apps");
@@ -1620,6 +1912,26 @@ mod tests {
     }
 
     #[test]
+    fn hover_presets_keep_the_custom_delay() -> serde_json::Result<()> {
+        let mut config: Config = serde_json::from_str(r#"{"bar":{"customHoverDelayMs":250}}"#)?;
+        assert_eq!(config.bar.hover_duration(), Duration::from_millis(400));
+        for (preset, ms) in [
+            (HoverDelay::Quick, 100),
+            (HoverDelay::None, 0),
+            (HoverDelay::Custom, 250),
+        ] {
+            config.bar.hover_delay = preset;
+            assert_eq!(config.bar.hover_duration(), Duration::from_millis(ms));
+        }
+        config.bar.custom_hover_delay_ms = 9000;
+        assert_eq!(
+            config.sanitized().bar.hover_duration(),
+            Duration::from_secs(2)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn hover_and_weather_preferences_are_independent() -> Result<(), serde_json::Error> {
         let defaults: Config = serde_json::from_str("{}")?;
         assert!(defaults.bar.hover_panels && defaults.appearance.weather_animations);
@@ -1630,6 +1942,31 @@ mod tests {
         assert_eq!(cfg.bar.show_on_hover, defaults.bar.show_on_hover);
         assert_eq!(cfg.appearance.anim_scale, defaults.appearance.anim_scale);
         Ok(())
+    }
+
+    #[test]
+    fn visual_choices_are_kept() {
+        for (kind, styles) in WIDGET_STYLES {
+            for style in *styles {
+                for visual in Visual::of(kind, style) {
+                    let mut w = Widget {
+                        kind: (*kind).into(),
+                        style: (*style).into(),
+                        ..Widget::default()
+                    };
+                    let made = |w: &Widget| {
+                        let all = visual.choices().iter();
+                        all.filter(|c| visual.chosen(w, c)).count()
+                    };
+                    assert_eq!(made(&w), 1, "{kind}/{style}: {visual:?}");
+                    for choice in visual.choices() {
+                        visual.choose(&mut w, choice);
+                        assert!(visual.chosen(&w, choice));
+                        assert_eq!(made(&w), 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1907,6 +2244,7 @@ mod tests {
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
+        config.dashboard.lyrics_source = "nowhere".into();
         config.appearance.neon_speed = 99.0;
         config.appearance.neon_width = 0.0;
         config.appearance.neon_height = 99.0;
@@ -1921,6 +2259,7 @@ mod tests {
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");
+        assert_eq!(config.dashboard.lyrics_source, "auto");
         assert_eq!(config.appearance.neon_speed, 4.0);
         assert_eq!(config.appearance.neon_width, 0.25);
         assert_eq!(config.appearance.neon_height, 4.0);
