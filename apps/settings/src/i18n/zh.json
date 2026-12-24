@@ -138,7 +138,7 @@
   "keyboardLanguage": "键盘语言",
   "keyboardLanguageHint": "安装两种或更多布局时显示在栏中。点击即可切换语言；Win+空格会使用它，而不是 Windows 的切换器。",
   "hoverDelay": "悬停延迟",
-  "hoverDelayHint": "悬停多久后显示窗口预览或屏幕边缘的滑块。两台显示器交界处至少等待 0.28 秒。",
+  "hoverDelayHint": "悬停打开面板前的等待时间，适用于仪表板、状态图标、系统托盘、个人资料、文件夹和窗口预览。两台显示器交界处的滑块至少等待 0.28 秒。",
   "hoverPanels": "悬停时打开面板",
   "hoverPanelsHint": "适用于状态图标、系统托盘和个人头像。关闭后仅在点击时打开。",
   "weatherAnimations": "启用天气图标动画",

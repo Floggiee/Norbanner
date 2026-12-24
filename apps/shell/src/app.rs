@@ -1018,7 +1018,7 @@ fn hover_panel(dismissed: &mut bool, over_button: bool, over_panel: bool, busy: 
     !busy && !*dismissed && (over_button || over_panel)
 }
 
-/// The edge and app previews share one timer. Re-arm for the earliest pending hover.
+/// All monitors and panels share one timer. Wake for the earliest pending hover.
 fn hover_ready(delay: Duration, elapsed: Duration, next: &mut Option<Duration>) -> bool {
     let remaining = delay.saturating_sub(elapsed);
     if remaining.is_zero() {
@@ -1026,6 +1026,40 @@ fn hover_ready(delay: Duration, elapsed: Duration, next: &mut Option<Duration>) 
     }
     *next = Some(next.map_or(remaining, |old| old.min(remaining)));
     false
+}
+
+/// Delay only a new opening. Leaving the trigger cancels the wait.
+fn hover_open(
+    want: bool,
+    open: bool,
+    since: &mut Option<Instant>,
+    now: Instant,
+    delay: Duration,
+    next: &mut Option<Duration>,
+) -> bool {
+    let start = since.take().unwrap_or(now);
+    if want && !open && !hover_ready(delay, now.duration_since(start), next) {
+        *since = Some(start);
+        return false;
+    }
+    want
+}
+
+/// Moving to another button starts a fresh wait, even without crossing a gap.
+fn hover_target<T: Copy + Eq>(
+    target: Option<T>,
+    open: bool,
+    pending: &mut Option<(T, Instant)>,
+    now: Instant,
+    delay: Duration,
+    next: &mut Option<Duration>,
+) -> Option<T> {
+    let previous = pending.take();
+    let target = target?;
+    let mut since = previous.filter(|(id, _)| *id == target).map(|(_, at)| at);
+    let ready = hover_open(true, open, &mut since, now, delay, next);
+    *pending = since.map(|at| (target, at));
+    ready.then_some(target)
 }
 
 /// Dismissal belongs to one button, so moving straight to a neighbour
@@ -5869,8 +5903,8 @@ impl App {
                     let screen = &mut self.screens[i];
                     screen.bar_state.folder_open = Some(k);
                     screen.dirty = true;
-                    // Opened below, unless another panel is in its place.
-                    if k != bar::MORE {
+                    // A click bypasses the hover delay, including for the overflow strip.
+                    if k != bar::MORE || !screen.strip_blocked() {
                         screen.folder.set(true, scale, Instant::now());
                     }
                     self.hover(Instant::now());
@@ -7927,6 +7961,13 @@ impl App {
             let bar_edge = Edge::from(config.bar.side);
             let p = screen.placements;
             if screen.is_fullscreen {
+                screen.dashboard_dwell = None;
+                screen.osd_dwell = None;
+                screen.status_dwell = None;
+                screen.tray_dwell = None;
+                screen.session_dwell = None;
+                screen.folder_dwell = None;
+                screen.preview_dwell = None;
                 continue;
             }
             // Dashboard: the edge it opens from, the hover notch, and the drawer itself.
@@ -7989,6 +8030,14 @@ impl App {
                                     && x > open.right().min(w - 3.0) - shown
                             }
                         }));
+                let inside = hover_open(
+                    inside,
+                    screen.dashboard.wanted,
+                    &mut screen.dashboard_dwell,
+                    now,
+                    delay,
+                    &mut next_dwell,
+                );
                 if screen.dashboard_pinned {
                     if inside {
                         screen.dashboard_pinned = false;
@@ -8012,6 +8061,8 @@ impl App {
                     }
                     screen.dirty = true;
                 }
+            } else {
+                screen.dashboard_dwell = None;
             }
             // OSD: its screen edge, hover notch, drawer or recent volume change.
             if config.osd.enabled {
@@ -8046,13 +8097,15 @@ impl App {
                 if hovered && !screen.osd.wanted && mouse_button_held() {
                     hovered = false;
                 }
-                if hovered && !screen.osd.wanted {
-                    let since = *screen.osd_dwell.get_or_insert(now);
-                    let edge_delay = if shared { delay.max(EDGE_DWELL) } else { delay };
-                    hovered = hover_ready(edge_delay, now.duration_since(since), &mut next_dwell);
-                } else {
-                    screen.osd_dwell = None;
-                }
+                let edge_delay = if shared { delay.max(EDGE_DWELL) } else { delay };
+                hovered = hover_open(
+                    hovered,
+                    screen.osd.wanted,
+                    &mut screen.osd_dwell,
+                    now,
+                    edge_delay,
+                    &mut next_dwell,
+                );
                 let timed = screen.osd_state.until.is_some_and(|until| now < until);
                 let dragging = screen.drag.is_some() && !screen.mixer_from_bar && screen.osd.wanted;
                 let want = hovered || timed || dragging;
@@ -8064,6 +8117,8 @@ impl App {
                     screen.mixer.set(false, scale, now);
                     screen.dirty = true;
                 }
+            } else {
+                screen.osd_dwell = None;
             }
             // Update bubble: out while a newer version waits.
             let want = self.state.update.is_some();
@@ -8156,6 +8211,14 @@ impl App {
                 reached,
                 &mut screen.status_dismissed,
             );
+            let next = hover_target(
+                next,
+                previous.is_some(),
+                &mut screen.status_dwell,
+                now,
+                delay,
+                &mut next_dwell,
+            );
             if previous != next {
                 if let Some(panel) = previous {
                     if spot.is_some() || busy {
@@ -8213,6 +8276,14 @@ impl App {
                     || over_bubble)
                     && !panel_open
                     && !carrying;
+                let want = hover_open(
+                    want,
+                    screen.tray.wanted,
+                    &mut screen.tray_dwell,
+                    now,
+                    delay,
+                    &mut next_dwell,
+                );
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
                     screen.dirty = true;
@@ -8250,11 +8321,21 @@ impl App {
                     over_bubble || held,
                     busy,
                 );
+                let want = hover_open(
+                    want,
+                    screen.session.wanted,
+                    &mut screen.session_dwell,
+                    now,
+                    delay,
+                    &mut next_dwell,
+                );
                 if want != screen.session.wanted {
                     wanted_session |= want;
                     screen.session.set(want, scale, now);
                     screen.dirty = true;
                 }
+            } else {
+                screen.session_dwell = None;
             }
             // The panels a click opens beside the bar: nothing covers them.
             let panel_open = screen.wifi.wanted
@@ -8371,7 +8452,16 @@ impl App {
                     && screen.folder.wanted
                     && free_for(BarSpot::Folder)
                     && bubble_reached(pointer, reach, anchor, bar_edge);
-                if let Some((_, k)) = tile
+                let tile = hover_target(
+                    tile.map(|(_, k)| k)
+                        .filter(|_| !panel_open && !screen.launcher.wanted),
+                    screen.folder.wanted || carrying,
+                    &mut screen.folder_dwell,
+                    now,
+                    delay,
+                    &mut next_dwell,
+                );
+                if let Some(k) = tile
                     && screen.bar_state.folder_open != Some(k)
                 {
                     screen.bar_state.folder_open = Some(k);
@@ -8864,6 +8954,53 @@ mod tests {
         assert!(!hover_ready(ms(400), ms(10), &mut next));
         assert_eq!(next, Some(ms(50)));
         assert!(hover_ready(ms(400), ms(401), &mut next));
+    }
+
+    #[test]
+    fn a_new_hover_target_gets_its_own_delay() {
+        use StatusPanel::{Audio, Wifi};
+        let start = Instant::now();
+        let delay = Duration::from_millis(400);
+        let mut pending = None;
+        let mut check = |target, open, ms| {
+            hover_target(
+                target,
+                open,
+                &mut pending,
+                start + Duration::from_millis(ms),
+                delay,
+                &mut None,
+            )
+        };
+        assert_eq!(check(Some(Audio), false, 0), None);
+        assert_eq!(check(Some(Wifi), false, 350), None);
+        assert_eq!(check(Some(Wifi), false, 400), None);
+        assert_eq!(check(Some(Wifi), false, 750), Some(Wifi));
+        assert_eq!(check(Some(Audio), true, 751), Some(Audio));
+        assert_eq!(check(None, true, 752), None);
+    }
+
+    #[test]
+    fn leaving_cancels_the_wait_and_a_click_bypasses_it() {
+        let start = Instant::now();
+        let delay = Duration::from_millis(100);
+        let mut pending = None;
+        let mut check = |want, open, ms| {
+            hover_open(
+                want,
+                open,
+                &mut pending,
+                start + Duration::from_millis(ms),
+                delay,
+                &mut None,
+            )
+        };
+        assert!(!check(true, false, 0));
+        assert!(!check(false, false, 90));
+        assert!(!check(true, false, 110));
+        assert!(check(true, true, 120));
+        assert!(!check(false, true, 121));
+        assert!(pending.is_none());
     }
 
     #[test]
