@@ -94,6 +94,8 @@ pub enum Event {
         files: Vec<std::path::PathBuf>,
     },
     WindowsChanged,
+    /// The order of the windows on the screen changed.
+    Reordered,
     TaskbarCreated,
     /// Time to see whether the graphics card is still there.
     CheckGpu,
@@ -114,7 +116,11 @@ pub fn push(event: Event) {
         {
             q.pop_back();
         }
-        if matches!(event, Event::WindowsChanged | Event::Foreground) && q.contains(&event) {
+        if matches!(
+            event,
+            Event::WindowsChanged | Event::Foreground | Event::Reordered
+        ) && q.contains(&event)
+        {
             return;
         }
         q.push_back(event);

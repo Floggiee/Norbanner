@@ -629,11 +629,14 @@ impl App {
     }
 
     /// Puts each layer back right in front of Windows' desktop.
-    pub(super) fn keep_desks_low(&self) {
+    /// Whether any had to move.
+    pub(super) fn keep_desks_low(&self) -> bool {
         let ids = self.desk_ids();
+        let mut moved = false;
         for desk in &self.desks {
-            desk.keep_low(&ids);
+            moved |= desk.keep_low(&ids);
         }
+        moved
     }
 
     /// Which screen number (0 = main, then left to right) a layer shows,

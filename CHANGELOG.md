@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.38]
+
+### English
+
+- **The bar only where you want it**: on every screen, only the main one, or the ones you choose. By [@KilzaNiko](https://github.com/KilzaNiko).
+- **Asks before shutting down or restarting**, in Norbanner's own look. It can be turned off in Settings. By [@KilzaNiko](https://github.com/KilzaNiko).
+- **The volume icon can open the mixer** instead of muting, and **the bar's text on the bare desktop** can be yours instead of "Norbanner". By [@KilzaNiko](https://github.com/KilzaNiko).
+- **Turn the Windows taskbar off completely**: a new switch under *Replace the taskbar*. Nothing of it can show or be clicked until Norbanner exits, and it needs no administrator. Without the switch, it is also hidden again the moment Windows brings it up, instead of up to a second later.
+- Fixed: after changing virtual desktop, Win+D could leave the desktop without its icons and widgets.
+- Going back to a full-screen game, Norbanner lets go of the pointer at once, and no longer borrows the game's input to open the launcher: the pointer could stay on screen.
+
+### Español
+
+- **La barra solo donde la quieras**: en todas las pantallas, solo en la principal o en las que elijas. Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **Pregunta antes de apagar o reiniciar**, con el estilo de Norbanner. Se puede quitar en Ajustes. Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **El icono de volumen puede abrir el mezclador** en vez de silenciar, y **el texto de la barra con el escritorio vacío** puede ser el tuyo en lugar de «Norbanner». Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **Desactiva por completo la barra de Windows**: un interruptor nuevo bajo *Reemplazar la barra de tareas*. No se puede ver ni tocar hasta cerrar Norbanner, y no necesita administrador. Sin el interruptor, también se oculta de nuevo en cuanto Windows la saca, y no hasta un segundo después.
+- Arreglado: después de cambiar de escritorio virtual, Win+D podía dejar el escritorio sin sus iconos ni widgets.
+- Al volver a un juego en pantalla completa, Norbanner suelta el puntero al instante y ya no toma prestada la entrada del juego para abrir el lanzador: el puntero podía quedarse en pantalla.
+
 ## [0.2.37]
 
 ### English

@@ -53,14 +53,15 @@ use windows::{
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
-                EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
-                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-                EVENT_SYSTEM_MOVESIZEEND, GetCursorPos, GetForegroundWindow,
-                GetWindowThreadProcessId, KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW,
-                RegisterWindowMessageW, SW_SHOWNORMAL, SetForegroundWindow, SetTimer,
-                WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA,
-                WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE,
+                EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
+                GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetWindowThreadProcessId,
+                KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+                SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE,
+                WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
+                WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -356,7 +357,23 @@ unsafe extern "system" fn win_event(
     _thread: u32,
     _time: u32,
 ) {
+    // The order of the windows changed (told of the desktop window that
+    // holds them all): Win+D may have put Windows' desktop over ours, with no
+    // other window opening, closing or coming to the front.
+    if event == EVENT_OBJECT_REORDER {
+        // SAFETY: Plain query.
+        if hwnd == unsafe { GetDesktopWindow() } {
+            events::push(Event::Reordered);
+        }
+        return;
+    }
     if object != OBJID_WINDOW.0 || child != 0 || hwnd.is_invalid() {
+        return;
+    }
+    if matches!(event, EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE) {
+        taskbar::repair_if_shown(hwnd);
+    }
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
         return;
     }
     // An administrator prompt left in the taskbar Norbanner hides.
@@ -565,15 +582,28 @@ pub(crate) fn take_focus(hwnd: HWND) {
         let front = GetForegroundWindow();
         let front_thread = GetWindowThreadProcessId(front, None);
         let me = GetCurrentThreadId();
+        let ask = || {
+            let _ = SetForegroundWindow(hwnd);
+            if GetForegroundWindow() != hwnd {
+                // Refused (the bare desktop in front does it): asked again as
+                // the program behind the last input.
+                shell_launcher::claim_input();
+                let _ = SetForegroundWindow(hwnd);
+            }
+        };
+        // A game's input is not borrowed unless there is no other way:
+        // sharing it mixes its hidden pointer with ours, and the pointer
+        // could stay on screen when going back to it.
+        let game = full_screen_app();
+        if game {
+            ask();
+        }
         let attached = front_thread != 0
             && front_thread != me
+            && GetForegroundWindow() != hwnd
             && AttachThreadInput(me, front_thread, true).as_bool();
-        let _ = SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
-            // Refused (the bare desktop in front does it): asked again as the
-            // program behind the last input.
-            shell_launcher::claim_input();
-            let _ = SetForegroundWindow(hwnd);
+            ask();
         }
         // Refused again, the focus would be lost at once, and what was just
         // opened would close with it.
@@ -1216,6 +1246,8 @@ pub struct App {
     sampler: Sampler,
     hooks: Hooks,
     win_hooks: Vec<HWINEVENTHOOK>,
+    /// Where Explorer moves its windows (see `watch_taskbar`).
+    taskbar_hook: Option<HWINEVENTHOOK>,
     work_tx: Sender<Work>,
     work_rx: Receiver<Work>,
     brightness_tx: Option<Sender<(isize, Option<f32>)>>,
@@ -1453,6 +1485,7 @@ impl App {
             sampler: Sampler::default(),
             hooks: Hooks::new(control),
             win_hooks: Vec::new(),
+            taskbar_hook: None,
             work_tx,
             work_rx,
             brightness_tx: None,
@@ -1514,6 +1547,7 @@ impl App {
         hotkeys::set_volume_keys(app.config.osd.enabled && app.audio.is_some());
         hotkeys::set_number_desktops(app.config.launcher.win_numbers == "desktops");
         app.update_language_key();
+        taskbar::set_off(app.config.general.taskbar_off);
         if app.config.general.replace_taskbar {
             taskbar::take_over();
             app.tray_host = crate::tray_host::TrayHost::start();
@@ -1556,6 +1590,7 @@ impl App {
             // Dragged somewhere, maybe another monitor.
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
+            (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER),
         ];
         let _ = (EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW);
         for (min, max) in ranges {
@@ -1576,6 +1611,35 @@ impl App {
                 self.win_hooks.push(hook);
             }
         }
+        self.watch_taskbar();
+    }
+
+    /// Listens to where Explorer moves its windows, to hide its taskbar again
+    /// the moment it slides in. Only Explorer's: every program's would be a
+    /// call for each step of each window. Again when Explorer restarts.
+    fn watch_taskbar(&mut self) {
+        if let Some(old) = self.taskbar_hook.take() {
+            // SAFETY: Removes the hook set below.
+            unsafe {
+                let _ = UnhookWinEvent(old);
+            }
+        }
+        let Some(explorer) = taskbar::explorer_pid() else {
+            return;
+        };
+        // SAFETY: As in `install_win_events`; removed in Drop.
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(win_event),
+                explorer,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        self.taskbar_hook = (!hook.is_invalid()).then_some(hook);
     }
 
     fn start_workers(&mut self) {
@@ -2623,6 +2687,7 @@ impl App {
         hotkeys::set_volume_keys(self.config.osd.enabled && self.audio.is_some());
         hotkeys::set_number_desktops(self.config.launcher.win_numbers == "desktops");
         self.update_language_key();
+        taskbar::set_off(self.config.general.taskbar_off);
         if self.config.general.replace_taskbar {
             taskbar::take_over();
             if self.tray_host.is_none() {
@@ -6707,6 +6772,11 @@ impl App {
                 self.keep_desks_low();
                 self.look_for_cover();
             }
+            Event::Reordered => {
+                if self.keep_desks_low() {
+                    self.look_for_cover();
+                }
+            }
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
                 // SAFETY: Timer on our own window.
@@ -6720,6 +6790,7 @@ impl App {
                 self.reserve_space_with(true);
             }
             Event::TaskbarCreated => {
+                self.watch_taskbar();
                 if self.config.general.replace_taskbar {
                     taskbar::take_over();
                 }
@@ -6762,7 +6833,14 @@ impl App {
         if self.state.confirm_power.is_some() {
             if vk == VK_ESCAPE.0 {
                 self.perform(Action::CancelPower);
-            } else if vk == VK_RETURN.0 {
+            } else if vk == VK_RETURN.0
+                // Not the same press that asked for it (from the launcher),
+                // repeating while it is held.
+                && self
+                    .state
+                    .confirm_power
+                    .is_some_and(|c| c.at.elapsed() > Duration::from_millis(700))
+            {
                 self.perform(Action::ConfirmPower);
             }
             return;
@@ -7522,6 +7600,8 @@ impl App {
             self.perform(Action::DismissUpdate);
         }
         self.repair_screens();
+        // In case Windows changed their order without a word.
+        self.keep_desks_low();
         // Cheap (one monitor query each): a dropped reservation is put
         // back within a second, before maximized windows stay under the bar.
         self.repair_reservation();
@@ -8332,7 +8412,7 @@ fn is_windows_arrow(vk: u16, win: bool) -> bool {
 
 impl Drop for App {
     fn drop(&mut self) {
-        for hook in self.win_hooks.drain(..) {
+        for hook in self.win_hooks.drain(..).chain(self.taskbar_hook.take()) {
             // SAFETY: Removes hooks installed in `install_win_events`.
             unsafe {
                 let _ = UnhookWinEvent(hook);

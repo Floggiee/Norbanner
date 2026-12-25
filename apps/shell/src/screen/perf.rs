@@ -620,7 +620,14 @@ fn visualizer_cost() -> Result<()> {
                         now: Instant::now(),
                         layer: palette.surface_container,
                     };
-                    widgets::draw_moving(&mut ui, bounds, &all, &which, palettes);
+                    widgets::draw_moving(
+                        &mut ui,
+                        bounds,
+                        &all,
+                        &which,
+                        palettes,
+                        widgets::DeskView::default(),
+                    );
                 });
             });
         }

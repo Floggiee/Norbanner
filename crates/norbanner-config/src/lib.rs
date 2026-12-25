@@ -249,6 +249,9 @@ section!(General {
     language: Language = Language::System,
     /// Hide the Windows taskbar while the shell runs.
     replace_taskbar: bool = true,
+    /// Nothing of the Windows taskbar can show or take the mouse, even if
+    /// Windows brings it up (with the taskbar replaced).
+    taskbar_off: bool = false,
     /// Windows' Start menu never shows while the shell runs (with its own
     /// launcher on and the taskbar replaced).
     hide_start: bool = true,

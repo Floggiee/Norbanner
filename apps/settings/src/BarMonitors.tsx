@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listMonitors, type Config, type MonitorInfo, type Patch } from "./config";
 import type { Texts } from "./i18n";
+import { screenOrder } from "./monitors";
 
 interface Props {
   t: Texts;
@@ -61,7 +62,7 @@ export function BarMonitorList({ t, config, change }: Props) {
         <p className="row-hint">{t.barMonitorsNone}</p>
       ) : (
         <ul className="monitor-list">
-          {monitors.map((monitor) => (
+          {screenOrder(monitors, (m) => ({ position: m, size: m })).map((monitor, number) => (
             <li key={monitor.id} className="monitor-item">
               <label className="monitor-check">
                 <input
@@ -70,11 +71,11 @@ export function BarMonitorList({ t, config, change }: Props) {
                   onChange={(event) => toggle(monitor.id, event.target.checked)}
                 />
                 <span className="monitor-name">
-                  {monitor.name}
+                  {t.screenNumber.replace("{number}", String(number + 1))}
                   {monitor.primary ? ` (${t.barMonitorsPrimaryTag})` : ""}
                 </span>
               </label>
-              <span className="monitor-detail">
+              <span className="monitor-detail" title={monitor.name}>
                 {monitor.width} × {monitor.height}
                 {Math.abs(monitor.scale - 1) > 0.001
                   ? ` · ${Math.round(monitor.scale * 100)} %`

@@ -650,6 +650,13 @@ impl Screen {
             now,
         );
         if fullscreen {
+            // The pointer is the game's from now on, not once the frame has
+            // folded away: over a window of ours it would keep our arrow,
+            // which a game that hides the pointer never takes off again.
+            self.pressed = None;
+            self.drag = None;
+            self.update_transparency(None);
+            self.set_activatable(false);
             self.dashboard.set(false, anim_scale, now);
             self.launcher.set(false, anim_scale, now);
             self.session.set(false, anim_scale, now);
@@ -732,8 +739,11 @@ impl Screen {
 
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
-        // The intro or the Game Over covers the whole screen.
-        self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
+        // The intro or the Game Over covers the whole screen. Under a
+        // full-screen app nothing is the shell's.
+        self.covered
+            || !self.is_fullscreen
+                && (self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y)))
     }
 
     /// Lets the mouse through everywhere except where the shell is.

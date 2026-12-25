@@ -525,6 +525,7 @@ export function App() {
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
     { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },
     { section: "bar", label: t.replaceTaskbar, target: "bar-position", keywords: "taskbar barra tareas windows" },
+    { section: "bar", label: t.taskbarOff, hint: t.taskbarOffHint, target: "bar-position", keywords: "taskbar off disable hide barra tareas windows desactivar quitar ocultar doble" },
     { section: "bar", label: t.hideStart, hint: t.hideStartHint, target: "bar-position", keywords: "start menu windows key ctrl esc menu inicio tecla desactivar activar" },
     { section: "bar", label: t.reserveSpace, target: "bar-position", keywords: "reserve reserve space area trabajo" },
     { section: "sound", label: t.audio, target: "audio", keywords: "audio sound sonido volumen brillo" },
@@ -937,6 +938,10 @@ export function App() {
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}
             onChange={(replaceTaskbar) => change({ general: { replaceTaskbar } })} />
         </Row>
+        <SubRow open={config.general.replaceTaskbar} label={t.taskbarOff} hint={t.taskbarOffHint}>
+          <Toggle label={t.taskbarOff} checked={config.general.taskbarOff ?? false}
+            onChange={(taskbarOff) => change({ general: { taskbarOff } })} />
+        </SubRow>
         <SubRow open={config.general.replaceTaskbar && config.launcher.enabled} label={t.hideStart} hint={t.hideStartHint}>
           <Toggle label={t.hideStart} checked={config.general.hideStart ?? true}
             onChange={(hideStart) => change({ general: { hideStart } })} />

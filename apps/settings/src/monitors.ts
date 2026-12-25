@@ -5,13 +5,20 @@ import type { Config } from "./config";
 export interface Screen { number: number; width: number; height: number }
 interface Monitor { size: { width: number; height: number }; position: { x: number; y: number } }
 
-/** The screens with the numbers the shell gives them: 0 is the main one (it
- * has the point 0,0), then from left to right. */
-export function numbered(monitors: Monitor[]): Screen[] {
+/** In the order the shell numbers them: the main one first (it has the point
+ * 0,0), then from left to right. */
+export function screenOrder<T>(screens: T[], place: (screen: T) => Monitor): T[] {
   const other = ({ position: { x, y }, size }: Monitor) => Number(!(x <= 0 && y <= 0 && x + size.width > 0 && y + size.height > 0));
-  return [...monitors]
-    .sort((a, b) => other(a) - other(b) || a.position.x - b.position.x || a.position.y - b.position.y)
-    .map(({ size }, number) => ({ number, ...size }));
+  return [...screens].sort((one, two) => {
+    const [a, b] = [place(one), place(two)];
+    return other(a) - other(b) || a.position.x - b.position.x || a.position.y - b.position.y;
+  });
+}
+
+/** The screens with the numbers the shell gives them. */
+export function numbered(monitors: Monitor[]): Screen[] {
+  return screenOrder(monitors, (monitor) => monitor)
+    .map(({ size }, number) => ({ number, width: size.width, height: size.height }));
 }
 
 /** The screens connected now; looked at again when the window is back in front. */

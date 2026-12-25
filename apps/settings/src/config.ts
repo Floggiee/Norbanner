@@ -79,6 +79,8 @@ export interface Config {
   general: {
     language: Language;
     replaceTaskbar: boolean;
+    /** Nothing of the Windows taskbar can show, even if Windows brings it up. */
+    taskbarOff?: boolean;
     hideStart?: boolean;
     reserveSpace: boolean;
     checkUpdates: boolean;
