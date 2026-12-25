@@ -151,6 +151,12 @@ fn forget_oldest(folder: &Path) {
     }
 }
 
+/// The name the user's choice for a picture is kept by, if there is one.
+pub fn choice_name(key: Key) -> Option<String> {
+    let path = file(&folder("APPDATA"), key, "json")?;
+    Some(path.file_stem()?.to_str()?.to_string())
+}
+
 pub fn choice(key: Key) -> Choice {
     file(&folder("APPDATA"), key, "json")
         .and_then(|path| fs::read(path).ok())

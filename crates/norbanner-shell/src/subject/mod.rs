@@ -60,6 +60,15 @@ pub fn choice(image: &IconImage) -> Choice {
     }
 }
 
+/// The name (with no extension) of the file that choice is in, if the user
+/// made one.
+#[must_use]
+pub fn choice_name(image: &IconImage) -> Option<String> {
+    whole(image)
+        .then(|| kept::choice_name(Key::of(&Guide::of(image))))
+        .flatten()
+}
+
 /// Keeps it for the next time `image` is the wallpaper.
 pub fn keep_choice(image: &IconImage, choice: &Choice) -> std::io::Result<()> {
     if whole(image) {

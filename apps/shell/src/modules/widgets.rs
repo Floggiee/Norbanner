@@ -281,7 +281,12 @@ pub fn draw(
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
     let safe = safe_area(ui.config, ui.t, bounds);
-    if let Some(brush) = &ui.state.brush {
+    if let Some(brush) = ui
+        .state
+        .brush
+        .as_ref()
+        .filter(|_| ui.state.own_wall.is_none())
+    {
         super::depth::draw(ui, bounds, safe, brush);
         return placed;
     }
@@ -291,7 +296,7 @@ pub fn draw(
     let music = crate::ui::music_wall(ui.config, ui.state);
     if music {
         super::music_wall::draw(ui, bounds);
-    } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+    } else if crate::ui::paints_wallpaper(ui.config, ui.state) && !ui.state.live {
         wallpaper(ui, bounds);
     }
     // The wallpaper's subject covers the widgets in depth, and nothing else:
@@ -678,7 +683,7 @@ pub fn draw_moving(
             ui.p.clip(reach);
             super::music_wall::draw(ui, bounds);
             ui.p.unclip();
-        } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+        } else if crate::ui::paints_wallpaper(ui.config, ui.state) && !ui.state.live {
             ui.p.clip(reach);
             wallpaper(ui, bounds);
             ui.p.unclip();

@@ -316,6 +316,9 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// While a screen with a wallpaper of its own is drawn, with that one in
+    /// place of the shared one here: whether it moves.
+    pub own_wall: Option<bool>,
     /// The one it took the place of, while it fades in over it.
     pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
     /// What stands out in that wallpaper, for the widgets in depth, with the

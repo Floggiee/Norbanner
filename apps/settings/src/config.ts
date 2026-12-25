@@ -72,6 +72,7 @@ export interface Config {
   general: {
     language: Language;
     replaceTaskbar: boolean;
+    hideStart?: boolean;
     reserveSpace: boolean;
     checkUpdates: boolean;
     autoUpdate: boolean;
@@ -164,6 +165,10 @@ export interface Config {
     icons?: boolean;
     /** The GIF or video that plays as the wallpaper; empty for none. */
     liveWallpaper?: string;
+    /** What each screen has of its own, by its number ("1", "2"…). */
+    screens?: Record<string, { wallpaper: string }>;
+    /** What does not fit on the main screen goes to the others. */
+    spread?: boolean;
     /** The word being sung over a gradient, in place of the wallpaper. */
     musicWallpaper?: boolean;
     /** Its colours: `song`, `theme` or `own`. */
@@ -206,6 +211,8 @@ export const pickLogo = (filter: string) => invoke<string | null>("pick_logo", {
  * plays those; Windows shows the others). */
 export const pickWallpaper = (filter: string) => invoke<{ path: string; moves: boolean } | null>("pick_wallpaper", { filter });
 export const pickAnimation = (filter: string) => invoke<string | null>("pick_animation", { filter });
+/** A small data URI of a picture or video on the computer. */
+export const mediaPreview = (path: string) => invoke<string | null>("media_preview", { path });
 export const pickFolder = () => invoke<string | null>("pick_folder");
 /** The folder `>wallpaper` lists: the chosen one, one that is gone, or the
  * user's pictures while none is chosen. */
@@ -226,13 +233,21 @@ export const clearWallpaper = async () => {
   wallpaperSelectionRequest = undefined;
 };
 /** What a setup file has. */
-export interface SetupInfo { path: string; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
-/** Asks where and saves the whole setup there; null when cancelled. `engine`:
+export interface SetupInfo { path: string; theme: boolean; oneScreen: boolean; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
+/** Asks where and saves the whole setup there, or only its look, or only one `screen`'s; null when cancelled. `engine`:
  * Wallpaper Engine's wallpaper is not in it. */
-export const saveSetup = (filter: string, name: string) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name });
+export const saveSetup = (filter: string, name: string, theme: boolean, screen: number | null = null) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name, theme, screen });
 /** Asks for a setup file and says what is in it, changing nothing. */
 export const pickSetup = (filter: string) => invoke<SetupInfo | null>("pick_setup", { filter });
-export const loadSetup = (path: string) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path });
+/** `screen`: only that one takes the wallpaper and widgets; null for everything. */
+export const loadSetup = (path: string, screen: number | null = null) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path, screen });
+/** A template in the `templates` folder of the project's repository. */
+export interface Template { file: string; name: string; size: number; preview: string | null }
+/** Reads the list from GitHub: only when the user asks. */
+export const listTemplates = () => invoke<Template[]>("list_templates");
+export const templatePreview = (file: string) => invoke<string>("template_preview", { file });
+/** Downloads a template and says what is in it, changing nothing. */
+export const fetchTemplate = (file: string) => invoke<SetupInfo>("fetch_template", { file });
 /** Whether the setup before the last one loaded can come back. */
 export const canUndoSetup = () => invoke<boolean>("can_undo_setup");
 export const undoSetup = () => invoke<Config>("undo_setup");

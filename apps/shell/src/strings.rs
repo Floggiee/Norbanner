@@ -448,6 +448,55 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "spread_out",
+        [
+            "Spread over the screens now",
+            "Repartir ahora entre las pantallas",
+            "Répartir maintenant entre les écrans",
+            "Distribuir agora entre as telas",
+        ],
+    ),
+    (
+        "spread_auto",
+        [
+            "When one is half full, use the next",
+            "Al llenarse la mitad de una, usar la siguiente",
+            "Quand un écran est à moitié plein, utiliser le suivant",
+            "Quando uma tela estiver meio cheia, usar a próxima",
+        ],
+    ),
+    (
+        "move_to_screen",
+        [
+            "Move to screen",
+            "Mover a la pantalla",
+            "Déplacer vers l’écran",
+            "Mover para a tela",
+        ],
+    ),
+    (
+        "screen_n",
+        ["Screen {}", "Pantalla {}", "Écran {}", "Tela {}"],
+    ),
+    (
+        "screen_wall",
+        [
+            "Wallpaper only for this screen…",
+            "Fondo solo para esta pantalla…",
+            "Fond d’écran pour cet écran seulement…",
+            "Papel de parede só para esta tela…",
+        ],
+    ),
+    (
+        "screen_wall_off",
+        [
+            "Use the same wallpaper as the others",
+            "Usar el mismo fondo que las demás",
+            "Utiliser le même fond que les autres",
+            "Usar o mesmo papel de parede das outras",
+        ],
+    ),
+    (
         "wall_choose_folder",
         [
             "Choose folder…",

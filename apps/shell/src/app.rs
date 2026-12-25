@@ -22,7 +22,7 @@ use norbanner_config::{Config, Mode, SchemeSource, Side};
 use norbanner_shell::{
     desktops::{self, WindowDesktops},
     icons::IconImage,
-    launcher as shell_launcher, session as shell_session, shell_link,
+    launcher as shell_launcher, session as shell_session, shell_link, start_menu,
     status::{AudioWatch, NetworkWatch},
     sysinfo::Sampler,
     system, taskbar,
@@ -86,6 +86,7 @@ use crate::{
 mod depth;
 mod desk;
 mod desk_icons;
+mod screen_walls;
 mod wallpaper;
 
 pub const HEALTH_CHECK: u32 = WM_APP + 1;
@@ -195,6 +196,8 @@ enum Work {
     Avatar(IconImage),
     Logo(u64, Logo),
     Backdrop(u64, IconImage),
+    /// A screen's own wallpaper: the screen, its file, sharp and blurred.
+    ScreenWall(u32, PathBuf, IconImage, IconImage),
     /// The colours beside the corners of the windows' hole, per monitor.
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
@@ -1324,6 +1327,15 @@ pub struct App {
     renaming_folder: Option<usize>,
     /// The animated wallpaper playing behind the desktop, if any.
     live: Option<Live>,
+    /// The wallpapers some screens have of their own, by their number, and
+    /// how many were read (their pictures' numbers).
+    screen_walls: screen_walls::ScreenWalls,
+    screen_wall_count: u32,
+    /// Where what is dropped on a desktop will show once it is there.
+    desk_landing: Option<desk_icons::Landing>,
+    /// Something of another program is dragged over a desktop: its layer
+    /// and the point, in logical pixels.
+    desk_visitor: Option<(usize, (f32, f32))>,
     /// The launcher commands with a shortcut (id, keys), in the order they
     /// were registered, and the shortcuts Windows refused.
     shortcuts: Vec<(String, String)>,
@@ -1513,6 +1525,10 @@ impl App {
             return_to_windows: false,
             renaming_folder: None,
             live: None,
+            screen_walls: screen_walls::ScreenWalls::new(),
+            screen_wall_count: 0,
+            desk_landing: None,
+            desk_visitor: None,
             shortcuts: Vec::new(),
             shortcuts_taken: Vec::new(),
             wall_setting: None,
@@ -2619,6 +2635,16 @@ impl App {
             .map(|(id, keys)| (id.clone(), keys.clone()))
             .collect();
         let keys: Vec<&str> = self.shortcuts.iter().map(|(_, k)| k.as_str()).collect();
+        let general = &self.config.general;
+        // With no launcher, or with Windows' own taskbar, Start is needed.
+        let start_off = general.hide_start && general.replace_taskbar && launcher.enabled;
+        let was_off = hotkeys::start_off();
+        hotkeys::set_start_off(start_off, &keys);
+        if start_off {
+            start_menu::hide();
+        } else if was_off {
+            start_menu::give_back();
+        }
         let taken = self
             .hooks
             .configure(&launcher.hotkey, &self.config.session.hotkey, &keys);
@@ -2752,6 +2778,12 @@ impl App {
                 .icon_cells
                 .clone_from(&config.desktop.icon_cells);
             saved
+                .desktop
+                .icon_screens
+                .clone_from(&config.desktop.icon_screens);
+            saved.desktop.screens.clone_from(&config.desktop.screens);
+            saved.desktop.spread = config.desktop.spread;
+            saved
         }) {
             Ok(saved) => {
                 self.config.desktop.widgets = saved.desktop.widgets;
@@ -2767,6 +2799,9 @@ impl App {
                 self.config.desktop.layout_key = saved.desktop.layout_key;
                 self.config.desktop.icon_categories = saved.desktop.icon_categories;
                 self.config.desktop.icon_cells = saved.desktop.icon_cells;
+                self.config.desktop.icon_screens = saved.desktop.icon_screens;
+                self.config.desktop.screens = saved.desktop.screens;
+                self.config.desktop.spread = saved.desktop.spread;
                 self.config.theme = saved.theme;
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
                 self.config.bar.pins = saved.bar.pins;
@@ -2794,6 +2829,9 @@ impl App {
                 self.config.desktop.music_left = config.desktop.music_left;
                 self.config.desktop.music_right = config.desktop.music_right;
                 self.config.desktop.icon_cells = config.desktop.icon_cells;
+                self.config.desktop.icon_screens = config.desktop.icon_screens;
+                self.config.desktop.screens = config.desktop.screens;
+                self.config.desktop.spread = config.desktop.spread;
                 self.config.desktop.layouts = config.desktop.layouts;
                 self.config.desktop.layout_key = config.desktop.layout_key;
             }
@@ -3146,6 +3184,7 @@ impl App {
     /// up). `nowhere`: no program took them where they were let go.
     pub fn drag_ended(&mut self, nowhere: bool) {
         self.state.shelf.receiving = false;
+        crate::dragdrop::set_own_items(false);
         if let Some(icons) = self.carried_out.take()
             && nowhere
         {
@@ -4211,6 +4250,14 @@ impl App {
             return;
         }
         self.start_checks = 0;
+        if start_menu::needs_hiding() {
+            start_menu::hide();
+        }
+        if !hotkeys::super_opens_launcher() {
+            // Nothing takes its place: it only goes away.
+            shell_launcher::press_escape();
+            return;
+        }
         let Some(i) = self.pointer_screen() else {
             return;
         };
@@ -6007,7 +6054,7 @@ impl App {
                     match drop {
                         Some(BarDrop::Folder(k)) => self.add_to_folder(k, &drag.app_id),
                         Some(BarDrop::Pins) => self.pin_app(&drag.app_id),
-                        None => {}
+                        None => self.app_to_desktop(i, &drag.app_id, (x, y)),
                     }
                     return;
                 }
@@ -6152,6 +6199,8 @@ impl App {
             Event::FilesDropped(taken) => {
                 self.keep_on_shelf(taken);
             }
+            Event::DeskDragged { hwnd, at } => self.desk_dragged(hwnd, at),
+            Event::DeskDropped { hwnd, at, files } => self.desk_dropped(hwnd, at, &files),
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
                 let now = Instant::now();
@@ -6456,11 +6505,7 @@ impl App {
             }
             Event::Hotkey(_) => {}
             Event::Foreground => {
-                if hotkeys::super_opens_launcher()
-                    && self.config.launcher.enabled
-                    && self.config.general.replace_taskbar
-                    && self.start_replaced.is_none()
-                    && windows_panel_in_front()
+                if hotkeys::start_off() && self.start_replaced.is_none() && windows_panel_in_front()
                 {
                     self.start_checks = START_CHECKS;
                     self.replace_start_menu();
@@ -6842,6 +6887,9 @@ impl App {
                     }
                     self.state.backdrop = Some((next, Arc::new(image)));
                     self.mark_all_dirty();
+                }
+                Work::ScreenWall(number, path, sharp, glass) => {
+                    self.screen_wall_read(number, &path, sharp, glass);
                 }
                 Work::Previews(pictures) => {
                     for (hwnd, picture) in pictures {
@@ -7252,6 +7300,10 @@ impl App {
         }
         if self.config.general.replace_taskbar && taskbar::needs_visibility_repair() {
             taskbar::take_over();
+        }
+        // Windows restarted Start, or had not made it yet.
+        if hotkeys::start_off() && start_menu::needs_hiding() {
+            start_menu::hide();
         }
         if let Some(host) = &self.tray_host {
             host.keep_first();
@@ -7844,6 +7896,13 @@ impl App {
         self.keep_desk_animating(now);
         let mut animating = false;
         let mut lost = false;
+        let numbers: HashMap<isize, u32> = if self.screen_walls.is_empty() {
+            HashMap::new()
+        } else {
+            (0..self.desks.len())
+                .map(|i| (self.desks[i].monitor, self.desk_number(i)))
+                .collect()
+        };
         for screen in &mut self.screens {
             let moving = screen.animating(now);
             // Noted here too: a bubble may come and go within a second.
@@ -7854,7 +7913,9 @@ impl App {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
-            if let Err(error) = screen.draw(
+            let number = numbers.get(&screen.monitor).copied().unwrap_or(0);
+            let own = screen_walls::put_on(&mut self.state, &mut self.screen_walls, number);
+            let drawn = screen.draw(
                 &self.gpu,
                 &self.config,
                 &tokens,
@@ -7863,7 +7924,11 @@ impl App {
                 &self.launcher,
                 &self.session,
                 now,
-            ) {
+            );
+            if own {
+                screen_walls::take_off(&mut self.state, &mut self.screen_walls, number);
+            }
+            if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw: {error:#}"));
                 lost |= self.gpu.is_lost();
             }
@@ -8051,6 +8116,7 @@ impl Drop for App {
         crate::flyouts::restore();
         // Windows' desktop icons, if Norbanner's desktop hid them.
         crate::desktop::hide_windows_icons(false);
+        start_menu::give_back();
         // Work area first: giving the taskbar back then lets Explorer
         // reserve the taskbar's strip itself.
         workarea::restore_all();

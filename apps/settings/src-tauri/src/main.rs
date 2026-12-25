@@ -326,6 +326,20 @@ async fn wallpaper_preview() -> Option<String> {
     .flatten()
 }
 
+/// A small picture of the image or video at `path`.
+#[tauri::command]
+async fn media_preview(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: COM for this blocking worker thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        png_uri(norbanner_shell::wallpaper::preview(Path::new(&path), 384)?)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Asks for an image with Windows' own open dialog; the chosen file's path,
 /// or `None` when cancelled. `filter` names the image types in the dialog.
 #[tauri::command]
@@ -812,8 +826,12 @@ fn main() {
             wallpapers::apply_wallpaper_file,
             wallpapers::wallpaper_engine_running,
             wallpapers::clear_wallpaper,
+            media_preview,
             setups::save_setup,
             setups::pick_setup,
+            setups::list_templates,
+            setups::template_preview,
+            setups::fetch_template,
             setups::load_setup,
             setups::can_undo_setup,
             setups::undo_setup,

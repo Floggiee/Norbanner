@@ -245,6 +245,9 @@ section!(General {
     language: Language = Language::System,
     /// Hide the Windows taskbar while the shell runs.
     replace_taskbar: bool = true,
+    /// Windows' Start menu never shows while the shell runs (with its own
+    /// launcher on and the taskbar replaced).
+    hide_start: bool = true,
     /// Keep maximized windows inside the frame.
     reserve_space: bool = true,
     /// Look for a newer version while Settings is open, and once a day in
@@ -1036,8 +1039,25 @@ section!(
         background: String = "glass".into(),
         /// Rolls up to its title unless the pointer is over it.
         auto_hide: bool = false,
+        /// Which screen it is on, numbered as the widgets' are.
+        #[serde(skip_serializing_if = "is_main")]
+        screen: u32 = 0,
     }
 );
+
+section!(
+    /// What one screen has of its own.
+    ScreenLook {
+        /// Its own wallpaper: a picture, a GIF or a video. Empty: the one
+        /// every screen shows.
+        wallpaper: String = String::new(),
+    }
+);
+
+/// Whether a screen's number is the main one's.
+fn is_main(screen: &u32) -> bool {
+    *screen == 0
+}
 
 section!(
     /// A saved arrangement of the desktop, applied from Settings.
@@ -1080,6 +1100,16 @@ section!(
         /// cell (column, row). Unknown items fill the first free cells; at
         /// first the layout comes from Windows' desktop.
         icon_cells: std::collections::BTreeMap<String, [u32; 2]> = std::collections::BTreeMap::new(),
+        /// The screen of each desktop item that is not on the main one (id,
+        /// lowercase → number). With that screen away it shows on the main
+        /// one, and goes back when the screen does.
+        icon_screens: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new(),
+        /// With several screens, new items and boxes go on to the next one
+        /// once they fill half of the main one. Off, only when it is full.
+        spread: bool = true,
+        /// What each screen but the main one has of its own, by its number (1
+        /// and on, left to right).
+        screens: std::collections::BTreeMap<String, ScreenLook> = std::collections::BTreeMap::new(),
         /// How icons are laid out: `free` (where the user puts them) or
         /// `categories` (grouped in a box per category, placed by the shell).
         arrange: String = "free".into(),
@@ -1126,6 +1156,19 @@ section!(
 );
 
 impl Desktop {
+    /// The wallpaper screen `number` has of its own; empty for none. The
+    /// main one never does: it shows the wallpaper itself, which gives the
+    /// colours.
+    #[must_use]
+    pub fn own_wallpaper(&self, number: u32) -> &str {
+        if number == 0 {
+            return "";
+        }
+        self.screens
+            .get(&number.to_string())
+            .map_or("", |look| look.wallpaper.as_str())
+    }
+
     /// The desktop icon image size selected by the user, in logical pixels.
     #[must_use]
     pub fn icon_size_px(&self) -> u32 {

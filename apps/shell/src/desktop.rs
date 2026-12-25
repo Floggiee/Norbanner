@@ -168,6 +168,7 @@ impl DesktopLayer {
             low_moves: Cell::new((None, 0)),
             low_paused: Cell::new(None),
         };
+        crate::dragdrop::register_desk(hwnd);
         layer.keep_low(&[]);
         Ok(layer)
     }
@@ -439,6 +440,7 @@ impl DesktopLayer {
 
 impl Drop for DesktopLayer {
     fn drop(&mut self) {
+        crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
