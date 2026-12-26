@@ -1342,15 +1342,6 @@ export function App() {
             ]}
             onChange={(side) => change({ dashboard: { side } })} />
         </Row>
-        <Row label={t.performanceLayout} hint={t.performanceLayoutHint}>
-          <Select label={t.performanceLayout} value={config.dashboard.performanceStyle ?? "rings"}
-            options={[
-              { value: "rings", label: t.performanceOrbit },
-              { value: "tiles", label: t.performanceTiles },
-              { value: "caelestia", label: t.performanceCaelestia },
-            ]}
-            onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
-        </Row>
       </Card>
       <Card id="music" title={t.musicTitle}>
         <Row label={t.lyricsIsland} hint={t.lyricsIslandHint}>

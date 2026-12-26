@@ -96,10 +96,7 @@ const LOOKS: &[(&str, &[&str])] = &[
             "logoRounding",
         ],
     ),
-    (
-        "dashboard",
-        &["lyricsAnimation", "mediaStyle", "performanceStyle"],
-    ),
+    ("dashboard", &["lyricsAnimation", "mediaStyle"]),
     ("launcher", &["galleryStyle"]),
     (
         "desktop",
