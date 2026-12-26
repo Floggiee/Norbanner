@@ -568,6 +568,8 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         Rect::new(rect.x, rect.y, previous.x - rect.x, rect.h),
         Action::OpenPlayer,
     );
+    // The wheel moves between the apps playing (music, a video in a browser).
+    ui.scroll(rect, Action::Media(crate::media::Control::Source(0)));
     // Skipping back and forward, dimmed when the player can't.
     for (r, glyph, can, control) in [
         (
