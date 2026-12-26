@@ -59,6 +59,12 @@ pub enum Action {
     /// Opens a web search for this text.
     WebSearch(String),
     Session(session::Action),
+    /// Confirms the shut down or restart the confirmation modal asks about.
+    ConfirmPower,
+    /// Dismisses the shut down or restart confirmation without doing it.
+    CancelPower,
+    /// A hit that only absorbs a click inside a modal card.
+    IgnoreClick,
     /// Starts the control centre's timer for this many minutes.
     TimerStart(u32),
     /// Gives the running timer more minutes.
@@ -266,7 +272,7 @@ pub enum Desk {
     /// Puts a widget behind the wallpaper's subject, or back in front.
     ToggleDepth(usize),
     /// The wallpaper's front as it was found, or painted by hand.
-    DepthByHand(bool),
+    DepthByHand(bool, u32),
     /// A tool of the brush that paints it.
     Pick(Pick),
     /// Puts a clock's hours and minutes apart, or back together.

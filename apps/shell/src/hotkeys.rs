@@ -8,6 +8,10 @@
 //! unassigned key came too late in some apps: Start showed for a moment.
 //! Every other Windows shortcut keeps working.
 //!
+//! Ctrl+Esc is Windows' other way to open Start, for keyboards without that
+//! key: while Start is off it opens the launcher too, and never reaches
+//! Windows.
+//!
 //! Other shortcuts (`alt+space`, `ctrl+alt+end` …) use `RegisterHotKey`.
 //!
 //! Windows' own taskbar stays hidden while Norbanner runs, but it can still
@@ -44,8 +48,8 @@ use windows::Win32::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
             MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_A,
-            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NUMLOCK,
-            VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
+            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_N,
+            VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
             VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
@@ -73,6 +77,10 @@ fn space_modifier(alt: bool, ctrl: bool, shift: bool, win: bool) -> u8 {
 }
 
 static SUPER_TAP: AtomicBool = AtomicBool::new(false);
+/// See [`set_start_off`].
+static START_OFF: AtomicBool = AtomicBool::new(false);
+/// Ctrl+Esc never reaches Windows (see the top).
+static CTRL_ESC: AtomicBool = AtomicBool::new(false);
 /// Star Play waits for PLAY: Enter and Space press it.
 static STAR_PLAY: AtomicBool = AtomicBool::new(false);
 
@@ -106,6 +114,23 @@ pub const HOTKEY_SESSION: i32 = 2;
 /// Shortcuts of launcher commands have ids from here on, in the order they
 /// were given to [`Hooks::configure`].
 pub const HOTKEY_COMMANDS: i32 = 100;
+
+/// Whether Windows' Start menu never opens: neither the Windows key nor
+/// Ctrl+Esc, which opens the launcher if that key does. Ctrl+Esc is left
+/// alone when a command has it.
+pub fn set_start_off(off: bool, commands: &[&str]) {
+    let own = [MOD_CONTROL.0 | MOD_NOREPEAT.0, u32::from(VK_ESCAPE.0)];
+    let free = !commands
+        .iter()
+        .any(|spec| parse(spec).is_some_and(|(m, key)| [m.0, key] == own));
+    START_OFF.store(off, Ordering::Relaxed);
+    CTRL_ESC.store(off && free, Ordering::Relaxed);
+}
+
+/// See [`set_start_off`].
+pub fn start_off() -> bool {
+    START_OFF.load(Ordering::Relaxed)
+}
 
 /// Whether the shell takes the volume keys from Windows.
 pub fn set_volume_keys(enabled: bool) {
@@ -537,9 +562,9 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                     events::push(Event::Workspace(workspace - 1));
                     true
                 } else if WIN_ALONE.swap(false, Ordering::Relaxed)
-                    && SUPER_TAP.load(Ordering::Relaxed)
+                    && (super_opens_launcher() || start_off())
                 {
-                    if !NUMBERS_SHOWN.load(Ordering::Relaxed) {
+                    if super_opens_launcher() && !NUMBERS_SHOWN.load(Ordering::Relaxed) {
                         events::push(Event::SuperTap);
                     }
                     true
@@ -564,6 +589,27 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                         events::push(Event::LanguageKey(step));
                     }
                     if win_down || repeat {
+                        return (LRESULT(1), true);
+                    }
+                }
+                if vk == VK_ESCAPE && CTRL_ESC.load(Ordering::Relaxed) {
+                    // SAFETY: Reads key states.
+                    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+                    // With Shift it is Task Manager's; with Alt or Windows,
+                    // Windows' own too.
+                    let start =
+                        held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) && !win_held();
+                    let repeat = SWALLOWED.load(Ordering::Relaxed) == vk.0;
+                    if start && !repeat {
+                        SWALLOWED.store(vk.0, Ordering::Relaxed);
+                        // The last input is the shell's: Windows lets the
+                        // launcher have the keyboard.
+                        send_mask();
+                        if super_opens_launcher() {
+                            events::push(Event::SuperTap);
+                        }
+                    }
+                    if start || repeat {
                         return (LRESULT(1), true);
                     }
                 }
@@ -782,6 +828,18 @@ mod tests {
             Some((MOD_NOREPEAT | MOD_CONTROL, u32::from(b'X')))
         );
         assert_eq!(parse("ctrl+banana"), None);
+    }
+
+    #[test]
+    fn ctrl_esc_is_the_shells_while_start_is_off() {
+        let takes = |off, commands: &[&str]| {
+            set_start_off(off, commands);
+            CTRL_ESC.load(Ordering::Relaxed)
+        };
+        assert!(takes(true, &["ctrl+shift+esc", "alt+k"]));
+        assert!(!takes(true, &["alt+k", "ctrl+esc"]));
+        assert!(start_off());
+        assert!(!takes(false, &[]) && !start_off());
     }
 
     #[test]

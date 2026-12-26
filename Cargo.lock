@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "serde",
  "serde_json",
@@ -2273,11 +2273,11 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.2.36"
+version = "0.2.39"
 
 [[package]]
 name = "norbanner-settings"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-shell"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "norbanner-core",
  "serde",
@@ -2311,14 +2311,14 @@ dependencies = [
 
 [[package]]
 name = "norbanner-splash"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "norbanner-theme"
-version = "0.2.36"
+version = "0.2.39"
 dependencies = [
  "material-colors",
  "serde",
@@ -5510,6 +5510,7 @@ checksum = "e3476fd497ac8af5b1ec7b51acab7bef380f7e8dd8e0487595bafd839417a302"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",

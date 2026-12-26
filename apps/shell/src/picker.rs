@@ -38,6 +38,17 @@ pub fn animation(owner: HWND, title: &str) -> Option<String> {
     )
 }
 
+/// Asks for a picture, a GIF or a video and returns its path, or `None` when
+/// cancelled. Blocks until the picker closes; needs COM.
+pub fn wallpaper(owner: HWND, title: &str) -> Option<String> {
+    pick(
+        owner,
+        title,
+        w!("Pictures and video"),
+        w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif;*.mp4;*.m4v;*.webm;*.mkv;*.mov;*.wmv;*.avi"),
+    )
+}
+
 /// Asks for a folder and returns its path, or `None` when cancelled. Blocks
 /// until the picker closes; needs COM.
 pub fn folder(owner: HWND, title: &str) -> Option<String> {
