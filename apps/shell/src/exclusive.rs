@@ -188,10 +188,18 @@ impl Exclusive {
                 bar.appbar = None;
                 bar.appbar = AppBar::register(bar.hwnd, WM_APPBAR);
             }
-            reserved &= bar
+            let granted = bar
                 .appbar
                 .as_mut()
                 .is_some_and(|appbar| appbar.reserve(bar.edge, monitor, depth.max(1)));
+            if !granted {
+                // A strip pushed inward by another bar (the Windows taskbar
+                // on this edge) stays registered with Explorer, which then
+                // recomputes the work area with that gap on top of the
+                // direct reservation. Drop it; the direct one covers the edge.
+                bar.appbar = None;
+            }
+            reserved &= granted;
         }
         reserved
     }
