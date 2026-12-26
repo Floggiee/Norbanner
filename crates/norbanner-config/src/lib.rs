@@ -671,6 +671,10 @@ section!(
         gallery_animation: bool = true,
         /// Show automatically generated app categories on the home page.
         show_categories: bool = true,
+        /// Fill each launcher shortcut with the theme's accent background.
+        highlight_dashboard: bool = true,
+        highlight_profile: bool = false,
+        highlight_commands: bool = true,
         /// Apps explicitly pinned to the launcher's Start page, in display order.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         pins: Vec<String> = Vec::new(),
@@ -2448,6 +2452,28 @@ mod tests {
         let config = Config::default();
         let back: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
         assert_eq!(back, config);
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_button_highlights_are_independent() -> Result<(), serde_json::Error> {
+        let defaults: Config = serde_json::from_str(r#"{"launcher":{}}"#)?;
+        assert!(defaults.launcher.highlight_dashboard);
+        assert!(!defaults.launcher.highlight_profile);
+        assert!(defaults.launcher.highlight_commands);
+        for mask in 0..8 {
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "launcher": {
+                    "highlightDashboard": mask & 1 != 0,
+                    "highlightProfile": mask & 2 != 0,
+                    "highlightCommands": mask & 4 != 0
+                }
+            }))?;
+            let saved = serde_json::to_value(config)?;
+            assert_eq!(saved["launcher"]["highlightDashboard"], mask & 1 != 0);
+            assert_eq!(saved["launcher"]["highlightProfile"], mask & 2 != 0);
+            assert_eq!(saved["launcher"]["highlightCommands"], mask & 4 != 0);
+        }
         Ok(())
     }
 

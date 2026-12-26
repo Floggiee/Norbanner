@@ -13,6 +13,7 @@ use std::{
 use norbanner_config::{Config, LauncherDesign};
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
 use norbanner_shell::{apps::App, desktop_items, session, wallpaper::Folder};
+use norbanner_theme::{Color, Palette};
 
 use super::{
     categories::{self, Category},
@@ -1223,6 +1224,14 @@ pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
     }
 }
 
+fn button_colors(pal: &Palette, highlighted: bool) -> (Option<Color>, Color) {
+    if highlighted {
+        (Some(pal.secondary_container), pal.on_secondary_container)
+    } else {
+        (None, pal.on_surface)
+    }
+}
+
 pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     let ctx = ui.ctx();
     let mut m = metrics(&ctx);
@@ -1239,13 +1248,14 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     let search = Rect::new(inner.x, inner.y, inner.w - m.search - m.gap, m.search);
     search_field(ui, search, launcher);
     let commands = Rect::new(search.right() + m.gap, search.y, m.search, m.search);
+    let (background, ink) = button_colors(ui.pal, ui.config.launcher.highlight_commands);
     ui.icon_button(
         commands,
         icons::TERMINAL,
         m.search * 0.54,
         1.0,
-        Some(ui.pal.secondary_container),
-        ui.pal.on_secondary_container,
+        background,
+        ink,
         Action::LauncherCommands,
     );
     let body = if wallpaper_gallery {
@@ -2134,37 +2144,32 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         available
     };
     let account = Rect::new(rect.x, avatar.y, account_w, side);
+    let (background, profile_ink) = button_colors(&pal, ui.config.launcher.highlight_profile);
+    if let Some(fill) = background {
+        ui.p.rect(account, side / 2.0, fill);
+    }
     if ui.config.session.enabled {
-        ui.button(account, side / 2.0, pal.on_surface, Action::ToggleSession);
+        ui.button(account, side / 2.0, profile_ink, Action::ToggleSession);
     }
     if ui.config.dashboard.enabled {
         let dashboard = account.offset(account.w + gap * 2.0, 0.0);
-        ui.p.rect(dashboard, side / 2.0, pal.secondary_container);
-        ui.button(
-            dashboard,
-            side / 2.0,
-            pal.on_secondary_container,
-            Action::ToggleDashboard,
-        );
+        let (background, ink) = button_colors(&pal, ui.config.launcher.highlight_dashboard);
+        if let Some(fill) = background {
+            ui.p.rect(dashboard, side / 2.0, fill);
+        }
+        ui.button(dashboard, side / 2.0, ink, Action::ToggleDashboard);
         let style = TextStyle::new(t.font.smaller).weight(600.0).center();
         let label = word("tab_dashboard");
         let icon = side * 0.5;
         let width =
             (ui.p.measure(label, style).0 + gap).min((dashboard.w - icon - gap * 4.0).max(0.0));
         let group = dashboard.centered(icon + gap + width, side);
-        ui.p.icon(
-            icons::APPS,
-            group.x + icon / 2.0,
-            cy,
-            icon,
-            1.0,
-            pal.on_secondary_container,
-        );
+        ui.p.icon(icons::APPS, group.x + icon / 2.0, cy, icon, 1.0, ink);
         ui.p.text(
             label,
             Rect::new(group.right() - width, group.y, width, side),
             style,
-            pal.on_secondary_container,
+            ink,
         );
     }
     if let Some(image) = &ui.state.avatar {
@@ -2189,7 +2194,7 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
             rect.h,
         ),
         TextStyle::new(t.font.smaller).weight(600.0),
-        pal.on_surface,
+        profile_ink,
     );
     let mut x = rect.right() - total;
     for (k, (glyph, action)) in buttons.into_iter().enumerate() {
