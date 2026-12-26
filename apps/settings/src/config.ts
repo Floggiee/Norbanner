@@ -156,8 +156,6 @@ export interface Config {
     /** How the playing song looks: the cover filling the card, or round. */
     mediaStyle?: "front" | "classic";
     fullWidthTabs?: boolean;
-    /** Arrangement of the Performance page gauges. */
-    performanceStyle?: "rings" | "tiles" | "caelestia";
   };
   launcher: {
     enabled: boolean; showOnHover: boolean; dragThreshold: number;

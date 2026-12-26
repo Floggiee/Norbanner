@@ -614,8 +614,6 @@ section!(
         media_style: String = "front".into(),
         /// Stretch the dashboard tabs across the notch with icons and an underline.
         full_width_tabs: bool = false,
-        /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
-        performance_style: String = "rings".into(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
     }
@@ -2214,10 +2212,16 @@ mod tests {
     }
 
     #[test]
-    fn an_old_list_of_dashboard_sections_still_loads() -> Result<(), serde_json::Error> {
-        let config: Config =
-            serde_json::from_str(r#"{"dashboard":{"sections":["media"],"scale":1.2}}"#)?;
+    fn legacy_dashboard_options_do_not_affect_current_settings() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"dashboard":{"sections":["media"],"performanceStyle":"tiles","scale":1.2}}"#,
+        )?;
         assert_eq!(config.dashboard.scale, 1.2);
+        assert!(
+            serde_json::to_value(config)?["dashboard"]
+                .get("performanceStyle")
+                .is_none()
+        );
         Ok(())
     }
 
