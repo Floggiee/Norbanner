@@ -91,6 +91,8 @@ impl App {
         {
             return;
         }
+        // A new external switch supersedes the last clicked app.
+        self.state.switching_app = None;
         self.desktop_switch
             .get_or_insert_with(|| Pending::new(now, None, Vec::new()))
             .registry_changed(now);
@@ -164,7 +166,9 @@ impl App {
                     monitor: self.screens[i].monitor,
                     shown: confirmed,
                 });
-            self.state.active = None;
+            if self.state.switching_app.is_none() {
+                self.state.active = None;
+            }
         }
         remap_apps(&self.state.desktops, &current, &mut self.state.desktop_apps);
         self.state.desktops = current;
@@ -206,11 +210,18 @@ impl App {
         }
     }
 
+    /// Also used by foreground and periodic checks, which otherwise enumerate
+    /// the same windows independently of TIMER_WINDOWS.
+    pub(super) fn defer_window_scan(&self) -> bool {
+        self.desktop_switch.is_some() || self.state.switch_target(Instant::now()).is_some()
+    }
+
     pub(super) fn reconcile_desktops(&mut self) {
         if self.desktop_frame.is_some() {
             return; // Rendering will schedule a fresh scan.
         }
-        if self.desktop_switch.is_some() {
+        // A tick already in the queue can outlive a timer reset.
+        if self.defer_window_scan() {
             self.schedule_window_refresh();
             return;
         }
@@ -291,6 +302,39 @@ mod tests {
         assert_eq!(state.bar_foreground(end), Some(3));
         state.switching_app = None;
         assert_eq!(state.bar_foreground(start + RETRY), Some(3));
+    }
+
+    #[test]
+    fn jumping_over_a_game_ignores_only_off_desktop_foregrounds_during_the_slide() {
+        let now = Instant::now();
+        let end = selector_deadline(now, 1.0);
+        let apps = [11, 22, 33].map(|hwnd| {
+            vec![DesktopApp {
+                windows: vec![hwnd],
+                ..Default::default()
+            }]
+        });
+        let mut state = SystemState {
+            desktop_apps: apps.into(),
+            desktops: snapshot(&[1, 2, 3], 2),
+            switching_app: Some((33, end)),
+            ..Default::default()
+        };
+        assert!(state.transient_foreground(11, now));
+        assert!(state.transient_foreground(22, now));
+        assert!(!state.transient_foreground(33, now));
+        assert!(!state.transient_foreground(44, now));
+        assert!(!state.transient_foreground(22, end));
+
+        state.desktops.current = 0;
+        state.switching_app = Some((11, end));
+        assert!(state.transient_foreground(22, now));
+        assert!(!state.transient_foreground(11, now));
+
+        // A deliberate switch to the game must still hide the bar.
+        state.desktops.current = 1;
+        state.switching_app = Some((22, end));
+        assert!(!state.transient_foreground(22, now));
     }
 
     #[test]

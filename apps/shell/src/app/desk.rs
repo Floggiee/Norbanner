@@ -707,6 +707,10 @@ impl App {
     /// Learns which layers windows cover. Seen again, the musical wallpaper
     /// goes on with the word being sung now.
     pub(super) fn look_for_cover(&mut self) {
+        // The window timer checks coverage once the desktop slide settles.
+        if self.defer_window_scan() {
+            return;
+        }
         let mut changed = false;
         for desk in &mut self.desks {
             changed |= desk.check_covered();

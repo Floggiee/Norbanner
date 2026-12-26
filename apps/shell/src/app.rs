@@ -2589,6 +2589,13 @@ impl App {
 
     fn refresh_active(&mut self) {
         let foreground = tracker::foreground_window();
+        let now = Instant::now();
+        if self.state.transient_foreground(foreground, now) {
+            return;
+        }
+        if !self.defer_window_scan() {
+            self.see_maximized(foreground);
+        }
         let own = self.screens.iter().any(|s| s.id() == foreground)
             || foreground == self.control.0 as isize;
         if own {
@@ -2606,7 +2613,7 @@ impl App {
         if !tool && !windows_panel_in_front() && !title.is_empty() {
             self.last_app = foreground;
         }
-        self.state.active = self
+        let active = self
             .tracker
             .visible_app_id(foreground)
             .map(|app_id| ActiveWindow {
@@ -2614,32 +2621,49 @@ impl App {
                 title,
                 app_id,
             });
+        // Keep the title and bar layout stable through an empty foreground
+        // between desktops. The post-slide scan settles a failed activation.
+        if active.is_none() && self.state.switch_target(now).is_some() {
+            return;
+        }
+        self.state.active = active;
         if let Some(active) = &self.state.active {
             let _ = self.state.icons.get(&active.app_id);
         }
-        for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), Instant::now());
-        }
-        self.see_maximized();
+        self.refresh_fullscreen(foreground, Instant::now());
         self.mark_all_dirty();
+    }
+
+    fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
+        for screen in &mut self.screens {
+            let fullscreen = tracker::window_is_fullscreen(foreground, screen.rect);
+            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+        }
     }
 
     /// Which screens have a maximized window: the frame covers its square
     /// corners.
-    fn see_maximized(&mut self) {
+    fn see_maximized(&mut self, foreground: isize) {
         use windows::Win32::{
             Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
-            UI::WindowsAndMessaging::IsZoomed,
+            UI::WindowsAndMessaging::{IsIconic, IsZoomed},
         };
+        // A visible-only tracker scan would evict the cached app IDs on
+        // every other desktop. Include a new foreground even before the
+        // next window-list update.
         let monitors: Vec<isize> = self
-            .tracker
-            .list()
+            .state
+            .desktop_apps
+            .get(self.state.desktops.current)
             .into_iter()
-            .filter(|w| !w.minimized)
-            .map(|w| HWND(w.hwnd as *mut _))
+            .flatten()
+            .flat_map(|app| app.windows.iter().copied())
+            .filter(|&hwnd| hwnd != foreground)
+            .chain(std::iter::once(foreground))
+            .map(|hwnd| HWND(hwnd as *mut _))
             // SAFETY: Read-only queries; a closed window answers no.
-            .filter(|&w| unsafe { IsZoomed(w) }.as_bool())
+            .filter(|&w| unsafe { IsZoomed(w).as_bool() && !IsIconic(w).as_bool() })
+            .filter(|w| self.tracker.visible_app_id(w.0 as isize).is_some())
             .map(|w| unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) }.0 as isize)
             .collect();
         let mut changed = false;
@@ -7116,7 +7140,6 @@ impl App {
                     let _ = KillTimer(Some(self.control), TIMER_WINDOWS);
                 }
                 self.reconcile_desktops();
-                self.see_maximized();
                 self.keep_desks_low();
                 self.look_for_cover();
             }
@@ -7251,11 +7274,7 @@ impl App {
                 }
             }
             // Keep the scan scheduled after the slide even during window bursts.
-            Event::WindowsChanged
-                if self
-                    .state
-                    .switching_app
-                    .is_some_and(|(_, until)| Instant::now() < until) => {}
+            Event::WindowsChanged if self.state.switch_target(Instant::now()).is_some() => {}
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
                 // SAFETY: Timer on our own window.
@@ -8095,7 +8114,8 @@ impl App {
             }
         }
         // A window taken to another monitor by its program or by a key.
-        if self.state.bars_differ(&self.config)
+        if !self.defer_window_scan()
+            && self.state.bars_differ(&self.config)
             && self.window_monitors() != self.state.window_monitors
         {
             self.refresh_desktop_apps();
@@ -8142,9 +8162,9 @@ impl App {
         // Full-screen state also changes without a foreground change
         // (a video going full screen).
         let now = Instant::now();
-        for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+        let foreground = tracker::foreground_window();
+        if self.desktop_switch.is_none() && !self.state.transient_foreground(foreground, now) {
+            self.refresh_fullscreen(foreground, now);
         }
     }
 
