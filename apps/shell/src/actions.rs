@@ -251,7 +251,7 @@ pub enum Desk {
     /// Puts a widget behind the wallpaper's subject, or back in front.
     ToggleDepth(usize),
     /// The wallpaper's front as it was found, or painted by hand.
-    DepthByHand(bool),
+    DepthByHand(bool, u32),
     /// A tool of the brush that paints it.
     Pick(Pick),
     /// Puts a clock's hours and minutes apart, or back together.

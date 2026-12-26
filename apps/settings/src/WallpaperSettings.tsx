@@ -28,16 +28,16 @@ export function AnimatedWallpaper({ t, config, change }: Props) {
  * the others that one or its own. */
 export function ScreenWallpapers({ t, config, change, shared }: Props & { shared: string | null }) {
   const screens = useScreens();
-  const set = (number: number, wallpaper: string) => change({ desktop: { screens: { [number]: { wallpaper } } } });
+  const set = (number: number, wallpaper: string) => change({ desktop: { screens: { [number]: { wallpaper, music: "" } } } });
   return <Card id="wallpaper-screens" title={t.screenWallpapers} hint={t.screenWallpapersHint}>
     {screens.length > 1 ? <div className="screen-grid">
       {screens.map((screen) => <ScreenTile key={screen.number} t={t} screen={screen} shared={shared}
-        own={ownWallpaper(config, screen.number)} set={(path) => set(screen.number, path)} />)}
+        own={ownWallpaper(config, screen.number)} musical={config.desktop.screens?.[String(screen.number)]?.music === "on"} set={(path) => set(screen.number, path)} />)}
     </div> : <div className="folder-status share-status">{t.screenOnlyOne}</div>}
   </Card>;
 }
 
-function ScreenTile({ t, screen, shared, own, set }: { t: Texts; screen: Screen; shared: string | null; own: string; set: (path: string) => void }) {
+function ScreenTile({ t, screen, shared, own, musical, set }: { t: Texts; screen: Screen; shared: string | null; own: string; musical: boolean; set: (path: string) => void }) {
   const [preview, setPreview] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -52,13 +52,13 @@ function ScreenTile({ t, screen, shared, own, set }: { t: Texts; screen: Screen;
       <span>{screen.number + 1}</span>
     </div>
     <strong>{screen.number === 0 ? `${name} · ${t.screenMain}` : name}</strong>
-    <small title={own || undefined}>{own ? fileName(own) : screen.number === 0 ? t.screenMainHint : t.screenShared}</small>
+    <small title={own || undefined}>{musical ? t.wallpaperMusic : own ? fileName(own) : screen.number === 0 ? t.screenMainHint : t.screenShared}</small>
     {screen.number === 0 ? null : <div className="screen-actions">
       <button type="button" className="tonal-button" aria-label={`${t.screenChoose} ${name}`}
         onClick={() => { pickWallpaper(t.wallpaperFiles).then((picked) => { if (picked) set(picked.path); }).catch(() => {}); }}>
         {t.screenChoose}
       </button>
-      {own ? <button type="button" className="text-link" onClick={() => set("")}>{t.screenSame}</button> : null}
+      {own || musical ? <button type="button" className="text-link" onClick={() => set("")}>{t.screenSame}</button> : null}
     </div>}
   </div>;
 }

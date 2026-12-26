@@ -1146,6 +1146,13 @@ section!(
         /// Its own wallpaper: a picture, a GIF or a video. Empty: the one
         /// every screen shows.
         wallpaper: String = String::new(),
+        /// Whether it shows the musical wallpaper: `on` or `off`. Empty: as
+        /// the main one, unless it has its own wallpaper.
+        music: String = String::new(),
+        /// Its colours, as the ones every screen shows; empty for those.
+        music_color: String = String::new(),
+        music_left: String = String::new(),
+        music_right: String = String::new(),
     }
 );
 
@@ -1250,7 +1257,82 @@ section!(
     }
 );
 
+/// Where the musical wallpaper's colours come from, and the user's own two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MusicLook<'a> {
+    pub color: &'a str,
+    pub left: &'a str,
+    pub right: &'a str,
+}
+
 impl Desktop {
+    /// Whether screen `number` is to show the musical wallpaper; `own`: its
+    /// own wallpaper shows.
+    #[must_use]
+    pub fn music_on(&self, number: u32, own: bool) -> bool {
+        let look = self.screens.get(&number.to_string());
+        match look.filter(|_| number > 0).map(|look| look.music.as_str()) {
+            Some("on") => true,
+            Some("off") => false,
+            _ => self.music_wallpaper && !own,
+        }
+    }
+
+    /// The colours of screen `number`'s musical wallpaper.
+    #[must_use]
+    pub fn music_look(&self, number: u32) -> MusicLook<'_> {
+        match self.screens.get(&number.to_string()) {
+            Some(look) if number > 0 && !look.music_color.is_empty() => MusicLook {
+                color: &look.music_color,
+                left: &look.music_left,
+                right: &look.music_right,
+            },
+            _ => MusicLook {
+                color: &self.music_color,
+                left: &self.music_left,
+                right: &self.music_right,
+            },
+        }
+    }
+
+    /// Sets the colours of screen `number`'s musical wallpaper.
+    pub fn set_music_look(&mut self, number: u32, color: &str, left: &str, right: &str) {
+        if number == 0 {
+            self.music_color = color.into();
+            self.music_left = left.into();
+            self.music_right = right.into();
+        } else {
+            let look = self.screens.entry(number.to_string()).or_default();
+            look.music_color = color.into();
+            look.music_left = left.into();
+            look.music_right = right.into();
+        }
+    }
+
+    /// Gives screen `number` as its own all it takes from the main one now
+    /// (`shared`: the wallpaper there is), so that either can change without
+    /// the other. Nothing it shows changes.
+    pub fn keep_screen(&mut self, number: u32, shared: &str) {
+        if number == 0 {
+            return;
+        }
+        let musical = self.music_on(number, !self.own_wallpaper(number).is_empty());
+        let colours = self.music_look(number);
+        let (color, left, right) = (
+            colours.color.to_string(),
+            colours.left.to_string(),
+            colours.right.to_string(),
+        );
+        if musical {
+            self.set_music_look(number, &color, &left, &right);
+        }
+        let look = self.screens.entry(number.to_string()).or_default();
+        look.music = if musical { "on" } else { "off" }.into();
+        if look.wallpaper.is_empty() {
+            look.wallpaper = shared.into();
+        }
+    }
+
     /// The wallpaper screen `number` has of its own; empty for none. The
     /// main one never does: it shows the wallpaper itself, which gives the
     /// colours.
@@ -1720,6 +1802,36 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_screen_changes_without_the_others() {
+        let mut desktop = Desktop {
+            music_wallpaper: true,
+            music_color: "theme".into(),
+            ..Desktop::default()
+        };
+        // With nothing of its own, it does what the main one does.
+        assert!(desktop.music_on(1, false));
+        assert!(!desktop.music_on(1, true));
+        desktop.keep_screen(1, "C:\\a.jpg");
+        desktop.music_wallpaper = false;
+        desktop.set_music_look(0, "own", "#000000", "#ffffff");
+        assert_eq!(desktop.own_wallpaper(1), "C:\\a.jpg");
+        assert!(desktop.music_on(1, true) && !desktop.music_on(0, false));
+        assert_eq!(desktop.music_look(1).color, "theme");
+        assert_eq!(desktop.music_look(0).color, "own");
+        // Kept once: the main one's new wallpaper is not its own.
+        desktop.keep_screen(1, "C:\\b.jpg");
+        assert_eq!(desktop.own_wallpaper(1), "C:\\a.jpg");
+        // And the other way: what it changes stays on it.
+        desktop.keep_screen(2, "C:\\b.jpg");
+        assert!(!desktop.music_on(2, true));
+        desktop.set_music_look(2, "song", "", "");
+        assert_eq!(desktop.music_look(0).color, "own");
+        // The main one has nothing apart.
+        desktop.keep_screen(0, "C:\\b.jpg");
+        assert!(!desktop.screens.contains_key("0"));
+    }
+
     #[test]
     fn every_clock_style_splits_and_none_has_a_date() {
         for (_, styles) in WIDGET_STYLES.iter().filter(|(kind, _)| *kind == "clock") {

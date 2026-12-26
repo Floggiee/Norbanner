@@ -1173,12 +1173,8 @@ pub struct App {
     wallpaper_generation: u64,
     /// Rejects logo results from an older configuration change.
     logo_generation: u64,
-    /// The wallpaper's subject is being looked for.
-    subject_wanted: bool,
-    /// Counts the changes of what the user chose as the wallpaper's front,
-    /// and the one its subject follows.
-    depth_version: u32,
-    subject_version: u32,
+    /// The screen the wallpaper gallery was opened for, from its menu.
+    wall_target: Option<u32>,
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
     /// The desktop items those files are, when they come from there.
@@ -1430,9 +1426,7 @@ impl App {
             wallpaper_source: None,
             wallpaper_generation: 0,
             logo_generation: 0,
-            subject_wanted: false,
-            depth_version: 0,
-            subject_version: 0,
+            wall_target: None,
             drag_out: None,
             carried_out: None,
             desk_keys: None,
@@ -4031,6 +4025,7 @@ impl App {
     // ---- drawers -------------------------------------------------------
 
     fn open_keyboard_drawer(&mut self, index: usize, launcher: bool) {
+        self.wall_target = None;
         self.close_keyboard_languages();
         let now = Instant::now();
         let scale = self.config.appearance.anim();
@@ -5771,15 +5766,20 @@ impl App {
                     }
                 }
             }
-            Action::SetWallpaper(path) => self.set_wallpaper(path),
+            Action::SetWallpaper(path) => self.set_wallpaper_on(self.wall_target, path),
             Action::NextWallpaper => self.next_wallpaper(),
             Action::PickLiveWallpaper => {
+                let target = self.wall_target;
                 self.close_keyboard_drawers();
-                self.pick_live_wallpaper(self.control);
+                self.pick_live_wallpaper(self.control, target);
             }
-            Action::StopLiveWallpaper => self.stop_live_wallpaper(),
+            Action::StopLiveWallpaper => self.stop_live_on(self.wall_target),
             Action::ToggleMusicWall => {
-                self.set_music_wall(!self.config.desktop.music_wallpaper);
+                let on = !self
+                    .config
+                    .desktop
+                    .music_on(self.wall_target.unwrap_or(0), false);
+                self.set_music_wall(self.wall_target, on);
             }
             Action::ChooseWallpaperFolder => {
                 self.close_keyboard_drawers();
@@ -8205,7 +8205,7 @@ impl App {
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
             let number = numbers.get(&screen.monitor).copied().unwrap_or(0);
-            let own = screen_walls::put_on(&mut self.state, &mut self.screen_walls, number);
+            screen_walls::put_on(&mut self.state, &mut self.screen_walls, number);
             let drawn = screen.draw(
                 &self.gpu,
                 &self.config,
@@ -8216,9 +8216,7 @@ impl App {
                 &self.session,
                 now,
             );
-            if own {
-                screen_walls::take_off(&mut self.state, &mut self.screen_walls, number);
-            }
+            screen_walls::take_off(&mut self.state, &mut self.screen_walls);
             if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw: {error:#}"));
                 lost |= self.gpu.is_lost();

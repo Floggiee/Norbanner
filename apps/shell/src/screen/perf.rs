@@ -1071,7 +1071,10 @@ fn music_wall() -> Result<()> {
         .and_then(|path| norbanner_shell::wallpaper::full(&path, 2560))
         .map(Arc::new);
     let front = picture.as_ref().and_then(|picture| {
-        norbanner_shell::subject::Subject::of(picture, &norbanner_shell::subject::choice(picture))
+        norbanner_shell::subject::Subject::of(
+            picture,
+            &norbanner_shell::subject::choice(picture, 0),
+        )
     });
     println!("front: {}", front.is_some());
     let front = front.map(Arc::new);

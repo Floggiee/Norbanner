@@ -318,6 +318,9 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// The screen being drawn, by its number (0 = main): what follows is
+    /// what it shows.
+    pub screen: u32,
     /// While a screen with a wallpaper of its own is drawn, with that one in
     /// place of the shared one here: whether it moves.
     pub own_wall: Option<bool>,
@@ -328,6 +331,8 @@ pub struct SystemState {
     pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
     /// How the user wants that found, with the wallpaper's number.
     pub depth_choice: Option<(u32, norbanner_shell::subject::Choice)>,
+    /// How far looking for it has gone.
+    pub depth_search: crate::modules::depth::Search,
     /// The brush, while the user paints what stands out.
     pub brush: Option<crate::modules::depth::Brush>,
     /// The playing song's cover as a soft wash of colour, for the music

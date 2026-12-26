@@ -581,11 +581,7 @@ fn keep_others(config: &mut Config, shared: &str) {
     }
     let screens = screen_sizes(&config.desktop.layout_key).len() as u32;
     for number in 1..screens.min(MOST_SCREENS) {
-        let look = config.desktop.screens.entry(number.to_string());
-        let own = &mut look.or_default().wallpaper;
-        if own.is_empty() {
-            own.push_str(shared);
-        }
+        config.desktop.keep_screen(number, shared);
     }
 }
 
@@ -608,11 +604,34 @@ fn depth_folder() -> PathBuf {
     norbanner_config::data_dir().join("depth")
 }
 
+/// Whether it names a front: another screen's is in a folder with that
+/// screen's number, `1/name`.
 fn is_key(name: &str) -> bool {
+    let name = match name.split_once('/') {
+        Some((screen, name)) if is_screen(screen) => name,
+        Some(_) => return false,
+        None => name,
+    };
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether it is the number of a screen that is not the main one.
+fn is_screen(number: &str) -> bool {
+    number
+        .parse::<u32>()
+        .is_ok_and(|n| (1..MOST_SCREENS).contains(&n) && n.to_string() == number)
+}
+
 fn read_depth(folder: &Path) -> BTreeMap<String, Value> {
+    let mut depth = read_fronts(folder);
+    for screen in (1..MOST_SCREENS).map(|n| n.to_string()) {
+        let own = read_fronts(&folder.join(&screen)).into_iter();
+        depth.extend(own.map(|(key, choice)| (format!("{screen}/{key}"), choice)));
+    }
+    depth
+}
+
+fn read_fronts(folder: &Path) -> BTreeMap<String, Value> {
     let Ok(entries) = fs::read_dir(folder) else {
         return BTreeMap::new();
     };
@@ -633,7 +652,12 @@ fn write_depth(folder: &Path, depth: &BTreeMap<String, Option<Value>>) -> Result
     for (key, choice) in depth.iter().filter(|(key, _)| is_key(key)) {
         let path = folder.join(format!("{key}.json"));
         match choice {
-            Some(choice) => fs::write(path, choice.to_string()).map_err(text)?,
+            Some(choice) => {
+                if let Some(folder) = path.parent() {
+                    fs::create_dir_all(folder).map_err(text)?;
+                }
+                fs::write(path, choice.to_string()).map_err(text)?;
+            }
             None => {
                 let _ = fs::remove_file(path);
             }
@@ -720,12 +744,12 @@ fn write(
     )?;
     let logo = media(Path::new(&std::mem::take(&mut config.bar.logo)), "logo")?;
     let mut screens = BTreeMap::new();
-    for (number, look) in std::mem::take(&mut config.desktop.screens) {
-        let own = Path::new(&look.wallpaper);
+    for (number, look) in &mut config.desktop.screens {
+        let own = std::mem::take(&mut look.wallpaper);
         if number.parse::<u32>().is_ok_and(|n| n < MOST_SCREENS)
-            && let Some(file) = media(own, &format!("screen-{number}"))?
+            && let Some(file) = media(Path::new(&own), &format!("screen-{number}"))?
         {
-            screens.insert(number, file);
+            screens.insert(number.clone(), file);
         }
     }
     let mut packed = Vec::new();
@@ -847,13 +871,18 @@ fn before_file() -> PathBuf {
 }
 
 /// What was chosen as the front of `picture`, and of no other.
-fn depth_of(picture: Option<&Path>) -> BTreeMap<String, Value> {
+fn depth_of(picture: Option<&Path>, screen: u32) -> BTreeMap<String, Value> {
     let mut depth = read_depth(&depth_folder());
     let name = picture
         .and_then(|path| wallpaper::full(path, 1920))
-        .and_then(|image| subject::choice_name(&image));
+        .and_then(|image| subject::choice_name(&image, screen));
     depth.retain(|key, _| Some(key) == name.as_ref());
+    // It goes with the picture, whichever screen it was on.
+    let plain = |key: String| key.rsplit('/').next().unwrap_or_default().to_string();
     depth
+        .into_iter()
+        .map(|(key, choice)| (plain(key), choice))
+        .collect()
 }
 
 /// Saves everything to `path`, or only the look, or only screen `screen`'s.
@@ -877,7 +906,7 @@ fn save_to(path: &Path, what: What, screen: u32) -> Result<Saved, String> {
     }
     let theme = what != What::Everything;
     let depth = if theme {
-        depth_of(picture.as_deref())
+        depth_of(picture.as_deref(), if shared { 0 } else { screen })
     } else {
         read_depth(&depth_folder())
     };
@@ -995,13 +1024,19 @@ fn load_from(
     let picture = take(&manifest.wallpaper, "wallpaper", |m| m == Media::Image)?;
     let live = take(&manifest.live, "animated", Media::moves)?;
     let logo = take(&manifest.logo, "logo", |m| m != Media::Video)?;
-    let mut screens = BTreeMap::new();
+    // What else those screens had comes in the settings, unless only the look
+    // is here.
+    let mut screens = if screen.is_none() && !manifest.theme {
+        std::mem::take(&mut config.desktop.screens)
+    } else {
+        BTreeMap::new()
+    };
     if screen.is_none() {
         for (number, name) in &manifest.screens {
             let fits = number.parse::<u32>().is_ok_and(|n| n < MOST_SCREENS);
             if fits && let Some(path) = take(&Some(name.clone()), "wallpaper", |_| true)? {
-                let wallpaper = path.to_string_lossy().into_owned();
-                screens.insert(number.clone(), ScreenLook { wallpaper });
+                let look: &mut ScreenLook = screens.entry(number.clone()).or_default();
+                look.wallpaper = path.to_string_lossy().into_owned();
             }
         }
     }
@@ -1032,7 +1067,9 @@ fn load_from(
             to_show = None;
             if let Some(own) = live.or(picture.clone()) {
                 let look = config.desktop.screens.entry(number.to_string());
-                look.or_default().wallpaper = as_text(Some(own));
+                let look = look.or_default();
+                look.wallpaper = as_text(Some(own));
+                look.music.clear();
             }
         }
         None => {
@@ -1049,12 +1086,18 @@ fn load_from(
         settle(&mut config, &current, &notes(), &|id| app_here(id, &apps))
     };
 
+    // On another screen, what was painted there; the main one's stays.
+    let depth: BTreeMap<String, Value> = match screen {
+        Some(number) if number > 0 => (manifest.depth.into_iter())
+            .map(|(key, choice)| (format!("{number}/{key}"), choice))
+            .collect(),
+        _ => manifest.depth,
+    };
     let here = read_depth(&depth_folder());
     let before = Before {
         config: current,
         shown: before_shown,
-        depth: manifest
-            .depth
+        depth: depth
             .keys()
             .map(|key| (key.clone(), here.get(key).cloned()))
             .collect(),
@@ -1063,7 +1106,7 @@ fn load_from(
     fs::write(before_file(), serde_json::to_vec(&before).map_err(text)?).map_err(text)?;
 
     install_fonts(&mut reader, &manifest.fonts);
-    let depth = manifest.depth.into_iter().map(|(k, v)| (k, Some(v)));
+    let depth = depth.into_iter().map(|(k, v)| (k, Some(v)));
     write_depth(&depth_folder(), &depth.collect())?;
     let shown = Shown {
         all: to_show.clone().unwrap_or_default(),
@@ -1626,6 +1669,11 @@ mod tests {
         assert!(!is_kind("files/wallpaper.exe", |_| true));
         assert!(!is_kind("files/loop.mp4", |m| m == Media::Image));
         assert!(!is_key("..\\..\\shell"));
+        let name = "a".repeat(64);
+        assert!(is_key(&name) && is_key(&format!("1/{name}")));
+        for bad in ["..", "0", "01", "16", "C:", "1/2", ""] {
+            assert!(!is_key(&format!("{bad}/{name}")), "{bad}");
+        }
         fs::remove_dir_all(folder).map_err(text)
     }
 

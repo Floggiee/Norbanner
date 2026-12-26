@@ -299,7 +299,7 @@ pub fn draw(
         .state
         .brush
         .as_ref()
-        .filter(|_| ui.state.own_wall.is_none())
+        .filter(|brush| brush.screen == ui.state.screen)
     {
         super::depth::draw(ui, bounds, safe, brush);
         return placed;

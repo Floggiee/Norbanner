@@ -185,7 +185,7 @@ export interface Config {
     /** The GIF or video that plays as the wallpaper; empty for none. */
     liveWallpaper?: string;
     /** What each screen has of its own, by its number ("1", "2"…). */
-    screens?: Record<string, { wallpaper: string }>;
+    screens?: Record<string, { wallpaper?: string; music?: string }>;
     /** What does not fit on the main screen goes to the others. */
     spread?: boolean;
     /** The word being sung over a gradient, in place of the wallpaper. */
