@@ -190,7 +190,7 @@
   "fullWidthTabs": "आइकन वाले पूरी चौड़ाई के टैब",
   "dashboardSize": "आकार",
   "lyricsIsland": "लिरिक्स आइलैंड",
-  "lyricsIslandHint": "डेस्कटॉप पर ऊपर चल रहे गाने के सिंक किए गए बोल दिखाता है। गाना lrclib.net / Better Lyrics पर खोजता है।",
+  "lyricsIslandHint": "ऐप्स के ऊपर सिंक किए गए बोल दिखाता है। डैशबोर्ड या फ़ुलस्क्रीन ऐप खुलने पर छिप जाता है। गाने lrclib.net और Better Lyrics पर खोजता है।",
   "lyricsAnimation": "लिरिक्स एनिमेशन",
   "lyricsSource": "लिरिक्स सर्वर",
   "lyricsSourceHint": "लिरिक्स कहाँ खोजे जाएँ। सभी एक साथ हर सर्वर आज़माता है और सबसे अच्छा संस्करण रखता है।",

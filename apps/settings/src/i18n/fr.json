@@ -190,7 +190,7 @@
   "fullWidthTabs": "Onglets pleine largeur avec icônes",
   "dashboardSize": "Taille",
   "lyricsIsland": "Îlot des paroles",
-  "lyricsIslandHint": "Affiche en haut les paroles synchronisées du morceau en cours, sur le bureau. Cherche le morceau sur lrclib.net et Better Lyrics.",
+  "lyricsIslandHint": "Affiche les paroles synchronisées au-dessus des applications. Se masque lorsque le tableau de bord ou une application en plein écran est ouvert. Recherche les morceaux sur lrclib.net et Better Lyrics.",
   "lyricsAnimation": "Animation des paroles",
   "lyricsSource": "Serveur de paroles",
   "lyricsSourceHint": "Où chercher les paroles. Tous à la fois essaie chaque serveur et garde la meilleure version.",

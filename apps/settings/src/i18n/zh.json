@@ -190,7 +190,7 @@
   "fullWidthTabs": "带图标的全宽标签页",
   "dashboardSize": "大小",
   "lyricsIsland": "歌词岛",
-  "lyricsIslandHint": "在桌面顶部显示正在播放歌曲的同步歌词。会在 lrclib.net / Better Lyrics 上查找歌曲。",
+  "lyricsIslandHint": "在应用上方显示同步歌词。打开仪表盘或全屏应用时隐藏。通过 lrclib.net 和 Better Lyrics 查找歌曲。",
   "lyricsAnimation": "歌词动画",
   "lyricsSource": "歌词服务器",
   "lyricsSourceHint": "在哪里查找歌词。全部同时会尝试每个服务器并保留最佳版本。",

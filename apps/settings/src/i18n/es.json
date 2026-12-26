@@ -190,7 +190,7 @@
   "fullWidthTabs": "Pestañas de ancho completo con iconos",
   "dashboardSize": "Tamaño",
   "lyricsIsland": "Isla de letras",
-  "lyricsIslandHint": "Muestra arriba la letra sincronizada de la canción que suena, en el escritorio. Funciona con cualquier reproductor, como Spotify o YouTube. Busca la canción en lrclib.net y Better Lyrics.",
+  "lyricsIslandHint": "Muestra la letra sincronizada sobre las aplicaciones. Se oculta al abrir el panel o una aplicación a pantalla completa. Busca canciones en lrclib.net y Better Lyrics.",
   "lyricsAnimation": "Animación de la letra",
   "lyricsSource": "Servidor de letras",
   "lyricsSourceHint": "Dónde se buscan las letras. Todos a la vez prueba cada servidor y se queda con la mejor versión.",
