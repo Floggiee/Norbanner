@@ -8916,11 +8916,6 @@ impl App {
         // opens over the same spot.
         let anim_scale = self.config.appearance.anim();
         let on_desktop = self.state.active.is_none();
-        let line_moving = self
-            .state
-            .lyrics
-            .as_ref()
-            .is_some_and(|view| crate::modules::lyrics::moving(view, anim_scale, now));
         for screen in &mut self.screens {
             // The second bar goes before the lyrics where both would be.
             let strip = screen.folder.wanted && screen.strip_over(screen.placements.lyrics_open);
@@ -8931,9 +8926,6 @@ impl App {
                 && !strip;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
-                screen.dirty = true;
-            }
-            if line_moving && screen.lyrics.wanted {
                 screen.dirty = true;
             }
         }
@@ -8950,7 +8942,14 @@ impl App {
                 .collect()
         };
         for screen in &mut self.screens {
+            let lyrics_moving = self.state.lyrics.as_ref().is_some_and(|view| {
+                (screen.lyrics.wanted && crate::modules::lyrics::moving(view, anim_scale, now))
+                    || (screen.dashboard.wanted
+                        && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                        && crate::modules::dashboard::line_slide(view, anim_scale, now).is_some())
+            });
             let moving = screen.animating(now)
+                || lyrics_moving
                 || crate::notifications::banners::stack_animating(
                     &self.state,
                     screen,
@@ -8982,6 +8981,9 @@ impl App {
                 norbanner_shell::log::line(&format!("could not draw: {error:#}"));
                 lost |= self.gpu.is_lost();
             }
+            // draw consumes dirty/tick. Request the next frame afterwards so
+            // wants_frame keeps running through the final settled position.
+            screen.tick |= lyrics_moving;
             animating |= moving || screen.animating(now);
         }
         self.desktop_frame_drawn();
@@ -8991,7 +8993,6 @@ impl App {
         }
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
-        animating |= line_moving && island;
         // The wave moves at its own low rate, only while a song plays.
         let wave = island && self.state.media.as_ref().is_some_and(|t| t.playing);
         if wave != self.wave_running {

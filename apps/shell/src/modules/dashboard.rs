@@ -35,6 +35,7 @@ use std::{
 };
 
 mod media_page;
+pub(crate) use media_page::line_slide;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {

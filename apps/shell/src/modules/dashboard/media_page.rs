@@ -227,6 +227,19 @@ fn transport(ui: &mut Ui, track: &Track, row: Rect) {
     }
 }
 
+/// The renderer and the frame scheduler share the same transition window.
+pub(crate) fn line_slide(view: &state::LyricsView, scale: f32, now: Instant) -> Option<f32> {
+    let current = view.current?;
+    let previous = view.previous?;
+    let duration = Duration::from_secs_f32(0.32 * scale.max(0.));
+    let elapsed = now.saturating_duration_since(view.changed);
+    if previous.abs_diff(current) != 1 || elapsed >= duration {
+        return None;
+    }
+    let progress = Curve::StandardDecel.ease(elapsed.as_secs_f32() / duration.as_secs_f32());
+    Some(previous as f32 + (current as f32 - previous as f32) * progress)
+}
+
 fn lyrics_panel(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -278,15 +291,7 @@ fn lyrics_panel(ui: &mut Ui, area: Rect) {
     };
     ui.scroll(area, Action::LyricsOffset(0));
     let current = view.current.unwrap_or(0);
-    let mut center = current as f32;
-    let scale = ui.config.appearance.anim();
-    if scale > 0.
-        && let Some(previous) = view.previous.filter(|p| p.abs_diff(current) == 1)
-    {
-        let elapsed = ui.now.saturating_duration_since(view.changed).as_secs_f32();
-        let progress = Curve::StandardDecel.ease((elapsed / (0.32 * scale)).min(1.));
-        center += (previous as f32 - center) * (1. - progress);
-    }
+    let center = line_slide(view, ui.config.appearance.anim(), ui.now).unwrap_or(current as f32);
     ui.p.clip(area);
     let start = current.saturating_sub(5);
     for (i, lyrics) in view.lines.iter().enumerate().skip(start).take(11) {
@@ -298,15 +303,20 @@ fn lyrics_panel(ui: &mut Ui, area: Rect) {
             continue;
         }
         let ink = pal.on_surface_variant.mix(pal.primary, strength);
-        ui.p.text(
-            &lyrics.text,
-            row,
-            TextStyle::new(t.font.normal + strength * (t.font.large - t.font.normal))
-                .weight(if i == current { 700. } else { 500. })
-                .center()
-                .wrap(),
-            ink.fade(fade * (0.55 + strength * 0.45)),
-        );
+        // Keep DirectWrite's layout and line breaks stable through the slide.
+        let size = t.font.normal + strength * (t.font.large - t.font.normal);
+        let (cx, cy) = row.center();
+        ui.p.scaled(size / t.font.large, cx, cy, |p| {
+            p.text(
+                &lyrics.text,
+                row,
+                TextStyle::new(t.font.large)
+                    .weight(if i == current { 700. } else { 500. })
+                    .center()
+                    .wrap(),
+                ink.fade(fade * (0.55 + strength * 0.45)),
+            );
+        });
     }
     ui.p.unclip();
 }
@@ -314,6 +324,36 @@ fn lyrics_panel(ui: &mut Ui, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_requests_frames_only_between_adjacent_lines() {
+        let now = Instant::now();
+        let mut view = state::LyricsView {
+            lines: Default::default(),
+            current: Some(2),
+            previous: Some(1),
+            changed: now,
+            words: 0,
+            previous_words: 0,
+            word_changed: now,
+            offset_ms: 0,
+            offset_changed: None,
+        };
+        let at = |ms| now + Duration::from_millis(ms);
+        assert_eq!(line_slide(&view, 1., now), Some(1.));
+        assert!(line_slide(&view, 1., at(16)).is_some_and(|x| x > 1. && x < 2.));
+        assert!(line_slide(&view, 1., at(319)).is_some());
+        assert_eq!(line_slide(&view, 1., at(320)), None);
+        assert_eq!(line_slide(&view, 0., now), None);
+        assert!(line_slide(&view, 2., at(400)).is_some());
+        view.previous = Some(3);
+        assert!(line_slide(&view, 1., at(16)).is_some_and(|x| x > 2. && x < 3.));
+        view.previous = Some(0);
+        assert_eq!(line_slide(&view, 1., now), None);
+        view.previous = None;
+        assert_eq!(line_slide(&view, 1., now), None);
+    }
+
     #[test]
     fn elapsed_time_includes_hours_only_when_needed() {
         assert_eq!(time(9), "0:09");
