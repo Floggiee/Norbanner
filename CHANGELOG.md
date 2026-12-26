@@ -6,6 +6,68 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.39]
+
+### English
+
+- **Choose which app's media the bar controls**: with music and a video playing at once, scroll the mouse wheel over the bar's player to switch to the other app. The chosen app stays selected, even while another starts playing, until it closes.
+- **Every tray icon of a program**: for a program with several icons, such as two OneDrive accounts, *Open* now reaches each one, and *App menu* moves through them on repeated clicks.
+- Fixed: with the Windows taskbar at the top, a gap could stay under Norbanner's bar when maximising windows.
+- Fixed: after an update or a shell restart, a screen could keep an empty strip above the bar from the hidden Windows taskbar. It is now detected and repaired.
+
+### Español
+
+- **Elige qué app controla el reproductor de la barra**: con música y un video sonando a la vez, gira la rueda del ratón sobre el reproductor de la barra para pasar a la otra app. La app elegida se queda fija, aunque otra empiece a sonar, hasta que se cierre.
+- **Todos los iconos de bandeja de un programa**: en un programa con varios iconos, como dos cuentas de OneDrive, *Abrir* ahora llega a cada uno, y *Menú de la app* pasa de uno a otro con clics repetidos.
+- Arreglado: con la barra de Windows arriba, podía quedar un hueco bajo la barra de Norbanner al maximizar ventanas.
+- Arreglado: tras una actualización o un reinicio del shell, una pantalla podía conservar una franja vacía sobre la barra, de la barra de Windows oculta. Ahora se detecta y se repara.
+
+## [0.2.38]
+
+### English
+
+- **The bar only where you want it**: on every screen, only the main one, or the ones you choose. By [@KilzaNiko](https://github.com/KilzaNiko).
+- **Asks before shutting down or restarting**, in Norbanner's own look. It can be turned off in Settings. By [@KilzaNiko](https://github.com/KilzaNiko).
+- **The volume icon can open the mixer** instead of muting, and **the bar's text on the bare desktop** can be yours instead of "Norbanner". By [@KilzaNiko](https://github.com/KilzaNiko).
+- **Each screen on its own**: right-click the desktop of a screen and its picture, GIF or video, musical wallpaper and depth change only there; the menu says which screen it is. The second screen has depth too now. *Use the same wallpaper as the others* joins it to the main one again.
+- **Turn the Windows taskbar off completely**: a new switch under *Replace the taskbar*. Nothing of it can show or be clicked until Norbanner exits, and it needs no administrator. Without the switch, it is also hidden again the moment Windows brings it up, instead of up to a second later.
+- Fixed: after changing virtual desktop, Win+D could leave the desktop without its icons and widgets.
+- Going back to a full-screen game, Norbanner lets go of the pointer at once, and no longer borrows the game's input to open the launcher: the pointer could stay on screen.
+
+### Español
+
+- **La barra solo donde la quieras**: en todas las pantallas, solo en la principal o en las que elijas. Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **Pregunta antes de apagar o reiniciar**, con el estilo de Norbanner. Se puede quitar en Ajustes. Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **El icono de volumen puede abrir el mezclador** en vez de silenciar, y **el texto de la barra con el escritorio vacío** puede ser el tuyo en lugar de «Norbanner». Por [@KilzaNiko](https://github.com/KilzaNiko).
+- **Cada pantalla por su cuenta**: haz clic derecho en el escritorio de una pantalla y su imagen, GIF o video, el fondo musical y la profundidad cambian solo ahí; el menú dice qué pantalla es. La segunda pantalla ya tiene también profundidad. *Usar el mismo fondo que las demás* la vuelve a unir a la principal.
+- **Desactiva por completo la barra de Windows**: un interruptor nuevo bajo *Reemplazar la barra de tareas*. No se puede ver ni tocar hasta cerrar Norbanner, y no necesita administrador. Sin el interruptor, también se oculta de nuevo en cuanto Windows la saca, y no hasta un segundo después.
+- Arreglado: después de cambiar de escritorio virtual, Win+D podía dejar el escritorio sin sus iconos ni widgets.
+- Al volver a un juego en pantalla completa, Norbanner suelta el puntero al instante y ya no toma prestada la entrada del juego para abrir el lanzador: el puntero podía quedarse en pantalla.
+
+## [0.2.37]
+
+### English
+
+- **Drop anything on the desktop**: files and folders from Explorer or any app are copied or moved to the desktop, right where you drop them, and an app from the launcher becomes a shortcut.
+- **The desktop reaches every screen**: icons, boxes and widgets can be dragged from one screen to another, or sent there with *Move to screen* in an icon's menu. What does not fit comfortably on the main screen goes to the others; you can turn that off, or do it once, from *Organise*.
+- **A wallpaper for each screen**: a picture, GIF or video of its own for each screen other than the main one, from Settings or the desktop's menu.
+- **A bigger Settings window**: it opens larger, can be maximised, and remembers it.
+- **Only the theme**: export just the look, without your notes, icons, apps or shortcuts, to give it to someone. Exporting and importing now have a section of their own in Settings.
+- **Windows' Start menu stays out of the way**: while Norbanner's launcher takes its place it no longer shows, and Ctrl+Esc opens the launcher too.
+- **Close in the background apps ends the app**: it gets a moment to close by itself, and then it is ended with its helpers, even with a window open.
+- **Templates**: export one screen's wallpaper and widgets, and put a template on the screen you choose without changing the rest. The repository has a `templates` folder, and Settings shows what is in it.
+
+### Español
+
+- **Suelta lo que quieras en el escritorio**: los archivos y carpetas del Explorador o de cualquier aplicación se copian o se mueven al escritorio, justo donde los sueltas, y una aplicación del lanzador se convierte en acceso directo.
+- **El escritorio llega a todas las pantallas**: los iconos, las cajas y los widgets se arrastran de una pantalla a otra, o se envían con *Mover a la pantalla* en el menú de un icono. Lo que no cabe con holgura en la principal pasa a las demás; puedes quitarlo, o hacerlo una sola vez, desde *Organizar*.
+- **Un fondo para cada pantalla**: imagen, GIF o video propio para cada pantalla que no sea la principal, desde Ajustes o desde el menú del escritorio.
+- **Una ventana de Ajustes más grande**: se abre con más tamaño, se puede maximizar y lo recuerda.
+- **Solo el tema**: exporta únicamente el aspecto, sin tus notas, iconos, aplicaciones ni atajos, para dárselo a alguien. Exportar e importar tienen ahora su propia sección en Ajustes.
+- **El menú Inicio de Windows no estorba**: mientras el lanzador de Norbanner ocupa su lugar ya no aparece, y Ctrl+Esc también abre el lanzador.
+- **Cerrar en las aplicaciones en segundo plano termina la aplicación**: tiene un momento para cerrarse sola y después se finaliza con sus procesos auxiliares, aunque tenga una ventana abierta.
+- **Plantillas**: exporta el fondo y los widgets de una sola pantalla, y pon una plantilla en la pantalla que elijas sin cambiar el resto. El repositorio tiene una carpeta `templates` y Ajustes muestra lo que hay en ella.
+
 ## [0.2.36]
 
 ### English

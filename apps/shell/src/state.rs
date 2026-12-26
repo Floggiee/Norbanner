@@ -298,6 +298,9 @@ pub struct SystemState {
     /// The only monitor whose bar shows them; `None` for every bar.
     pub numbers_on: Option<isize>,
     pub active: Option<ActiveWindow>,
+    /// Temporary bar destination while Windows hands focus to a window
+    /// on a newly confirmed desktop. Other UI still uses the real foreground.
+    pub switching_app: Option<(isize, Instant)>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.
     pub tray: Vec<TrayEntry>,
@@ -316,6 +319,8 @@ pub struct SystemState {
     pub shelf: crate::shelf::Shelf,
     /// The intro or the Game Over, while one fills the screens.
     pub overlay: Option<crate::modules::overlay::Overlay>,
+    /// A shut down or restart waiting for the user to confirm it in-shell.
+    pub confirm_power: Option<crate::modules::confirm::Confirm>,
     /// The Wi-Fi panel.
     pub wifi: WifiView,
     /// The Bluetooth panel.
@@ -337,6 +342,12 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// The screen being drawn, by its number (0 = main): what follows is
+    /// what it shows.
+    pub screen: u32,
+    /// While a screen with a wallpaper of its own is drawn, with that one in
+    /// place of the shared one here: whether it moves.
+    pub own_wall: Option<bool>,
     /// The one it took the place of, while it fades in over it.
     pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
     /// What stands out in that wallpaper, for the widgets in depth, with the
@@ -344,6 +355,8 @@ pub struct SystemState {
     pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
     /// How the user wants that found, with the wallpaper's number.
     pub depth_choice: Option<(u32, norbanner_shell::subject::Choice)>,
+    /// How far looking for it has gone.
+    pub depth_search: crate::modules::depth::Search,
     /// The brush, while the user paints what stands out.
     pub brush: Option<crate::modules::depth::Brush>,
     /// The playing song's cover as a soft wash of colour, for the music
@@ -625,6 +638,13 @@ pub fn image_key(text: &str) -> u64 {
 }
 
 impl SystemState {
+    pub fn bar_foreground(&self, now: Instant) -> Option<isize> {
+        self.switching_app
+            .filter(|&(_, until)| now < until)
+            .map(|(hwnd, _)| hwnd)
+            .or_else(|| self.active.as_ref().map(|app| app.hwnd))
+    }
+
     /// The apps on each desktop as the bar of `monitor` shows them.
     #[must_use]
     pub fn bar_apps(

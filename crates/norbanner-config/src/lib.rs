@@ -26,6 +26,10 @@ pub mod quota;
 
 pub const CURRENT_VERSION: u32 = 4;
 
+/// What the bar's active-window item reads on the bare desktop unless the
+/// user picks another [`Bar::default_title`].
+pub const DEFAULT_BAR_TITLE: &str = "Norbanner";
+
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("could not access `{path}`")]
@@ -318,6 +322,12 @@ section!(General {
     language: Language = Language::System,
     /// Hide the Windows taskbar while the shell runs.
     replace_taskbar: bool = true,
+    /// Nothing of the Windows taskbar can show or take the mouse, even if
+    /// Windows brings it up (with the taskbar replaced).
+    taskbar_off: bool = false,
+    /// Windows' Start menu never shows while the shell runs (with its own
+    /// launcher on and the taskbar replaced).
+    hide_start: bool = true,
     /// Keep maximized windows inside the frame.
     reserve_space: bool = true,
     /// Look for a newer version while Settings is open, and once a day in
@@ -394,6 +404,81 @@ section!(BarPopouts {
     status_icons: bool = true,
 });
 
+/// Which monitors show the bar (`bar.monitors.mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BarMonitorsMode {
+    /// Every connected monitor (the default).
+    #[default]
+    All,
+    /// Only Windows' main monitor.
+    Primary,
+    /// The monitors listed in `BarMonitors::selected`.
+    Selected,
+}
+
+section!(
+    /// Which monitors show the bar.
+    BarMonitors {
+        mode: BarMonitorsMode = BarMonitorsMode::All,
+        /// Stable monitor ids (device interface paths such as
+        /// `\\?\DISPLAY#…`, or `\\.\DISPLAY1` when Windows has none) that
+        /// show the bar in `selected` mode.
+        selected: Vec<String> = Vec::new(),
+    }
+);
+
+impl BarMonitors {
+    /// Which of `monitors` (stable id, whether it is Windows' primary one)
+    /// show the bar, in the same order.
+    ///
+    /// In `selected` mode, when none of the chosen monitors is connected
+    /// (or none was chosen), the primary one shows the bar so it never
+    /// disappears; likewise `primary` mode falls back to the first monitor
+    /// if Windows reports no primary flag.
+    #[must_use]
+    pub fn visible(&self, monitors: &[(&str, bool)]) -> Vec<bool> {
+        let primary = || {
+            let mut shown = vec![false; monitors.len()];
+            if let Some(at) = monitors
+                .iter()
+                .position(|&(_, is_primary)| is_primary)
+                .or_else(|| (!monitors.is_empty()).then_some(0))
+            {
+                shown[at] = true;
+            }
+            shown
+        };
+        match self.mode {
+            BarMonitorsMode::All => vec![true; monitors.len()],
+            BarMonitorsMode::Primary => primary(),
+            BarMonitorsMode::Selected => {
+                // Device paths are case-insensitive in Windows.
+                let shown: Vec<bool> = monitors
+                    .iter()
+                    .map(|&(id, _)| {
+                        self.selected
+                            .iter()
+                            .any(|chosen| chosen.eq_ignore_ascii_case(id))
+                    })
+                    .collect();
+                if shown.iter().any(|&on| on) {
+                    shown
+                } else {
+                    primary()
+                }
+            }
+        }
+    }
+
+    /// Whether `monitors` (stable id, primary flag) show the bar on the
+    /// monitor at `index`.
+    #[must_use]
+    pub fn shown_at(&self, monitors: &[(&str, bool)], index: usize) -> bool {
+        self.visible(monitors).get(index).copied().unwrap_or(false)
+    }
+}
+
 section!(
     /// The bar along one screen edge.
     Bar {
@@ -415,6 +500,12 @@ section!(
         icon_size: String = "medium".into(),
         /// 20 to 100; 50 is `medium`.
         custom_icon_size: u32 = 50,
+        /// Which monitors show the bar: all (the default), only the main
+        /// one, or the chosen ones.
+        monitors: BarMonitors = BarMonitors::default(),
+        /// What the bar's active-window item reads when no window is open
+        /// (the bare desktop). Blank falls back to "Norbanner".
+        default_title: String = DEFAULT_BAR_TITLE.into(),
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
@@ -611,6 +702,9 @@ section!(
         drag_threshold: f32 = 30.0,
         /// `ctrl+alt+delete`-free shortcut for the session menu.
         hotkey: String = "ctrl+alt+end".into(),
+        /// Ask for confirmation in Norbanner's own UI before shutting down or
+        /// restarting (not for lock, sleep, hibernate or sign out).
+        confirm_power: bool = true,
     }
 );
 
@@ -1190,8 +1284,32 @@ section!(
         background: String = "glass".into(),
         /// Rolls up to its title unless the pointer is over it.
         auto_hide: bool = false,
+        /// Which screen it is on, numbered as the widgets' are.
+        #[serde(skip_serializing_if = "is_main")]
+        screen: u32 = 0,
     }
 );
+
+section!(
+    /// What one screen has of its own.
+    ScreenLook {
+        /// Its own wallpaper: a picture, a GIF or a video. Empty: the one
+        /// every screen shows.
+        wallpaper: String = String::new(),
+        /// Whether it shows the musical wallpaper: `on` or `off`. Empty: as
+        /// the main one, unless it has its own wallpaper.
+        music: String = String::new(),
+        /// Its colours, as the ones every screen shows; empty for those.
+        music_color: String = String::new(),
+        music_left: String = String::new(),
+        music_right: String = String::new(),
+    }
+);
+
+/// Whether a screen's number is the main one's.
+fn is_main(screen: &u32) -> bool {
+    *screen == 0
+}
 
 section!(
     /// A saved arrangement of the desktop, applied from Settings.
@@ -1234,6 +1352,16 @@ section!(
         /// cell (column, row). Unknown items fill the first free cells; at
         /// first the layout comes from Windows' desktop.
         icon_cells: std::collections::BTreeMap<String, [u32; 2]> = std::collections::BTreeMap::new(),
+        /// The screen of each desktop item that is not on the main one (id,
+        /// lowercase → number). With that screen away it shows on the main
+        /// one, and goes back when the screen does.
+        icon_screens: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new(),
+        /// With several screens, new items and boxes go on to the next one
+        /// once they fill half of the main one. Off, only when it is full.
+        spread: bool = true,
+        /// What each screen but the main one has of its own, by its number (1
+        /// and on, left to right).
+        screens: std::collections::BTreeMap<String, ScreenLook> = std::collections::BTreeMap::new(),
         /// How icons are laid out: `free` (where the user puts them) or
         /// `categories` (grouped in a box per category, placed by the shell).
         arrange: String = "free".into(),
@@ -1279,7 +1407,95 @@ section!(
     }
 );
 
+/// Where the musical wallpaper's colours come from, and the user's own two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MusicLook<'a> {
+    pub color: &'a str,
+    pub left: &'a str,
+    pub right: &'a str,
+}
+
 impl Desktop {
+    /// Whether screen `number` is to show the musical wallpaper; `own`: its
+    /// own wallpaper shows.
+    #[must_use]
+    pub fn music_on(&self, number: u32, own: bool) -> bool {
+        let look = self.screens.get(&number.to_string());
+        match look.filter(|_| number > 0).map(|look| look.music.as_str()) {
+            Some("on") => true,
+            Some("off") => false,
+            _ => self.music_wallpaper && !own,
+        }
+    }
+
+    /// The colours of screen `number`'s musical wallpaper.
+    #[must_use]
+    pub fn music_look(&self, number: u32) -> MusicLook<'_> {
+        match self.screens.get(&number.to_string()) {
+            Some(look) if number > 0 && !look.music_color.is_empty() => MusicLook {
+                color: &look.music_color,
+                left: &look.music_left,
+                right: &look.music_right,
+            },
+            _ => MusicLook {
+                color: &self.music_color,
+                left: &self.music_left,
+                right: &self.music_right,
+            },
+        }
+    }
+
+    /// Sets the colours of screen `number`'s musical wallpaper.
+    pub fn set_music_look(&mut self, number: u32, color: &str, left: &str, right: &str) {
+        if number == 0 {
+            self.music_color = color.into();
+            self.music_left = left.into();
+            self.music_right = right.into();
+        } else {
+            let look = self.screens.entry(number.to_string()).or_default();
+            look.music_color = color.into();
+            look.music_left = left.into();
+            look.music_right = right.into();
+        }
+    }
+
+    /// Gives screen `number` as its own all it takes from the main one now
+    /// (`shared`: the wallpaper there is), so that either can change without
+    /// the other. Nothing it shows changes.
+    pub fn keep_screen(&mut self, number: u32, shared: &str) {
+        if number == 0 {
+            return;
+        }
+        let musical = self.music_on(number, !self.own_wallpaper(number).is_empty());
+        let colours = self.music_look(number);
+        let (color, left, right) = (
+            colours.color.to_string(),
+            colours.left.to_string(),
+            colours.right.to_string(),
+        );
+        if musical {
+            self.set_music_look(number, &color, &left, &right);
+        }
+        let look = self.screens.entry(number.to_string()).or_default();
+        look.music = if musical { "on" } else { "off" }.into();
+        if look.wallpaper.is_empty() {
+            look.wallpaper = shared.into();
+        }
+    }
+
+    /// The wallpaper screen `number` has of its own; empty for none. The
+    /// main one never does: it shows the wallpaper itself, which gives the
+    /// colours.
+    #[must_use]
+    pub fn own_wallpaper(&self, number: u32) -> &str {
+        if number == 0 {
+            return "";
+        }
+        self.screens
+            .get(&number.to_string())
+            .map_or("", |look| look.wallpaper.as_str())
+    }
+
     /// The desktop icon image size selected by the user, in logical pixels.
     #[must_use]
     pub fn icon_size_px(&self) -> u32 {
@@ -1406,6 +1622,20 @@ impl Config {
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         self.bar.custom_hover_delay_ms = self.bar.custom_hover_delay_ms.clamp(10, 2000);
+        // The desktop title is trimmed; left blank, it goes back to Norbanner.
+        let title = self.bar.default_title.trim().to_string();
+        self.bar.default_title = if title.is_empty() {
+            DEFAULT_BAR_TITLE.to_string()
+        } else {
+            title
+        };
+        // Chosen monitors: trimmed, without blanks or repeats.
+        let mut seen = std::collections::BTreeSet::new();
+        self.bar.monitors.selected = std::mem::take(&mut self.bar.monitors.selected)
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty() && seen.insert(id.clone()))
+            .collect();
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1762,6 +1992,36 @@ mod tests {
         restarted.appearance.design = Design::Norbanner;
         assert_eq!(restarted.for_shell(), original);
         Ok(())
+    }
+
+    #[test]
+    fn a_screen_changes_without_the_others() {
+        let mut desktop = Desktop {
+            music_wallpaper: true,
+            music_color: "theme".into(),
+            ..Desktop::default()
+        };
+        // With nothing of its own, it does what the main one does.
+        assert!(desktop.music_on(1, false));
+        assert!(!desktop.music_on(1, true));
+        desktop.keep_screen(1, "C:\\a.jpg");
+        desktop.music_wallpaper = false;
+        desktop.set_music_look(0, "own", "#000000", "#ffffff");
+        assert_eq!(desktop.own_wallpaper(1), "C:\\a.jpg");
+        assert!(desktop.music_on(1, true) && !desktop.music_on(0, false));
+        assert_eq!(desktop.music_look(1).color, "theme");
+        assert_eq!(desktop.music_look(0).color, "own");
+        // Kept once: the main one's new wallpaper is not its own.
+        desktop.keep_screen(1, "C:\\b.jpg");
+        assert_eq!(desktop.own_wallpaper(1), "C:\\a.jpg");
+        // And the other way: what it changes stays on it.
+        desktop.keep_screen(2, "C:\\b.jpg");
+        assert!(!desktop.music_on(2, true));
+        desktop.set_music_look(2, "song", "", "");
+        assert_eq!(desktop.music_look(0).color, "own");
+        // The main one has nothing apart.
+        desktop.keep_screen(0, "C:\\b.jpg");
+        assert!(!desktop.screens.contains_key("0"));
     }
 
     #[test]
@@ -2399,5 +2659,120 @@ mod tests {
     fn parses_hex() {
         assert_eq!(parse_hex("#9ccbfb"), Some(0x9ccbfb));
         assert_eq!(parse_hex("zz"), None);
+    }
+
+    #[test]
+    fn bar_monitors_default_to_every_monitor() {
+        let config = Config::default();
+        assert_eq!(config.bar.monitors.mode, BarMonitorsMode::All);
+        assert!(config.bar.monitors.selected.is_empty());
+        let monitors = [("a", true), ("b", false), ("c", false)];
+        assert_eq!(config.bar.monitors.visible(&monitors), [true, true, true]);
+    }
+
+    #[test]
+    fn bar_monitors_primary_mode_shows_only_the_primary() {
+        let monitors = [("a", false), ("b", true), ("c", false)];
+        let bar = BarMonitors {
+            mode: BarMonitorsMode::Primary,
+            selected: vec!["c".into()],
+        };
+        assert_eq!(bar.visible(&monitors), [false, true, false]);
+        // No primary reported: the first monitor stands in.
+        assert_eq!(bar.visible(&[("a", false), ("b", false)]), [true, false]);
+        assert!(bar.visible(&[]).is_empty());
+    }
+
+    #[test]
+    fn bar_monitors_selected_mode_shows_only_the_chosen_ones_present() {
+        let monitors = [("a", true), ("b", false), ("c", false)];
+        let bar = BarMonitors {
+            mode: BarMonitorsMode::Selected,
+            selected: vec!["B".into(), "c".into(), "gone".into()],
+        };
+        assert_eq!(bar.visible(&monitors), [false, true, true]);
+        // The primary is not forced on when another chosen monitor is here.
+        let only_secondary = BarMonitors {
+            mode: BarMonitorsMode::Selected,
+            selected: vec!["c".into()],
+        };
+        assert_eq!(only_secondary.visible(&monitors), [false, false, true]);
+    }
+
+    #[test]
+    fn bar_monitors_selected_mode_falls_back_to_the_primary() {
+        let monitors = [("a", false), ("b", true), ("c", false)];
+        // Empty list: the bar still shows on the primary.
+        let empty = BarMonitors {
+            mode: BarMonitorsMode::Selected,
+            selected: Vec::new(),
+        };
+        assert_eq!(empty.visible(&monitors), [false, true, false]);
+        // Chosen monitors are all disconnected.
+        let disconnected = BarMonitors {
+            mode: BarMonitorsMode::Selected,
+            selected: vec!["gone".into(), "also-gone".into()],
+        };
+        assert_eq!(disconnected.visible(&monitors), [false, true, false]);
+    }
+
+    #[test]
+    fn bar_monitors_round_trip_and_tidy_selected_ids() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"monitors":{"mode":"selected","selected":[" b ","","b","a"]}}}"#,
+        )?;
+        assert_eq!(config.bar.monitors.mode, BarMonitorsMode::Selected);
+        let config = config.sanitized();
+        assert_eq!(config.bar.monitors.selected, ["b", "a"]);
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(saved["bar"]["monitors"]["mode"], "selected");
+        assert_eq!(
+            saved["bar"]["monitors"]["selected"],
+            serde_json::json!(["b", "a"])
+        );
+        let back: Config = serde_json::from_value(saved)?;
+        assert_eq!(back.bar.monitors, config.bar.monitors);
+        Ok(())
+    }
+
+    #[test]
+    fn bar_default_title_defaults_trims_and_falls_back() -> Result<(), serde_json::Error> {
+        // Default, and partial files that do not name it yet.
+        assert_eq!(Config::default().bar.default_title, DEFAULT_BAR_TITLE);
+        let legacy: Config = serde_json::from_str(r#"{"bar":{"persistent":false}}"#)?;
+        assert_eq!(legacy.bar.default_title, DEFAULT_BAR_TITLE);
+        // Surrounding spaces are dropped, and the trimmed value round-trips.
+        let parsed: Config = serde_json::from_str(r#"{"bar":{"defaultTitle":"  My PC  "}}"#)?;
+        let config = parsed.sanitized();
+        assert_eq!(config.bar.default_title, "My PC");
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(saved["bar"]["defaultTitle"], "My PC");
+        let back: Config = serde_json::from_value(saved)?;
+        assert_eq!(back.bar.default_title, "My PC");
+        // Empty or whitespace-only goes back to the project's name.
+        for blank in ["", "   ", "\t\n"] {
+            let mut config = Config::default();
+            config.bar.default_title = blank.into();
+            assert_eq!(config.sanitized().bar.default_title, DEFAULT_BAR_TITLE);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn confirm_power_defaults_to_on_and_survives_a_round_trip() -> Result<(), serde_json::Error> {
+        let config = Config::default();
+        assert!(config.session.confirm_power);
+        let saved = serde_json::to_value(&config)?;
+        assert_eq!(saved["session"]["confirmPower"], serde_json::json!(true));
+        let mut off = Config::default();
+        off.session.confirm_power = false;
+        let saved = serde_json::to_value(&off)?;
+        assert_eq!(saved["session"]["confirmPower"], serde_json::json!(false));
+        let back: Config = serde_json::from_value(saved)?;
+        assert_eq!(back.session, off.session);
+        // A file saved before the option exists takes the default.
+        let old: Config = serde_json::from_str(r#"{"session":{"enabled":true}}"#)?;
+        assert!(old.session.confirm_power);
+        Ok(())
     }
 }

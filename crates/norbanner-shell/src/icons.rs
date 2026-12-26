@@ -204,10 +204,7 @@ fn premultiply(bgra: &mut [u8]) {
     }
 }
 
-/// Makes an icon safe to draw over anything: colours never brighter than
-/// their alpha allows (Windows hands some icons with such pixels, which
-/// show as a glowing edge), and without the faint one-pixel ring the shell
-/// draws around small icons it enlarges.
+/// Removes the shell's faint border and normalizes cached icons for Direct2D.
 pub fn tidy(image: &mut IconImage) {
     let (w, h) = (image.width as usize, image.height as usize);
     if w < 3 || h < 3 || image.bgra.len() < w * h * 4 {
@@ -223,6 +220,19 @@ pub fn tidy(image: &mut IconImage) {
         for &i in &ring {
             image.bgra[i * 4..i * 4 + 4].fill(0);
         }
+    }
+    // Shell bitmaps can carry straight alpha. Detect it across the image:
+    // darker pixels can still have all channels below alpha. Ignore hidden
+    // RGB and one level of rounding noise to avoid scaling an icon twice.
+    let straight = image
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| px[3] != 0 && px[..3].iter().any(|&c| c > px[3].saturating_add(1)));
+    if straight {
+        premultiply(&mut image.bgra);
+        return;
     }
     for px in image.bgra.as_chunks_mut::<4>().0 {
         let a = px[3];
@@ -333,7 +343,40 @@ mod tests {
         tidy(&mut image);
         assert_eq!(&image.bgra[0..4], &[0, 0, 0, 0]);
         let middle = (4 + 1) * 4;
-        assert_eq!(&image.bgra[middle..middle + 4], &[100, 10, 10, 100]);
+        assert_eq!(&image.bgra[middle..middle + 4], &[78, 4, 4, 100]);
+    }
+
+    #[test]
+    fn tidy_preserves_edge_hue_and_scales_dark_pixels_only_once() {
+        let mut image = IconImage {
+            width: 3,
+            height: 3,
+            bgra: [255, 95, 62, 255].repeat(9),
+        };
+        image.bgra[..8].copy_from_slice(&[255, 96, 62, 53, 40, 20, 10, 128]);
+        tidy(&mut image);
+        assert_eq!(
+            &image.bgra[..12],
+            &[53, 20, 13, 53, 20, 10, 5, 128, 255, 95, 62, 255]
+        );
+        let once = image.clone();
+        tidy(&mut image);
+        assert_eq!(image, once);
+    }
+
+    #[test]
+    fn tidy_ignores_hidden_rgb_and_rounding_when_detecting_straight_alpha() {
+        let mut image = IconImage {
+            width: 3,
+            height: 3,
+            bgra: [53, 20, 13, 53].repeat(9),
+        };
+        image.bgra[..8].copy_from_slice(&[255, 255, 255, 0, 54, 20, 13, 53]);
+        tidy(&mut image);
+        assert_eq!(
+            &image.bgra[..12],
+            &[0, 0, 0, 0, 53, 20, 13, 53, 53, 20, 13, 53]
+        );
     }
 
     #[test]

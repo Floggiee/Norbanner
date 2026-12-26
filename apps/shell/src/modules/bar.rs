@@ -122,6 +122,22 @@ impl BarState {
         }
         self.desktop_pill.value(now)
     }
+
+    /// Forgets where its items were last drawn: for a screen whose bar is
+    /// hidden, so none of its hover spots or drop targets linger.
+    pub fn clear(&mut self) {
+        self.app_tiles.clear();
+        self.tray = None;
+        self.network = None;
+        self.bluetooth = None;
+        self.keyboard = None;
+        self.battery = None;
+        self.power = None;
+        self.folder_tiles.clear();
+        self.add_folder = None;
+        self.folder_open = None;
+        self.hidden.clear();
+    }
 }
 
 /// The bar's full width for these tokens and border.
@@ -627,6 +643,8 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         Rect::new(rect.x, rect.y, previous.x - rect.x, rect.h),
         Action::OpenPlayer,
     );
+    // The wheel moves between the apps playing (music, a video in a browser).
+    ui.scroll(rect, Action::Media(crate::media::Control::Source(0)));
     // Skipping back and forward, dimmed when the player can't.
     for (r, glyph, can, control) in [
         (
@@ -1193,7 +1211,7 @@ fn workspaces(
         .last_desktop
         .replace(current)
         .is_some_and(|last| last != current);
-    let front = ui.state.active.as_ref().map(|w| w.hwnd);
+    let front = ui.state.bar_foreground(ui.now);
     let side = t.bar_tile;
     let (cx, cy) = rect.center();
     let start = along.span(rect).0;
@@ -1593,15 +1611,24 @@ fn app_label(ui: &Ui, active: &crate::state::ActiveWindow) -> String {
 }
 
 /// What the active-window entry reads: the active app's name, or the
-/// project's name on the bare desktop, so the bar is never left empty there.
+/// configured desktop title on the bare desktop, so the bar is never left
+/// empty there.
 fn active_label(ui: &Ui) -> String {
-    ui.state
-        .active
-        .as_ref()
-        .map_or_else(|| DESKTOP_LABEL.to_string(), |active| app_label(ui, active))
+    ui.state.active.as_ref().map_or_else(
+        || desktop_label(&ui.config.bar.default_title),
+        |active| app_label(ui, active),
+    )
 }
 
-const DESKTOP_LABEL: &str = "Norbanner";
+/// The desktop title, trimmed; blank falls back to Norbanner's own name.
+fn desktop_label(configured: &str) -> String {
+    let title = configured.trim();
+    if title.is_empty() {
+        norbanner_config::DEFAULT_BAR_TITLE.to_string()
+    } else {
+        title.to_string()
+    }
+}
 
 fn title_padding(t: &crate::tokens::Tokens) -> f32 {
     if t.material {
@@ -2362,6 +2389,15 @@ mod tests {
         assert!(position > 1.0 && position < 3.0);
         assert_eq!(state.desktop_position(0, 1.0, halfway), position);
         assert_eq!(state.desktop_position(0, 0.0, halfway), 0.0);
+    }
+
+    #[test]
+    fn the_desktop_label_uses_the_configured_title() {
+        assert_eq!(desktop_label("My PC"), "My PC");
+        assert_eq!(desktop_label("  Mi escritorio  "), "Mi escritorio");
+        // Blank leaves the bar with Norbanner's own name, never empty.
+        assert_eq!(desktop_label(""), norbanner_config::DEFAULT_BAR_TITLE);
+        assert_eq!(desktop_label("   "), norbanner_config::DEFAULT_BAR_TITLE);
     }
 
     #[test]
