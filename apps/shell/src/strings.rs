@@ -2040,6 +2040,25 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Workspaces", "Espacios", "Espaces", "Espaços"],
     ),
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
+    ("tab_media", ["Media", "Multimedia", "Médias", "Mídia"]),
+    (
+        "lyrics_island_hint",
+        [
+            "Look up lyrics online and show them here and in the desktop lyrics island.",
+            "Busca letras en línea para verlas aquí y en la isla de letras del escritorio.",
+            "Rechercher les paroles en ligne pour les afficher ici et dans l’îlot du bureau.",
+            "Buscar letras online para exibi-las aqui e na ilha de letras da área de trabalho.",
+        ],
+    ),
+    (
+        "show_lyrics",
+        [
+            "Enable synced lyrics",
+            "Activar letras sincronizadas",
+            "Activer les paroles synchronisées",
+            "Ativar letras sincronizadas",
+        ],
+    ),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
     (
         "weather_loading",

@@ -21,10 +21,7 @@ pub enum Slider {
     LauncherPins,
     Volume,
     Brightness(isize),
-    /// Playback position, as a fraction of the active track. Nothing draws
-    /// a seek bar since the Media page left the dashboard; the player keeps
-    /// the ability for the next one.
-    #[expect(dead_code, reason = "no seek bar is drawn at the moment")]
+    /// Playback position, as a fraction of the active track.
     MediaSeek,
     /// An app's volume in the mixer (its `MixerEntry::id`).
     App(u64),

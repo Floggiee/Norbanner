@@ -1130,6 +1130,9 @@ fn can_run_as_admin(id: &str) -> bool {
 pub(crate) fn plays_from(app_id: &str, source: &str) -> bool {
     let id = app_id.to_lowercase();
     let source = source.to_lowercase();
+    if source.contains(['\\', '/']) {
+        return id == source;
+    }
     if id == format!("shell:appsfolder\\{source}") {
         return true;
     }
@@ -1160,6 +1163,35 @@ pub(crate) fn plays_from(app_id: &str, source: &str) -> bool {
     let leaf = id.rsplit(['\\', '/']).next().unwrap_or_default();
     let stem = |s: &str| s.split('.').next().unwrap_or_default().to_string();
     !leaf.is_empty() && stem(leaf) == stem(&source)
+}
+
+/// A session identifies an app, not an individual browser tab. Prefer a
+/// window already showing the track, then one on the current desktop.
+fn player_window(
+    state: &SystemState,
+    track: &media::Track,
+    title: impl Fn(isize) -> String,
+) -> Option<(usize, isize)> {
+    let song = track.title.trim().to_lowercase();
+    state
+        .desktop_apps
+        .iter()
+        .enumerate()
+        .flat_map(|(desktop, apps)| {
+            apps.iter()
+                .filter(|app| track.belongs_to(&app.app_id))
+                .flat_map(move |app| app.windows.iter().map(move |&hwnd| (desktop, hwnd)))
+        })
+        .max_by_key(|&(desktop, hwnd)| {
+            (
+                !song.is_empty() && title(hwnd).to_lowercase().contains(&song),
+                desktop == state.desktops.current,
+                state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.hwnd == hwnd),
+            )
+        })
 }
 
 /// The text on the clipboard, if any.
@@ -2595,6 +2627,10 @@ impl App {
         }
         if !self.defer_window_scan() {
             self.see_maximized(foreground);
+        } else if self.desktop_switch.is_none() && self.state.switch_target(now).is_none() {
+            // A second foreground change during a slide can be the last
+            // event. Recheck maximized windows once the bar has settled.
+            self.schedule_window_refresh();
         }
         let own = self.screens.iter().any(|s| s.id() == foreground)
             || foreground == self.control.0 as isize;
@@ -3921,8 +3957,7 @@ impl App {
         }
     }
 
-    /// Whether lyrics are looked up for the island, the visible Media page,
-    /// or a desktop widget that needs them.
+    /// The Media page shares the lyrics already requested for the island or widgets.
     fn lyrics_wanted(&self) -> bool {
         self.config.dashboard.lyrics || self.desk_wants_lyrics()
     }
@@ -4304,7 +4339,7 @@ impl App {
                 }
             }
         } else {
-            screen.launcher.set(false, scale, now);
+            screen.launcher.close_now();
             // The other panels on that side make way for it.
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
@@ -4360,6 +4395,16 @@ impl App {
             screen.dirty = true;
         }
         self.keyboard = None;
+    }
+
+    fn close_drawers(&mut self, now: Instant) {
+        self.close_keyboard_drawers();
+        let scale = self.config.appearance.anim();
+        for screen in &mut self.screens {
+            screen.dashboard.set(false, scale, now);
+            screen.dashboard_pinned = false;
+            screen.osd.set(false, scale, now);
+        }
     }
 
     fn close_battery(&mut self) {
@@ -5320,6 +5365,7 @@ impl App {
             | Action::ClearNotifications
             | Action::OpenWindowsNotifications => self.notification_action(action),
             Action::ToggleLauncher => self.toggle_launcher(),
+            Action::LauncherCommands => self.open_launcher_at(""),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
             Action::DashboardPage(page) => {
@@ -5358,13 +5404,7 @@ impl App {
                 if self.keyboard.is_none() && self.screens.iter().any(|s| s.dashboard.wanted) {
                     self.return_focus();
                 }
-                self.close_keyboard_drawers();
-                let scale = self.config.appearance.anim();
-                for screen in &mut self.screens {
-                    screen.dashboard.set(false, scale, now);
-                    screen.dashboard_pinned = false;
-                    screen.osd.set(false, scale, now);
-                }
+                self.close_drawers(now);
             }
             Action::Launch(id) | Action::LauncherApp(id) => {
                 self.launcher.record(&id);
@@ -6203,33 +6243,30 @@ impl App {
     /// Brings the app that is playing to the front, on whatever desktop it
     /// is; opens it when it has no window.
     fn open_player(&mut self) {
-        let Some(source) = self.state.media.as_ref().map(|t| t.app.clone()) else {
+        let Some(track) = self.state.media.clone() else {
             return;
         };
-        if source.is_empty() {
+        if track.app.is_empty() {
             return;
         }
-        let found = self
-            .state
-            .desktop_apps
-            .iter()
-            .enumerate()
-            .find_map(|(desktop, apps)| {
-                apps.iter()
-                    .find(|app| plays_from(&app.app_id, &source))
-                    .map(|app| (desktop, app.windows.clone()))
-            });
-        self.close_keyboard_drawers();
+        let found = player_window(&self.state, &track, tracker::title).or_else(|| {
+            // Media events can arrive before the debounced window scan.
+            self.refresh_desktop_apps();
+            player_window(&self.state, &track, tracker::title)
+        });
+        // Hand focus directly to the player, skipping the previous app.
+        self.close_drawers(Instant::now());
         match found {
-            Some((desktop, windows)) if !windows.is_empty() => {
+            Some((desktop, hwnd)) => {
                 if desktop == self.state.desktops.current {
-                    shell_launcher::activate(&windows);
+                    shell_launcher::activate(&[hwnd]);
                 } else {
-                    self.go_to_desktop(desktop, windows);
+                    self.go_to_desktop(desktop, vec![hwnd]);
                 }
             }
-            _ => {
+            None => {
                 // No window: open it (Store and web apps by their id).
+                let source = track.app;
                 let id = if source.to_lowercase().ends_with(".exe") {
                     source
                 } else {
@@ -6993,7 +7030,7 @@ impl App {
                 let dashboard_visible = self.screens.iter().any(|screen| {
                     screen.dashboard.wanted
                         && !screen.is_fullscreen
-                        && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                        && screen.dash_state.page.shows_media()
                 });
                 if dashboard_visible
                     && now.duration_since(self.dashboard_tick) >= Duration::from_millis(100)
@@ -7002,7 +7039,7 @@ impl App {
                     for screen in &mut self.screens {
                         if screen.dashboard.wanted
                             && !screen.is_fullscreen
-                            && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                            && screen.dash_state.page.shows_media()
                         {
                             screen.dirty = true;
                         }
@@ -8004,13 +8041,10 @@ impl App {
         // Invalidate only that page on its visible tick; the renderer does
         // not need an animation frame for every playing track.
         let now = Instant::now();
-        let media_visible = self.screens.iter().any(|screen| {
-            screen.dashboard.wanted
-                && matches!(
-                    screen.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        let media_visible = self
+            .screens
+            .iter()
+            .any(|screen| screen.dashboard.wanted && screen.dash_state.page.shows_media());
         let media_advancing = media_visible
             && self
                 .state
@@ -8020,9 +8054,7 @@ impl App {
                 .is_some_and(|timeline| timeline.advancing(now));
         if media_advancing {
             for screen in &mut self.screens {
-                if screen.dashboard.wanted
-                    && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
-                {
+                if screen.dashboard.wanted && screen.dash_state.page.shows_media() {
                     screen.dirty = true;
                 }
             }
@@ -8863,13 +8895,10 @@ impl App {
 
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
-        let media_dashboard_visible = self.screens.iter().any(|s| {
-            s.dashboard.wanted
-                && matches!(
-                    s.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        let media_dashboard_visible = self
+            .screens
+            .iter()
+            .any(|s| s.dashboard.wanted && s.dash_state.page.shows_media());
         // The lyrics follow the song's position too.
         let lyrics_on = self.config.dashboard.lyrics && self.state.media.is_some();
         // The desktop's music and lyrics widgets follow the position too.
@@ -9081,7 +9110,7 @@ impl App {
             || self.screens.iter().any(|screen| {
                 screen.dashboard.wanted
                     && !screen.is_fullscreen
-                    && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                    && screen.dash_state.page.shows_media()
             })
             || self.state.plug.is_some_and(|(_, at)| {
                 at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
@@ -9439,7 +9468,36 @@ mod tests {
     }
 
     #[test]
+    fn player_prefers_the_track_title_then_the_current_desktop() {
+        let window = |app: &str, hwnd| DesktopApp {
+            app_id: app.into(),
+            windows: vec![hwnd],
+            ..Default::default()
+        };
+        let mut state = SystemState::default();
+        state.desktops.current = 1;
+        state.desktop_apps = vec![
+            vec![window(r"c:\browser\zen.exe", 1)],
+            vec![window(r"c:\browser\zen.exe", 2), window("editor.exe", 3)],
+        ];
+        let mut track = media::Track::default();
+        track.app = "Zen.exe".into();
+        track.title = "Evening".into();
+        let title = |hwnd| match hwnd {
+            1 => "EVENING - Zen Browser".into(),
+            3 => "Evening".into(),
+            _ => "Other tab".into(),
+        };
+        assert_eq!(player_window(&state, &track, title), Some((0, 1)));
+        track.title.clear();
+        assert_eq!(player_window(&state, &track, title), Some((1, 2)));
+        track.app = "Another.exe".into();
+        assert_eq!(player_window(&state, &track, title), None);
+    }
+
+    #[test]
     fn players_match_their_apps() {
+        assert!(plays_from(r"c:\browser\zen.exe", r"C:\Browser\Zen.exe"));
         // Programs by their file name, with or without ".exe".
         assert!(plays_from(
             r"c:\users\a\appdata\roaming\spotify\spotify.exe",

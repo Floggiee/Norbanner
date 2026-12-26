@@ -1192,8 +1192,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         rect.h - m.pad - m.strip,
     );
     let wallpaper_gallery = launcher.in_gallery();
-    let search = Rect::new(inner.x, inner.y, inner.w, m.search);
+    let search = Rect::new(inner.x, inner.y, inner.w - m.search - m.gap, m.search);
     search_field(ui, search, launcher);
+    let commands = Rect::new(search.right() + m.gap, search.y, m.search, m.search);
+    ui.icon_button(
+        commands,
+        icons::TERMINAL,
+        m.search * 0.54,
+        1.0,
+        Some(ui.pal.secondary_container),
+        ui.pal.on_secondary_container,
+        Action::LauncherCommands,
+    );
     let body = if wallpaper_gallery {
         let top = search.bottom();
         Rect::new(inner.x, top, inner.w, inner.bottom() - m.pad - top)
@@ -2001,9 +2011,45 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     ];
     let gap = 4.0 * m.d;
     let total = buttons.len() as f32 * (side + gap) - gap + 10.0 * m.d;
-    let account = Rect::new(rect.x, avatar.y, (rect.w - total - gap).max(0.0), side);
+    let available = (rect.w - total - gap * 3.0).max(0.0);
+    let account_w = if ui.config.dashboard.enabled {
+        (available - gap * 2.0) / 2.0
+    } else {
+        available
+    };
+    let account = Rect::new(rect.x, avatar.y, account_w, side);
+    if ui.config.session.enabled {
+        ui.button(account, side / 2.0, pal.on_surface, Action::ToggleSession);
+    }
     if ui.config.dashboard.enabled {
-        ui.button(account, side / 2.0, pal.on_surface, Action::ToggleDashboard);
+        let dashboard = account.offset(account.w + gap * 2.0, 0.0);
+        ui.p.rect(dashboard, side / 2.0, pal.secondary_container);
+        ui.button(
+            dashboard,
+            side / 2.0,
+            pal.on_secondary_container,
+            Action::ToggleDashboard,
+        );
+        let style = TextStyle::new(t.font.smaller).weight(600.0).center();
+        let label = word("tab_dashboard");
+        let icon = side * 0.5;
+        let width =
+            (ui.p.measure(label, style).0 + gap).min((dashboard.w - icon - gap * 4.0).max(0.0));
+        let group = dashboard.centered(icon + gap + width, side);
+        ui.p.icon(
+            icons::APPS,
+            group.x + icon / 2.0,
+            cy,
+            icon,
+            1.0,
+            pal.on_secondary_container,
+        );
+        ui.p.text(
+            label,
+            Rect::new(group.right() - width, group.y, width, side),
+            style,
+            pal.on_secondary_container,
+        );
     }
     if let Some(image) = &ui.state.avatar {
         ui.p.image(state::image_key("avatar"), image, avatar, side / 2.0);
@@ -2023,7 +2069,7 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         Rect::new(
             avatar.right() + 10.0 * m.d,
             rect.y,
-            rect.w - side - 20.0 * m.d - total,
+            (account.w - side - 16.0 * m.d).max(0.0),
             rect.h,
         ),
         TextStyle::new(t.font.smaller).weight(600.0),

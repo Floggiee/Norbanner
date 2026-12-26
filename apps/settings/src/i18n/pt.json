@@ -142,6 +142,7 @@
   "showOnHover": "Abrir ao passar o cursor",
   "dashboard": "Painel",
   "dashboardHint": "Sai da borda superior: relógio, calendário, recursos e mídia.",
+  "fullWidthTabs": "Abas com ícones em toda a largura",
   "dashboardSize": "Tamanho",
   "lyricsIsland": "Ilha de letras",
   "lyricsIslandHint": "Mostra no topo a letra sincronizada da música que toca, na área de trabalho. Procura a música no lrclib.net e no Better Lyrics.",

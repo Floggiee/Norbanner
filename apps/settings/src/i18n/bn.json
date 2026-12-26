@@ -142,6 +142,7 @@
   "showOnHover": "হোভারে খুলুন",
   "dashboard": "ড্যাশবোর্ড",
   "dashboardHint": "উপরের প্রান্ত থেকে আসে: ঘড়ি, ক্যালেন্ডার, রিসোর্স ও মিডিয়া।",
+  "fullWidthTabs": "আইকনসহ পুরো প্রস্থের ট্যাব",
   "dashboardSize": "আকার",
   "lyricsIsland": "লিরিক্স আইল্যান্ড",
   "lyricsIslandHint": "ডেস্কটপে উপরে চলমান গানের সিঙ্ক করা লিরিক্স দেখায়। গানটি lrclib.net / Better Lyrics-এ খোঁজে।",

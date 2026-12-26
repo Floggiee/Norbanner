@@ -55,6 +55,99 @@ struct Stage {
 
 const SIZE: (i32, i32) = (1366, 768);
 
+#[test]
+#[ignore = "draws the app selector on an offscreen GPU surface"]
+fn selector_frames() -> Result<()> {
+    let _drawing = DrawingTest::start()?;
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20000,
+        top: 0,
+        right: -18080,
+        bottom: 1080,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.)?;
+    let mut config = Config::default();
+    config.bar.persistent = true;
+    config.border.hover_notches = true;
+    config.border.thickness = 0.;
+    let tokens = Tokens::for_scale(&config, 1.);
+    let palette = Theme::from_source(0x0020_80e0, true, Variant::Fidelity).palette;
+    let launcher = LauncherState::default();
+    let session = SessionState::default();
+    let mut state = SystemState::default();
+    state.desktop_apps = vec![
+        (1..=5)
+            .map(|hwnd| crate::state::DesktopApp {
+                app_id: format!("app{hwnd}"),
+                windows: vec![hwnd],
+                ..Default::default()
+            })
+            .collect(),
+    ];
+    let start = Instant::now();
+    let active = |hwnd| {
+        Some(ActiveWindow {
+            hwnd,
+            app_id: format!("app{hwnd}"),
+            title: String::new(),
+        })
+    };
+    state.active = active(1);
+    screen.draw(
+        &gpu, &config, &tokens, &palette, &state, &launcher, &session, start,
+    )?;
+    state.active = active(5);
+    state.workspace_notice = Some(crate::notifications::banners::WorkspaceNotice {
+        monitor: 1,
+        label: "Desktop 2".into(),
+        shown: start,
+    });
+    screen.dirty = true;
+    let draw = |screen: &mut Screen, ms| {
+        screen.draw(
+            &gpu,
+            &config,
+            &tokens,
+            &palette,
+            &state,
+            &launcher,
+            &session,
+            start + Duration::from_millis(ms),
+        )
+    };
+    for (offset, fullscreen) in [(0, false), (1000, true), (2000, false)] {
+        screen.set_fullscreen(fullscreen, 1., start + Duration::from_millis(offset));
+        // Both swap-chain buffers must show the same instant for comparison.
+        for ms in [16, 32, 48, 64, 80, 96, 96] {
+            draw(&mut screen, offset + ms)?;
+        }
+        let now = start + Duration::from_millis(offset + 96);
+        assert!(screen.switching_windows(now));
+        assert!(screen.tick);
+        let partial = screen.surface.pixels(&gpu)?;
+        for _ in 0..2 {
+            screen.dirty = true;
+            draw(&mut screen, offset + 96)?;
+        }
+        let full = screen.surface.pixels(&gpu)?;
+        assert_eq!(
+            partial
+                .bgra
+                .iter()
+                .zip(&full.bgra)
+                .filter(|(a, b)| a != b)
+                .count(),
+            0,
+            "transition at {offset}ms"
+        );
+        draw(&mut screen, offset + 900)?;
+        assert!(!screen.tick);
+    }
+    Ok(())
+}
+
 fn stage() -> Result<Stage> {
     // SAFETY: COM for this test thread.
     let _ = unsafe {

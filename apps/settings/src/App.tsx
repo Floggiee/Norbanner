@@ -517,6 +517,7 @@ export function App() {
     { section: "desktop", label: t.desktopThemes, target: "desktop-themes", keywords: "desktop themes temas escritorio" },
     { section: "panels", label: t.dashboard, hint: t.dashboardHint, target: "dashboard", keywords: "dashboard panel reloj calendario" },
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
+    { section: "panels", label: t.fullWidthTabs, target: "dashboard", keywords: "notch dashboard tabs icons material you full width" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
     { section: "panels", label: t.lyricsAnimation, target: "music", keywords: "lyrics animation animacion letras" },
     { section: "panels", label: t.lyricsSource, target: "music", keywords: "lyrics server source servidor letras netease kugou qq lrclib" },
@@ -1318,6 +1319,10 @@ export function App() {
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />
+        </SubRow>
+        <SubRow open={config.dashboard.enabled} label={t.fullWidthTabs}>
+          <Toggle label={t.fullWidthTabs} checked={config.dashboard.fullWidthTabs ?? false}
+            onChange={(fullWidthTabs) => change({ dashboard: { fullWidthTabs } })} />
         </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.dashboardSize}>
           <Slider label={t.dashboardSize} unit="%" min={70} max={150}

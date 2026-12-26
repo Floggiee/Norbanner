@@ -34,6 +34,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod media_page;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
@@ -41,14 +43,20 @@ pub enum Page {
     /// The full forecast, opened from the summary or the bar's weather item.
     Weather,
     Workspaces,
+    Media,
     Notifications,
 }
 
 impl Page {
-    const ALL: [Self; 4] = [
+    pub fn shows_media(self) -> bool {
+        matches!(self, Self::Dashboard | Self::Media)
+    }
+
+    const ALL: [Self; 5] = [
         Self::Dashboard,
         Self::Weather,
         Self::Workspaces,
+        Self::Media,
         Self::Notifications,
     ];
 
@@ -57,7 +65,8 @@ impl Page {
             Self::Dashboard => 0,
             Self::Weather => 1,
             Self::Workspaces => 2,
-            Self::Notifications => 3,
+            Self::Media => 3,
+            Self::Notifications => 4,
         }
     }
 
@@ -66,6 +75,7 @@ impl Page {
             Self::Dashboard => "tab_dashboard",
             Self::Weather => "tab_weather",
             Self::Workspaces => "tab_workspaces",
+            Self::Media => "tab_media",
             Self::Notifications => "notification_center",
         }
     }
@@ -376,6 +386,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
         Page::Weather => weather_page(ui, body),
         Page::Dashboard => dashboard_page(ui, body, dash),
         Page::Workspaces => workspaces_page(ui, body, dash, progress),
+        Page::Media => media_page::draw(ui, body),
         Page::Notifications => {
             notifications::draw_panel(ui, body, View::Dashboard, dash.notification_offset)
         }
@@ -409,7 +420,12 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
     } else {
         Page::ALL.len() - 1
     };
-    let width = tab_width(&t).min((area.w - TAB_INSET * 2.0) / count as f32);
+    let available = (area.w - TAB_INSET * 2.0) / count as f32;
+    let width = if ui.config.dashboard.full_width_tabs {
+        available
+    } else {
+        tab_width(&t).min(available)
+    };
     if width <= 0.0 {
         return;
     }
@@ -419,7 +435,15 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         width * count as f32 + TAB_INSET * 2.0,
         tabs_height(&t),
     );
-    ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    if ui.config.dashboard.full_width_tabs {
+        ui.p.rect(
+            Rect::new(track.x, track.bottom(), track.w, 1.0),
+            0.0,
+            pal.outline_variant,
+        );
+    } else {
+        ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    }
     let target = dash.page.index() as f32;
     let active = if ui.config.appearance.anim() == 0.0 {
         target
@@ -436,7 +460,26 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         )
     };
     let pill = cell(active);
-    ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+    if ui.config.dashboard.full_width_tabs {
+        ui.p.rect(
+            Rect::new(pill.x + width * 0.2, track.bottom() - 3.0, width * 0.6, 3.0),
+            1.5,
+            pal.primary,
+        );
+    } else {
+        ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
+    }
+    let style = TextStyle::new(t.font.normal).weight(600.).center();
+    let size = t.icon.small * 0.85;
+    // Reserve room for the icons even when a translated label needs ellipsis.
+    let mut widths = [0.; Page::ALL.len()];
+    let label_room = width - size - t.spacing.extra_small - t.padding.small;
+    let show_icons = ui.config.dashboard.full_width_tabs && label_room >= t.font.normal * 2.;
+    if show_icons {
+        for (index, page) in Page::ALL.iter().take(count).enumerate() {
+            widths[index] = (ui.p.measure(word(page.label()), style).0 + 6.).min(label_room);
+        }
+    }
     for (index, page) in Page::ALL.into_iter().take(count).enumerate() {
         let pill = cell(index as f32);
         if dash.page != page {
@@ -447,15 +490,39 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
                 Action::DashboardPage(page),
             );
         }
-        ui.p.text(
-            word(page.label()),
-            pill,
-            TextStyle::new(t.font.normal).weight(600.0).center(),
-            pal.on_surface_variant.mix(
-                pal.on_secondary_container,
-                (1.0 - (active - index as f32).abs()).max(0.0),
-            ),
+        let label = word(page.label());
+        let strength = (1.0 - (active - index as f32).abs()).max(0.0);
+        let ink = pal.on_surface_variant.mix(
+            if ui.config.dashboard.full_width_tabs {
+                pal.primary
+            } else {
+                pal.on_secondary_container
+            },
+            strength,
         );
+        let mut text_rect = pill;
+        if show_icons {
+            let glyph = match page {
+                Page::Dashboard => icons::APPS,
+                Page::Weather => icons::LIGHT_MODE,
+                Page::Media => icons::MUSIC_NOTE,
+                Page::Workspaces => icons::WORK,
+                Page::Notifications => icons::NOTIFICATIONS,
+            };
+            let label_w = widths[index];
+            let group_w = size + t.spacing.extra_small + label_w;
+            let group = pill.centered(group_w, pill.h);
+            ui.p.icon(
+                glyph,
+                group.x + size / 2.,
+                group.center().1,
+                size,
+                strength,
+                ink,
+            );
+            text_rect = Rect::new(group.right() - label_w, group.y, label_w, group.h);
+        }
+        ui.p.text(label, text_rect, style, ink);
     }
 }
 
@@ -1507,12 +1574,8 @@ mod tests {
 
     #[test]
     fn every_tab_has_a_label() {
-        for page in [
-            Page::Dashboard,
-            Page::Weather,
-            Page::Workspaces,
-            Page::Notifications,
-        ] {
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            assert_eq!(page.index(), index);
             let key = page.label();
             assert_ne!(crate::strings::word(key), key);
         }

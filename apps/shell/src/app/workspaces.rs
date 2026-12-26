@@ -198,7 +198,7 @@ impl App {
         self.schedule_window_refresh();
     }
 
-    fn schedule_window_refresh(&self) {
+    pub(super) fn schedule_window_refresh(&self) {
         // Enumerating every window and querying its desktop on the UI thread
         // can stall the slide. The cached desktop lists already have its target.
         let delay = self.state.switching_app.map_or(32, |(_, until)| {
@@ -216,10 +216,12 @@ impl App {
         let now = Instant::now();
         self.desktop_switch.is_some()
             || self.state.switch_target(now).is_some()
+            // Same-desktop clicks have no pending switch, and a slow first
+            // frame or animation scale above 1 can outlast the focus guard.
             || self
                 .screens
                 .iter()
-                .any(|screen| screen.fullscreen_animating(now))
+                .any(|screen| screen.switching_windows(now))
     }
 
     pub(super) fn reconcile_desktops(&mut self) {

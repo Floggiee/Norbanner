@@ -142,6 +142,7 @@
   "showOnHover": "الفتح عند التمرير",
   "dashboard": "لوحة المعلومات",
   "dashboardHint": "يخرج من الحافة العلوية: الساعة والتقويم والموارد والوسائط.",
+  "fullWidthTabs": "علامات تبويب بأيقونات بعرض اللوحة",
   "dashboardSize": "الحجم",
   "lyricsIsland": "جزيرة الكلمات",
   "lyricsIslandHint": "تعرض في الأعلى كلمات الأغنية المتزامنة على سطح المكتب. تبحث عن الأغنية في lrclib.net / Better Lyrics.",

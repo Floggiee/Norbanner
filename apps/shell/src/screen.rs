@@ -86,6 +86,15 @@ pub(crate) fn edge_px(depth: f32, scale: f32) -> i32 {
     (depth * scale).round() as i32
 }
 
+const NOTCH_DEPTH: f32 = 8.0;
+
+fn banner_strip_top(scene: &BlobScene, bottom: i32) -> i32 {
+    let reach = scene.shadow_size.max(scene.neon_reach * 5.5) + scene.outline_width + 1.0;
+    scene.floating.iter().fold(bottom, |top, card| {
+        top.min((card.rect.y - reach).floor() as i32)
+    })
+}
+
 /// Animate auto-hide independently. Fullscreen already has its own curve,
 /// so apply it to the result without restarting the width animation each frame.
 fn animated_bar_width(
@@ -506,8 +515,7 @@ pub struct Screen {
     /// here, as the desktop itself is behind the bar.
     pub desk_ghost: Option<(String, (f32, f32))>,
     pub dirty: bool,
-    /// Only what follows the music (the neon frame, the bar) has to be
-    /// drawn again.
+    /// Only the bar or the neon frame needs another frame.
     pub tick: bool,
     transparent: bool,
     activatable: bool,
@@ -768,8 +776,8 @@ impl Screen {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
 
-    pub fn fullscreen_animating(&self, now: Instant) -> bool {
-        self.fullscreen.animating(now)
+    pub fn switching_windows(&self, now: Instant) -> bool {
+        self.fullscreen.animating(now) || self.bar_state.animating(now)
     }
 
     pub fn set_fullscreen(&mut self, fullscreen: bool, anim_scale: f32, now: Instant) {
@@ -845,6 +853,10 @@ impl Screen {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
+        self.panels_animating(now) || self.switching_windows(now)
+    }
+
+    fn panels_animating(&self, now: Instant) -> bool {
         self.dashboard.animating(now)
             || self.launcher.animating(now)
             || self.session.animating(now)
@@ -862,8 +874,6 @@ impl Screen {
             || self.folder.animating(now)
             || self.dash_state.animating(now)
             || self.bar_width.animating(now)
-            || self.fullscreen.animating(now)
-            || self.bar_state.animating(now)
     }
 
     /// Whether logical `(x, y)` is on the bare frame (see
@@ -1136,7 +1146,7 @@ impl Screen {
                 dash_edge,
                 dash_along,
                 76.0,
-                8.0 * dash_notch_vis,
+                NOTCH_DEPTH * dash_notch_vis,
                 dash_notch_vis,
             )
         });
@@ -1162,7 +1172,7 @@ impl Screen {
                 side_edge,
                 center_y,
                 58.0,
-                8.0 * osd_notch_vis,
+                NOTCH_DEPTH * osd_notch_vis,
                 osd_notch_vis,
             )
         });
@@ -1519,11 +1529,10 @@ impl Screen {
             state,
         };
         self.layout(&ctx, launcher_state, now);
-        let fresh = self.dirty;
+        let fresh = std::mem::take(&mut self.dirty);
         // Draw the settled frame too, so SW_HIDE below doesn't have to wait
         // for an unrelated event after the last animated frame.
-        self.dirty = self.fullscreen.animating(now) || (self.is_fullscreen && self.animating(now));
-        self.tick = false;
+        self.tick = self.fullscreen.animating(now) || (self.is_fullscreen && self.animating(now));
         // Files can be let go anywhere on the open dashboard.
         let zone = self.placements.dashboard.clip.scale(self.scale);
         let (left, top) = (self.rect.left, self.rect.top);
@@ -1672,7 +1681,7 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
-        let parts = self.music_parts(config, state, &blob_scene, now);
+        let parts = self.edge_parts(config, state, &blob_scene, now);
         let in_parts = self.surface.in_parts(fresh, &parts);
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
@@ -1906,13 +1915,15 @@ impl Screen {
             }
         })?;
         self.hits = hits;
+        // A slow present can run past the end of the slide. Draw its final
+        // position even if there are no new input events to wake the shell.
+        self.tick |= self.bar_state.animating(now);
         Ok(())
     }
 
-    /// The parts of the screen that follow the music, in physical pixels:
-    /// the bar, and the frame's edge when its neon light is on. None while
-    /// anything else shows or moves: then the whole screen is drawn.
-    fn music_parts(
+    /// Redraw just the edges for bar animations, fullscreen transitions
+    /// and music ticks. Open drawers still need the entire surface.
+    fn edge_parts(
         &self,
         config: &Config,
         state: &SystemState,
@@ -1920,9 +1931,11 @@ impl Screen {
         now: Instant,
     ) -> Vec<RECT> {
         let p = &self.placements;
-        let busy = !self.scene.blobs.is_empty()
-            || self.animating(now)
-            || self.fullscreen.value(now) > 0.0
+        let folding = self.fullscreen.animating(now);
+        let notches = usize::from(p.dashboard_notch.is_some()) + usize::from(p.osd_notch.is_some());
+        let busy = self.scene.blobs.len() != notches
+            || self.panels_animating(now)
+            || (folding && scene.neon.a > 0.0)
             || self.bar_drop.is_some()
             || self.desk_ghost.is_some()
             || self.launch_drag.is_some()
@@ -1933,7 +1946,7 @@ impl Screen {
             || state
                 .plug
                 .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)
-            || p.bar_width <= config.border.thickness + 1.0;
+            || (!folding && p.bar_width <= config.border.thickness + 1.0);
         if busy {
             return Vec::new();
         }
@@ -1954,13 +1967,36 @@ impl Screen {
                     * 5.5,
             )
         };
-        let inner = self.scene.inner;
+        // Use the visible bounds even with a zero-width frame, where the
+        // shader's hole extends off-screen. Include both notch grabbers.
+        let inner = p.inner;
+        let notch = if notches > 0 { NOTCH_DEPTH + 1.0 } else { 0.0 };
         let bar = p.bar_width.ceil();
         let side = config.bar.side;
         // Each edge's strip, the round corners included.
         let deep = |outer: f32, edge: Side| {
+            if folding {
+                // Use the entire sweep, including the old position, so both
+                // buffers can reuse their transparent center throughout.
+                let width = if self.show_bar && side == edge {
+                    bar::width_for(config, s)
+                } else {
+                    config.border.thickness
+                };
+                return width
+                    + config.border.rounding
+                    + config.border.smoothing
+                    + NOTCH_DEPTH
+                    + scene.shadow_size / s
+                    + 2.0;
+            }
             let lit = light.map_or(0.0, |l| outer + l + self.scene.inner_radius * 0.3 + 1.0);
-            lit.max(if side == edge { bar } else { 0.0 })
+            let depth = if notch > 0.0 {
+                lit.max(outer) + notch
+            } else {
+                lit
+            };
+            depth.max(if side == edge { bar } else { 0.0 })
         };
         let left = deep(inner.x, Side::Left);
         let top = deep(inner.y, Side::Top);
@@ -1968,7 +2004,10 @@ impl Screen {
         let bottom = deep(h - inner.bottom(), Side::Bottom);
         let px = |v: f32| (v * s).ceil() as i32;
         let (l, t) = (px(left).min(wide), px(top).min(tall));
-        let (r, b) = ((wide - px(right)).max(l), (tall - px(bottom)).max(t));
+        let r = (wide - px(right)).max(l);
+        // The desktop notice slides horizontally. Include its entire path
+        // and shadow in one stable bottom strip, also covering other toasts.
+        let b = banner_strip_top(scene, tall - px(bottom)).max(t);
         let rect = |left, top, right, bottom| RECT {
             left,
             top,
@@ -2333,6 +2372,29 @@ mod perf;
 #[cfg(test)]
 mod preview;
 
+/// Offscreen screens register drop targets just like the live shell.
+#[cfg(test)]
+struct DrawingTest;
+
+#[cfg(test)]
+impl DrawingTest {
+    fn start() -> Result<Self> {
+        // SAFETY: Balanced on this same test thread in Drop.
+        unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
+        Ok(Self)
+    }
+}
+
+#[cfg(test)]
+impl Drop for DrawingTest {
+    fn drop(&mut self) {
+        // Release cached drawing resources before Windows tears down the thread.
+        crate::render::paint::with_cache(|cache| *cache = Default::default());
+        // SAFETY: The offscreen windows have already revoked their drop targets.
+        unsafe { windows::Win32::System::Ole::OleUninitialize() };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2360,6 +2422,26 @@ mod tests {
         let whole = |depth: f32| edge_px(depth, scale) as f32 / scale;
         let (w, h) = (size.0 as f32 / scale, size.1 as f32 / scale);
         hole(w, h, side, whole(bar), whole(border)).scale(scale)
+    }
+
+    #[test]
+    fn notice_redraw_covers_its_slide_and_shadow_without_repainting_the_screen() {
+        let mut scene = BlobScene {
+            shadow_size: 14.0,
+            outline_width: 1.5,
+            ..Default::default()
+        };
+        assert_eq!(banner_strip_top(&scene, 1010), 1010);
+        scene.floating.push(crate::render::FloatingBlob {
+            rect: Rect::new(1680., 927.5, 200., 54.),
+            radius: 12.,
+            opacity: 0.1,
+        });
+        assert_eq!(banner_strip_top(&scene, 1010), 911);
+        scene.floating[0].rect.x -= 16.;
+        scene.floating[0].opacity = 1.;
+        assert_eq!(banner_strip_top(&scene, 1010), 911);
+        assert_eq!(banner_strip_top(&scene, 900), 900);
     }
 
     #[test]

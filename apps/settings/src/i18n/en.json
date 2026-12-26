@@ -142,6 +142,7 @@
   "showOnHover": "Open on hover",
   "dashboard": "Dashboard",
   "dashboardHint": "Grows from the top edge: clock, calendar, resources and media.",
+  "fullWidthTabs": "Full-width tabs with icons",
   "dashboardSize": "Size",
   "lyricsIsland": "Lyrics island",
   "lyricsIslandHint": "Shows the playing song's synced lyrics at the top, on the desktop. Works with any player, such as Spotify or YouTube. Looks the song up on lrclib.net and Better Lyrics.",

@@ -1479,7 +1479,7 @@ fn music(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
 
 /// The cover, rounded, or the theme's colour with a note when there is
 /// none.
-fn cover_art(
+pub(super) fn cover_art(
     ui: &mut Ui,
     track: Option<&crate::media::Track>,
     rect: Rect,
