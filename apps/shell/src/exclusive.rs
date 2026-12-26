@@ -142,6 +142,12 @@ impl Exclusive {
     /// recomputing of the work area keeps the reservation. Returns whether
     /// every edge was granted.
     fn reserve_edges(&mut self, monitor: RECT, reserve: Reserve, force: bool) -> bool {
+        if force {
+            // Start from fresh windows, as turning the bar off and on does:
+            // a stale registration can keep the hidden Windows taskbar's
+            // strip stacked on top of the bar's own.
+            self.bars.clear();
+        }
         if self.bars.is_empty() {
             register_class();
             for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
@@ -191,7 +197,8 @@ impl Exclusive {
     }
 
     /// Whether Windows still keeps the reservation: the monitor's work area
-    /// leaves at least the reserved strips free. Windows can reset it on
+    /// leaves exactly the reserved strips free (a hidden Windows taskbar's
+    /// strip left on top of them is a gap). Windows can reset it on
     /// its own (waking, a display or DPI change, Explorer restarting,
     /// another program), and then desktop icons and maximized windows go
     /// under the bar.
@@ -218,12 +225,12 @@ impl Exclusive {
     }
 }
 
-/// Whether `work` leaves `reserve` free along the edges of `monitor`.
+/// Whether `work` leaves exactly `reserve` free along the edges of `monitor`.
 fn holds(monitor: RECT, reserve: Reserve, work: RECT) -> bool {
-    work.left >= monitor.left + reserve.left
-        && work.top >= monitor.top + reserve.top
-        && work.right <= monitor.right - reserve.right
-        && work.bottom <= monitor.bottom - reserve.bottom
+    work.left == monitor.left + reserve.left
+        && work.top == monitor.top + reserve.top
+        && work.right == monitor.right - reserve.right
+        && work.bottom == monitor.bottom - reserve.bottom
 }
 
 #[cfg(test)]
@@ -251,8 +258,8 @@ mod tests {
             bottom: 757,
         };
         assert!(holds(monitor, reserve, kept));
-        // Windows' own taskbar strip on top of it is fine.
-        assert!(holds(
+        // The hidden taskbar's strip left on top of it is a gap.
+        assert!(!holds(
             monitor,
             reserve,
             RECT {
