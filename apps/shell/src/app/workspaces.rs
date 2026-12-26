@@ -3,10 +3,17 @@
 
 use super::*;
 use desktops::{Desktops, Destination};
+use norbanner_core::anim::Curve;
 
 const EXTERNAL_SETTLE: Duration = Duration::from_millis(32);
 const RETRY: Duration = Duration::from_millis(16);
 const TIMEOUT: Duration = Duration::from_millis(500);
+
+fn selector_deadline(now: Instant, scale: f32) -> Instant {
+    // Keep slow animation settings from holding up real focus changes.
+    let ms = Curve::ExpressiveFastSpatial.duration_ms() as f32 * scale.clamp(0.0, 1.0);
+    now + Duration::from_secs_f32(ms / 1000.0)
+}
 
 pub(super) struct Pending {
     started: Instant,
@@ -68,6 +75,7 @@ impl App {
         started: Instant,
     ) {
         // Superseding a request also discards its pending window activation.
+        self.state.switching_app = None;
         self.desktop_switch = target.map(|t| Pending::new(started, Some(t), activate));
         if self.desktop_switch.is_none() {
             self.schedule_window_refresh();
@@ -120,8 +128,17 @@ impl App {
         }
         if let Some(current) = observed {
             let confirmed = Instant::now();
+            self.state.switching_app = None;
             if let Some(windows) = pending.activation(&current) {
                 shell_launcher::activate(windows);
+                let scale = self.config.appearance.anim();
+                if current != self.state.desktops
+                    && self.config.bar.workspaces.switch_animation
+                    && scale > 0.0
+                {
+                    self.state.switching_app =
+                        Some((windows[0], selector_deadline(Instant::now(), scale)));
+                }
             }
             self.apply_desktops(current, pending.started, confirmed);
         } else {
@@ -178,9 +195,14 @@ impl App {
     }
 
     fn schedule_window_refresh(&self) {
+        // Enumerating every window and querying its desktop on the UI thread
+        // can stall the slide. The cached desktop lists already have its target.
+        let delay = self.state.switching_app.map_or(32, |(_, until)| {
+            (until.saturating_duration_since(Instant::now()).as_millis() as u32 + 1).max(32)
+        });
         // SAFETY: Coalesce with window events, after the first frame was drawn.
         unsafe {
-            SetTimer(Some(self.control), TIMER_WINDOWS, 32, None);
+            SetTimer(Some(self.control), TIMER_WINDOWS, delay, None);
         }
     }
 
@@ -193,6 +215,7 @@ impl App {
             return;
         }
         // Also catches desktop changes if the registry watch was unavailable.
+        self.state.switching_app = None;
         let started = Instant::now();
         if let Some(current) = desktops::read_confirmed()
             && current != self.state.desktops
@@ -248,6 +271,34 @@ mod tests {
                 .collect(),
             current,
         }
+    }
+
+    #[test]
+    fn selector_keeps_its_destination_across_transient_foregrounds() {
+        let start = Instant::now();
+        let end = selector_deadline(start, 1.0);
+        let mut state = SystemState {
+            switching_app: Some((7, end)),
+            ..Default::default()
+        };
+        assert_eq!(state.bar_foreground(start), Some(7));
+        state.active = Some(crate::state::ActiveWindow {
+            hwnd: 3,
+            title: String::new(),
+            app_id: String::new(),
+        });
+        assert_eq!(state.bar_foreground(start + RETRY), Some(7));
+        assert_eq!(state.bar_foreground(end), Some(3));
+        state.switching_app = None;
+        assert_eq!(state.bar_foreground(start + RETRY), Some(3));
+    }
+
+    #[test]
+    fn selector_handoff_scales_but_never_outlasts_a_normal_slide() {
+        let start = Instant::now();
+        assert_eq!(selector_deadline(start, 0.0), start);
+        assert!(selector_deadline(start, 0.6) < selector_deadline(start, 1.0));
+        assert_eq!(selector_deadline(start, 5.0), selector_deadline(start, 1.0));
     }
 
     #[test]

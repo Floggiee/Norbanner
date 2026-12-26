@@ -1153,7 +1153,7 @@ fn workspaces(
         .last_desktop
         .replace(current)
         .is_some_and(|last| last != current);
-    let front = ui.state.active.as_ref().map(|w| w.hwnd);
+    let front = ui.state.bar_foreground(ui.now);
     let side = t.bar_tile;
     let (cx, cy) = rect.center();
     let start = along.span(rect).0;

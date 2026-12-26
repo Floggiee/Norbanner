@@ -6272,6 +6272,7 @@ impl App {
     }
 
     fn activate_app(&mut self, desktop: usize, windows: &[isize]) {
+        self.state.switching_app = None;
         if windows.is_empty() {
             return;
         }
@@ -7249,6 +7250,12 @@ impl App {
                     self.look_for_cover();
                 }
             }
+            // Keep the scan scheduled after the slide even during window bursts.
+            Event::WindowsChanged
+                if self
+                    .state
+                    .switching_app
+                    .is_some_and(|(_, until)| Instant::now() < until) => {}
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
                 // SAFETY: Timer on our own window.

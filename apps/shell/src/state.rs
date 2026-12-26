@@ -298,6 +298,9 @@ pub struct SystemState {
     /// The only monitor whose bar shows them; `None` for every bar.
     pub numbers_on: Option<isize>,
     pub active: Option<ActiveWindow>,
+    /// Temporary bar destination while Windows hands focus to a window
+    /// on a newly confirmed desktop. Other UI still uses the real foreground.
+    pub switching_app: Option<(isize, Instant)>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.
     pub tray: Vec<TrayEntry>,
@@ -635,6 +638,13 @@ pub fn image_key(text: &str) -> u64 {
 }
 
 impl SystemState {
+    pub fn bar_foreground(&self, now: Instant) -> Option<isize> {
+        self.switching_app
+            .filter(|&(_, until)| now < until)
+            .map(|(hwnd, _)| hwnd)
+            .or_else(|| self.active.as_ref().map(|app| app.hwnd))
+    }
+
     /// The apps on each desktop as the bar of `monitor` shows them.
     #[must_use]
     pub fn bar_apps(
