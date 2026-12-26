@@ -638,11 +638,26 @@ pub fn image_key(text: &str) -> u64 {
 }
 
 impl SystemState {
-    pub fn bar_foreground(&self, now: Instant) -> Option<isize> {
+    pub fn switch_target(&self, now: Instant) -> Option<isize> {
         self.switching_app
             .filter(|&(_, until)| now < until)
             .map(|(hwnd, _)| hwnd)
+    }
+
+    pub fn bar_foreground(&self, now: Instant) -> Option<isize> {
+        self.switch_target(now)
             .or_else(|| self.active.as_ref().map(|app| app.hwnd))
+    }
+
+    /// Explorer can briefly report a window from a different desktop while
+    /// focus catches up. Don't fold the bar for a game on that desktop.
+    pub fn transient_foreground(&self, hwnd: isize, now: Instant) -> bool {
+        self.switch_target(now).is_some_and(|target| {
+            hwnd != target
+                && self
+                    .window_workspace(hwnd)
+                    .is_some_and(|i| i != self.desktops.current)
+        })
     }
 
     /// The apps on each desktop as the bar of `monitor` shows them.

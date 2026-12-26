@@ -350,9 +350,15 @@ fn recover_browser_z_order_with(
 /// bits in full screen, so measure their content instead of those styles.
 #[must_use]
 pub fn foreground_is_fullscreen(screen: RECT) -> bool {
-    // SAFETY: Read-only queries on the foreground window.
+    window_is_fullscreen(foreground_window(), screen)
+}
+
+/// Check the same foreground snapshot on every monitor during a focus change.
+#[must_use]
+pub fn window_is_fullscreen(window: isize, screen: RECT) -> bool {
+    let hwnd = HWND(window as *mut _);
+    // SAFETY: Read-only queries on a window that may already have closed.
     unsafe {
-        let hwnd = GetForegroundWindow();
         if hwnd.is_invalid() || is_desktop(hwnd) || is_task_switcher(hwnd) {
             return false;
         }

@@ -160,6 +160,7 @@ const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
 /// place: closing, Start hands it to the app that had it.
 const START_GRACE: Duration = Duration::from_millis(600);
+const FULLSCREEN_LAUNCHER_GRACE: Duration = Duration::from_millis(250);
 /// How long the languages stay after Win+Space, and after the pointer
 /// leaves them.
 const KEYBOARD_SHOWN: Duration = Duration::from_millis(1600);
@@ -576,6 +577,40 @@ fn log_screen(rect: RECT, scale: f32) {
 
 fn monitors() -> Vec<displays::Monitor> {
     displays::list()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyboardDrawer {
+    Launcher,
+    ReplaceStart,
+    Session,
+}
+
+#[derive(Clone, Copy)]
+struct LauncherGrace {
+    hwnd: isize,
+    until: Instant,
+}
+
+impl LauncherGrace {
+    fn pending(self, hwnd: isize, now: Instant) -> bool {
+        self.hwnd == hwnd && now < self.until
+    }
+
+    fn dismiss(self, now: Instant, foreground: isize, clicked: bool) -> bool {
+        foreground != self.hwnd && (clicked || now >= self.until)
+    }
+}
+
+/// One ordinary request for our own window. Windows may decline it.
+fn request_launcher_focus(hwnd: HWND) {
+    // SAFETY: The caller owns this shell window on the current thread.
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() == hwnd {
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
 }
 
 /// Gives `hwnd` the keyboard even though another app is in front: Windows
@@ -1377,6 +1412,8 @@ pub struct App {
     last_app: isize,
     /// When the launcher took the place of Start (see `START_GRACE`).
     start_replaced: Option<Instant>,
+    /// Fullscreen launches wait for a single request to settle without retrying.
+    launcher_grace: Option<LauncherGrace>,
     /// The keyboard language just asked for, and the window it was asked of.
     language_asked: Option<(norbanner_shell::keyboard::Context, isize)>,
     /// When each app and window was first seen, so the bar keeps them in
@@ -1598,6 +1635,7 @@ impl App {
             start_checks: 0,
             last_app: 0,
             start_replaced: None,
+            launcher_grace: None,
             language_asked: None,
             first_seen: std::collections::HashMap::new(),
             window_seen: std::collections::HashMap::new(),
@@ -2613,6 +2651,13 @@ impl App {
 
     fn refresh_active(&mut self) {
         let foreground = tracker::foreground_window();
+        let now = Instant::now();
+        if self.state.transient_foreground(foreground, now) {
+            return;
+        }
+        if !self.defer_window_scan() {
+            self.see_maximized(foreground);
+        }
         let own = self.screens.iter().any(|s| s.id() == foreground)
             || foreground == self.control.0 as isize;
         if own {
@@ -2630,7 +2675,7 @@ impl App {
         if !tool && !windows_panel_in_front() && !title.is_empty() {
             self.last_app = foreground;
         }
-        self.state.active = self
+        let active = self
             .tracker
             .visible_app_id(foreground)
             .map(|app_id| ActiveWindow {
@@ -2638,32 +2683,56 @@ impl App {
                 title,
                 app_id,
             });
+        // Keep the title and bar layout stable through an empty foreground
+        // between desktops. The post-slide scan settles a failed activation.
+        if active.is_none() && self.state.switch_target(now).is_some() {
+            return;
+        }
+        self.state.active = active;
         if let Some(active) = &self.state.active {
             let _ = self.state.icons.get(&active.app_id);
         }
-        for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), Instant::now());
-        }
-        self.see_maximized();
+        self.refresh_fullscreen(foreground, Instant::now());
         self.mark_all_dirty();
+    }
+
+    fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
+        for screen in &mut self.screens {
+            if screen.launcher.wanted
+                && self
+                    .launcher_grace
+                    .is_some_and(|grace| grace.pending(screen.id(), now))
+            {
+                continue;
+            }
+            let fullscreen = tracker::window_is_fullscreen(foreground, screen.rect);
+            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+        }
     }
 
     /// Which screens have a maximized window: the frame covers its square
     /// corners.
-    fn see_maximized(&mut self) {
+    fn see_maximized(&mut self, foreground: isize) {
         use windows::Win32::{
             Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
-            UI::WindowsAndMessaging::IsZoomed,
+            UI::WindowsAndMessaging::{IsIconic, IsZoomed},
         };
+        // A visible-only tracker scan would evict the cached app IDs on
+        // every other desktop. Include a new foreground even before the
+        // next window-list update.
         let monitors: Vec<isize> = self
-            .tracker
-            .list()
+            .state
+            .desktop_apps
+            .get(self.state.desktops.current)
             .into_iter()
-            .filter(|w| !w.minimized)
-            .map(|w| HWND(w.hwnd as *mut _))
+            .flatten()
+            .flat_map(|app| app.windows.iter().copied())
+            .filter(|&hwnd| hwnd != foreground)
+            .chain(std::iter::once(foreground))
+            .map(|hwnd| HWND(hwnd as *mut _))
             // SAFETY: Read-only queries; a closed window answers no.
-            .filter(|&w| unsafe { IsZoomed(w) }.as_bool())
+            .filter(|&w| unsafe { IsZoomed(w).as_bool() && !IsIconic(w).as_bool() })
+            .filter(|w| self.tracker.visible_app_id(w.0 as isize).is_some())
             .map(|w| unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) }.0 as isize)
             .collect();
         let mut changed = false;
@@ -4274,7 +4343,27 @@ impl App {
 
     // ---- drawers -------------------------------------------------------
 
-    fn open_keyboard_drawer(&mut self, index: usize, launcher: bool) {
+    fn open_keyboard_drawer(&mut self, index: usize, drawer: KeyboardDrawer) {
+        let launcher = drawer != KeyboardDrawer::Session;
+        let replacing = drawer == KeyboardDrawer::ReplaceStart;
+        // Start can already be in front of the game by the time we see it.
+        let source = if replacing {
+            self.last_app
+        } else {
+            tracker::foreground_window()
+        };
+        let fullscreen = launcher
+            && (self.screens[index].is_fullscreen
+                || self
+                    .screens
+                    .iter()
+                    .any(|s| tracker::window_is_fullscreen(source, s.rect)));
+        self.launcher_grace = None;
+        self.start_replaced = None;
+        if replacing && !fullscreen {
+            shell_launcher::claim_input();
+            self.start_replaced = Some(Instant::now());
+        }
         self.wall_target = None;
         self.close_keyboard_languages();
         let now = Instant::now();
@@ -4298,6 +4387,12 @@ impl App {
         }
         let screen = &mut self.screens[index];
         if launcher {
+            // A fullscreen app may have hidden the shell completely. Restore
+            // our window with SW_SHOWNOACTIVATE before requesting focus.
+            if fullscreen {
+                screen.update_transparency(None);
+                screen.set_fullscreen(false, scale, now);
+            }
             screen.session.set(false, scale, now);
             screen.battery.set(false, scale, now);
             if screen.mixer_pinned {
@@ -4343,10 +4438,47 @@ impl App {
             self.previous_front = front;
         }
         self.keyboard = Some(id);
-        take_focus(hwnd);
+        if fullscreen {
+            self.start_checks = 0;
+            self.launcher_grace = Some(LauncherGrace {
+                hwnd: id,
+                until: Instant::now() + FULLSCREEN_LAUNCHER_GRACE,
+            });
+            request_launcher_focus(hwnd);
+        } else {
+            take_focus(hwnd);
+        }
+    }
+
+    /// Also runs when Windows refused activation outright and never sent
+    /// WM_ACTIVATE. A real outside click still dismisses immediately.
+    fn check_launcher_focus(&mut self, now: Instant, clicked: bool) {
+        let Some(grace) = self.launcher_grace else {
+            return;
+        };
+        if self.keyboard != Some(grace.hwnd)
+            || !self
+                .screens
+                .iter()
+                .any(|s| s.id() == grace.hwnd && s.launcher.wanted)
+        {
+            self.launcher_grace = None;
+            return;
+        }
+        if now < grace.until && !clicked {
+            return;
+        }
+        let front = tracker::foreground_window();
+        if grace.dismiss(now, front, clicked) {
+            self.close_keyboard_drawers();
+            self.refresh_fullscreen(front, now);
+        } else if now >= grace.until {
+            self.launcher_grace = None;
+        }
     }
 
     fn close_keyboard_drawers(&mut self) {
+        self.launcher_grace = None;
         let now = Instant::now();
         let scale = self.config.appearance.anim();
         self.close_keyboard_languages();
@@ -4654,6 +4786,10 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.control), TIMER_START);
         }
+        if self.launcher_grace.is_some() {
+            self.start_checks = 0;
+            return;
+        }
         if self.start_replaced.is_some() {
             self.hold_launcher_focus();
             return;
@@ -4682,9 +4818,7 @@ impl App {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        shell_launcher::claim_input();
-        self.start_replaced = Some(Instant::now());
-        self.open_keyboard_drawer(i, true);
+        self.open_keyboard_drawer(i, KeyboardDrawer::ReplaceStart);
         self.previous_front = self.last_app;
         self.hold_launcher_focus();
     }
@@ -4900,7 +5034,7 @@ impl App {
             self.close_keyboard_drawers();
             self.return_focus();
         } else if let Some(i) = self.pointer_screen() {
-            self.open_keyboard_drawer(i, true);
+            self.open_keyboard_drawer(i, KeyboardDrawer::Launcher);
         }
     }
 
@@ -4963,7 +5097,7 @@ impl App {
                 screen.session_dismissed = true;
             }
         } else if let Some(i) = self.pointer_screen() {
-            self.open_keyboard_drawer(i, false);
+            self.open_keyboard_drawer(i, KeyboardDrawer::Session);
             self.refresh_wifi_if_stale(Duration::from_secs(30));
         }
     }
@@ -6938,7 +7072,11 @@ impl App {
             }
             Event::Deactivated { hwnd } => {
                 if self.keyboard == Some(hwnd) && self.start_replaced.is_none() {
-                    self.close_keyboard_drawers();
+                    if self.launcher_grace.is_some_and(|grace| grace.hwnd == hwnd) {
+                        self.check_launcher_focus(Instant::now(), mouse_button_held());
+                    } else {
+                        self.close_keyboard_drawers();
+                    }
                 }
             }
             Event::Command(command) => self.command(&command),
@@ -7017,6 +7155,7 @@ impl App {
             }
             Event::Timer(TIMER_POLL) => {
                 let now = Instant::now();
+                self.check_launcher_focus(now, false);
                 let notice_expired = self.state.workspace_notice.as_ref().is_some_and(|notice| {
                     now.saturating_duration_since(notice.shown)
                         >= crate::notifications::banners::WORKSPACE_TIME
@@ -7177,7 +7316,6 @@ impl App {
                     let _ = KillTimer(Some(self.control), TIMER_WINDOWS);
                 }
                 self.reconcile_desktops();
-                self.see_maximized();
                 self.keep_desks_low();
                 self.look_for_cover();
             }
@@ -7312,11 +7450,7 @@ impl App {
                 }
             }
             // Keep the scan scheduled after the slide even during window bursts.
-            Event::WindowsChanged
-                if self
-                    .state
-                    .switching_app
-                    .is_some_and(|(_, until)| Instant::now() < until) => {}
+            Event::WindowsChanged if self.state.switch_target(Instant::now()).is_some() => {}
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
                 // SAFETY: Timer on our own window.
@@ -8157,7 +8291,8 @@ impl App {
             }
         }
         // A window taken to another monitor by its program or by a key.
-        if self.state.bars_differ(&self.config)
+        if !self.defer_window_scan()
+            && self.state.bars_differ(&self.config)
             && self.window_monitors() != self.state.window_monitors
         {
             self.refresh_desktop_apps();
@@ -8204,9 +8339,9 @@ impl App {
         // Full-screen state also changes without a foreground change
         // (a video going full screen).
         let now = Instant::now();
-        for screen in &mut self.screens {
-            let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+        let foreground = tracker::foreground_window();
+        if self.desktop_switch.is_none() && !self.state.transient_foreground(foreground, now) {
+            self.refresh_fullscreen(foreground, now);
         }
     }
 
@@ -8235,6 +8370,12 @@ impl App {
 
     fn pointer_moved(&mut self, index: usize, pointer: Option<(f32, f32)>) {
         let screen = &mut self.screens[index];
+        // While Windows decides activation, the game still owns its pointer.
+        let pointer = pointer.filter(|_| {
+            !self.launcher_grace.is_some_and(|grace| {
+                grace.hwnd == screen.id() && tracker::foreground_window() != grace.hwnd
+            })
+        });
         if let Some(drag) = &mut screen.dash_state.workspace_drag
             && pointer != screen.pointer
         {
@@ -9116,6 +9257,7 @@ impl App {
         let now = Instant::now();
         let launcher = self.screens.iter().any(|s| s.launcher.wanted);
         let poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
+            || self.launcher_grace.is_some()
             || now.duration_since(self.pointer_seen) < POINTER_LINGER
             || self.state.notifications.has_banners()
             || self.state.workspace_notice.is_some()
@@ -9358,6 +9500,34 @@ mod tests {
         assert!(check(true, true, 120));
         assert!(!check(false, true, 121));
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn fullscreen_launcher_accepts_a_transient_loss_but_respects_denied_focus() {
+        let start = Instant::now();
+        let grace = LauncherGrace {
+            hwnd: 1,
+            until: start + FULLSCREEN_LAUNCHER_GRACE,
+        };
+        let during = start + Duration::from_millis(100);
+        assert!(grace.pending(1, during));
+        assert!(!grace.pending(2, during));
+        assert!(!grace.dismiss(during, 2, false));
+        assert!(!grace.dismiss(during, 0, false));
+        assert!(!grace.pending(1, grace.until));
+        assert!(grace.dismiss(grace.until, 2, false));
+        assert!(!grace.dismiss(grace.until, 1, false));
+    }
+
+    #[test]
+    fn outside_click_can_dismiss_during_launcher_grace() {
+        let now = Instant::now();
+        let grace = LauncherGrace {
+            hwnd: 1,
+            until: now + FULLSCREEN_LAUNCHER_GRACE,
+        };
+        assert!(grace.dismiss(now, 2, true));
+        assert!(!grace.dismiss(now, 1, true));
     }
 
     #[test]
