@@ -145,7 +145,7 @@
   "fullWidthTabs": "Full-width tabs with icons",
   "dashboardSize": "Size",
   "lyricsIsland": "Lyrics island",
-  "lyricsIslandHint": "Shows the playing song's synced lyrics at the top, on the desktop. Works with any player, such as Spotify or YouTube. Looks the song up on lrclib.net and Better Lyrics.",
+  "lyricsIslandHint": "Shows synced lyrics over apps. Hides while the dashboard or a fullscreen app is open. Looks up songs on lrclib.net and Better Lyrics.",
   "lyricsAnimation": "Lyrics animation",
   "lyricsSource": "Lyrics server",
   "lyricsSourceHint": "Where the lyrics are looked up. All at once tries every server and keeps the best version.",

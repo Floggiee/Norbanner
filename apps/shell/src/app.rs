@@ -2875,6 +2875,8 @@ impl App {
         }
         self.launcher.refresh(&self.state.apps, &self.config);
         self.reserve_space();
+        // The file watcher and command-line reload bypass WM_CONFIG.
+        self.sync_lyrics();
         self.mark_all_dirty();
     }
 
@@ -7592,10 +7594,7 @@ impl App {
                     self.mark_all_dirty();
                 }
             }
-            WM_CONFIG => {
-                self.reload_config();
-                self.sync_lyrics();
-            }
+            WM_CONFIG => self.reload_config(),
             crate::state::WM_ICONS => {
                 if self.state.icons.receive() {
                     self.mark_all_dirty();
@@ -8911,19 +8910,12 @@ impl App {
                 media.show_progress(progress);
             }
         }
-        // The island shows on the bare desktop only (no app in front, so it
-        // never sits over work), and gives way to the dashboard, which
-        // opens over the same spot.
+        // Keep the island out of the way of the dashboard and fullscreen apps.
         let anim_scale = self.config.appearance.anim();
-        let on_desktop = self.state.active.is_none();
         for screen in &mut self.screens {
             // The second bar goes before the lyrics where both would be.
             let strip = screen.folder.wanted && screen.strip_over(screen.placements.lyrics_open);
-            let want = lyrics_on
-                && on_desktop
-                && !screen.dashboard.wanted
-                && !screen.is_fullscreen
-                && !strip;
+            let want = lyrics_on && !screen.dashboard.wanted && !screen.is_fullscreen && !strip;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;

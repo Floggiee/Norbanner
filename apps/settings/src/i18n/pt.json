@@ -145,7 +145,7 @@
   "fullWidthTabs": "Abas com ícones em toda a largura",
   "dashboardSize": "Tamanho",
   "lyricsIsland": "Ilha de letras",
-  "lyricsIslandHint": "Mostra no topo a letra sincronizada da música que toca, na área de trabalho. Procura a música no lrclib.net e no Better Lyrics.",
+  "lyricsIslandHint": "Mostra letras sincronizadas sobre os aplicativos. Fica oculta ao abrir o painel ou um aplicativo em tela cheia. Busca músicas em lrclib.net e Better Lyrics.",
   "lyricsAnimation": "Animação da letra",
   "lyricsSource": "Servidor de letras",
   "lyricsSourceHint": "Onde as letras são procuradas. Todos ao mesmo tempo tenta cada servidor e fica com a melhor versão.",

@@ -145,7 +145,7 @@
   "fullWidthTabs": "علامات تبويب بأيقونات بعرض اللوحة",
   "dashboardSize": "الحجم",
   "lyricsIsland": "جزيرة الكلمات",
-  "lyricsIslandHint": "تعرض في الأعلى كلمات الأغنية المتزامنة على سطح المكتب. تبحث عن الأغنية في lrclib.net / Better Lyrics.",
+  "lyricsIslandHint": "تعرض كلمات الأغنية المتزامنة فوق التطبيقات. تختفي عند فتح لوحة المعلومات أو تطبيق بملء الشاشة. تبحث عن الأغاني في lrclib.net وBetter Lyrics.",
   "lyricsAnimation": "حركة الكلمات",
   "lyricsSource": "خادم الكلمات",
   "lyricsSourceHint": "أين يُبحث عن الكلمات. الكل معًا يجرب كل خادم ويحتفظ بأفضل نسخة.",
