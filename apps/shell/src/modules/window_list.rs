@@ -43,7 +43,7 @@ fn playing<'a>(state: &'a SystemState, app: &DesktopApp) -> Option<&'a Track> {
     state
         .media
         .as_ref()
-        .filter(|track| !track.app.is_empty() && crate::app::plays_from(&app.app_id, &track.app))
+        .filter(|track| track.belongs_to(&app.app_id))
 }
 
 const MAX_DESTINATIONS: usize = 2;

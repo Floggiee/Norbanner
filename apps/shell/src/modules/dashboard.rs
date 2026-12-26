@@ -35,6 +35,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod media_page;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
@@ -42,14 +44,20 @@ pub enum Page {
     /// The full forecast, opened from the summary or the bar's weather item.
     Weather,
     Workspaces,
+    Media,
     Notifications,
 }
 
 impl Page {
-    const ALL: [Self; 4] = [
+    pub fn shows_media(self) -> bool {
+        matches!(self, Self::Dashboard | Self::Media)
+    }
+
+    const ALL: [Self; 5] = [
         Self::Dashboard,
         Self::Weather,
         Self::Workspaces,
+        Self::Media,
         Self::Notifications,
     ];
 
@@ -58,7 +66,8 @@ impl Page {
             Self::Dashboard => 0,
             Self::Weather => 1,
             Self::Workspaces => 2,
-            Self::Notifications => 3,
+            Self::Media => 3,
+            Self::Notifications => 4,
         }
     }
 
@@ -67,6 +76,7 @@ impl Page {
             Self::Dashboard => "tab_dashboard",
             Self::Weather => "tab_weather",
             Self::Workspaces => "tab_workspaces",
+            Self::Media => "tab_media",
             Self::Notifications => "notification_center",
         }
     }
@@ -388,6 +398,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
         Page::Weather => weather_page(ui, body),
         Page::Dashboard => dashboard_page(ui, body, dash),
         Page::Workspaces => workspaces_page(ui, body, dash, progress),
+        Page::Media => media_page::draw(ui, body),
         Page::Notifications => {
             notifications::draw_panel(ui, body, View::Dashboard, dash.notification_offset)
         }
@@ -422,7 +433,8 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         Page::ALL.len() - 1
     };
     let available = (area.w - TAB_INSET * 2.0) / count as f32;
-    let width = if t.material {
+    let full_width = t.material || ui.config.dashboard.full_width_tabs;
+    let width = if full_width {
         available
     } else {
         tab_width(&t).min(available)
@@ -436,7 +448,7 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         width * count as f32 + TAB_INSET * 2.0,
         tabs_height(&t),
     );
-    if t.material {
+    if full_width {
         ui.p.rect(
             Rect::new(track.x, track.bottom(), track.w, 1.0),
             0.0,
@@ -461,7 +473,7 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         )
     };
     let pill = cell(active);
-    if t.material {
+    if full_width {
         ui.p.rect(
             Rect::new(pill.x + width * 0.2, track.bottom() - 3.0, width * 0.6, 3.0),
             1.5,
@@ -472,17 +484,15 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
     }
     let style = TextStyle::new(t.font.normal).weight(600.).center();
     let size = t.icon.small * 0.85;
-    // Drop the icons together when a translated label needs the space.
+    // Reserve room for the icons even when a translated label needs ellipsis.
     let mut widths = [0.; Page::ALL.len()];
-    let show_icons = t.material
-        && Page::ALL
-            .iter()
-            .take(count)
-            .enumerate()
-            .all(|(index, page)| {
-                widths[index] = ui.p.measure(word(page.label()), style).0 + 6.;
-                size + t.spacing.extra_small + widths[index] + t.padding.small <= width
-            });
+    let label_room = width - size - t.spacing.extra_small - t.padding.small;
+    let show_icons = full_width && label_room >= t.font.normal * 2.;
+    if show_icons {
+        for (index, page) in Page::ALL.iter().take(count).enumerate() {
+            widths[index] = (ui.p.measure(word(page.label()), style).0 + 6.).min(label_room);
+        }
+    }
     for (index, page) in Page::ALL.into_iter().take(count).enumerate() {
         let pill = cell(index as f32);
         if dash.page != page {
@@ -496,7 +506,7 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
         let label = word(page.label());
         let strength = (1.0 - (active - index as f32).abs()).max(0.0);
         let ink = pal.on_surface_variant.mix(
-            if t.material {
+            if full_width {
                 pal.primary
             } else {
                 pal.on_secondary_container
@@ -508,6 +518,7 @@ fn tabs(ui: &mut Ui, area: Rect, dash: &DashState) {
             let glyph = match page {
                 Page::Dashboard => icons::APPS,
                 Page::Weather => icons::LIGHT_MODE,
+                Page::Media => icons::MUSIC_NOTE,
                 Page::Workspaces => icons::WORK,
                 Page::Notifications => icons::NOTIFICATIONS,
             };
@@ -1689,12 +1700,8 @@ mod tests {
 
     #[test]
     fn every_tab_has_a_label() {
-        for page in [
-            Page::Dashboard,
-            Page::Weather,
-            Page::Workspaces,
-            Page::Notifications,
-        ] {
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            assert_eq!(page.index(), index);
             let key = page.label();
             assert_ne!(crate::strings::word(key), key);
         }

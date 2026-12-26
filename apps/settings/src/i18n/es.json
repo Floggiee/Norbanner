@@ -187,6 +187,7 @@
   "showOnHover": "Abrir al pasar el puntero",
   "dashboard": "Panel",
   "dashboardHint": "Sale del borde superior: reloj, calendario, recursos y multimedia.",
+  "fullWidthTabs": "Pestañas de ancho completo con iconos",
   "dashboardSize": "Tamaño",
   "lyricsIsland": "Isla de letras",
   "lyricsIslandHint": "Muestra arriba la letra sincronizada de la canción que suena, en el escritorio. Funciona con cualquier reproductor, como Spotify o YouTube. Busca la canción en lrclib.net y Better Lyrics.",

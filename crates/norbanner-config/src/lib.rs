@@ -634,6 +634,8 @@ section!(
         /// How the playing song looks: `front` (the cover fills the card,
         /// the title over it) or `classic` (a round cover in a progress arc).
         media_style: String = "front".into(),
+        /// Stretch the dashboard tabs across the notch with icons and an underline.
+        full_width_tabs: bool = false,
         /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
         performance_style: String = "rings".into(),
         /// Size of the dashboard, 1 = normal.

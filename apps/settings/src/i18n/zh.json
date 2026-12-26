@@ -187,6 +187,7 @@
   "showOnHover": "悬停时打开",
   "dashboard": "仪表板",
   "dashboardHint": "从顶部边缘展开：时钟、日历、资源和媒体。",
+  "fullWidthTabs": "带图标的全宽标签页",
   "dashboardSize": "大小",
   "lyricsIsland": "歌词岛",
   "lyricsIslandHint": "在桌面顶部显示正在播放歌曲的同步歌词。会在 lrclib.net / Better Lyrics 上查找歌曲。",

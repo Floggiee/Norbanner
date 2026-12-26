@@ -187,6 +187,7 @@
   "showOnHover": "होवर पर खोलें",
   "dashboard": "डैशबोर्ड",
   "dashboardHint": "ऊपरी किनारे से निकलता है: घड़ी, कैलेंडर, संसाधन और मीडिया।",
+  "fullWidthTabs": "आइकन वाले पूरी चौड़ाई के टैब",
   "dashboardSize": "आकार",
   "lyricsIsland": "लिरिक्स आइलैंड",
   "lyricsIslandHint": "डेस्कटॉप पर ऊपर चल रहे गाने के सिंक किए गए बोल दिखाता है। गाना lrclib.net / Better Lyrics पर खोजता है।",

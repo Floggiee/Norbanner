@@ -22,13 +22,7 @@ fn preview() -> Result<()> {
         return Ok(());
     };
     let folder = PathBuf::from(folder);
-    // SAFETY: COM for this test thread.
-    let _ = unsafe {
-        windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
-        )
-    };
+    let _drawing = DrawingTest::start()?;
     register_class()?;
     let gpu = Gpu::new()?;
     let (mut config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
@@ -63,6 +57,10 @@ fn preview() -> Result<()> {
     song.title = "Rain Over Me".into();
     song.artist = "Pitbull".into();
     song.playing = true;
+    song.player_name = "Browser".into();
+    song.source_count = 2;
+    song.timeline = crate::media::Timeline::starting(Duration::from_secs(212), 1.0);
+    (song.previous, song.toggle, song.next, song.can_seek) = (true, true, true, true);
     state.media = Some(song);
     state.usage = norbanner_shell::sysinfo::Sampler::default().sample();
     state.icons.start(HWND::default());
@@ -133,6 +131,8 @@ fn preview() -> Result<()> {
             "bar-clear-live-side",
             "bar-pane-live-side",
             "dashboard",
+            "media",
+            "media-wide",
             "launcher",
             "session",
             "dashboard-live",
@@ -298,6 +298,13 @@ fn preview() -> Result<()> {
                 .trim_end_matches("-empty")
             {
                 "dashboard" => screen.dashboard.set(true, 0.0, now),
+                "media" | "media-wide" => {
+                    config.dashboard.full_width_tabs = view == "media-wide";
+                    screen
+                        .dash_state
+                        .select(crate::modules::dashboard::Page::Media, 0.0, now);
+                    screen.dashboard.set(true, 0.0, now);
+                }
                 "launcher" | "commands" | "gallery" | "beside" => {
                     screen.launcher.set(true, 0.0, now)
                 }

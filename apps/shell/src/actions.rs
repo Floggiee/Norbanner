@@ -8,6 +8,7 @@ use crate::media::Control;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     ToggleLauncher,
+    LauncherCommands,
     ToggleSession,
     ToggleDashboard,
     /// Switches the dashboard category.

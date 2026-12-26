@@ -187,6 +187,7 @@
   "showOnHover": "Ouvrir au survol",
   "dashboard": "Tableau de bord",
   "dashboardHint": "Sort du bord haut : horloge, calendrier, ressources et médias.",
+  "fullWidthTabs": "Onglets pleine largeur avec icônes",
   "dashboardSize": "Taille",
   "lyricsIsland": "Îlot des paroles",
   "lyricsIslandHint": "Affiche en haut les paroles synchronisées du morceau en cours, sur le bureau. Cherche le morceau sur lrclib.net et Better Lyrics.",

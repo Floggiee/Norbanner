@@ -1,7 +1,7 @@
 //! Windows media sessions are read on a dedicated MTA worker. Event callbacks
 //! only mark the state dirty and wake the worker, even during bursts.
 
-use norbanner_shell::{icons::IconImage, imagery};
+use norbanner_shell::{icons::IconImage, imagery, pins::Pin};
 use std::{
     sync::{
         Arc, Mutex,
@@ -152,6 +152,22 @@ pub struct Track {
     pub repeat: Option<Repeat>,
     /// The playing app's AppUserModelID ("Spotify.exe", a browser's).
     pub app: String,
+    /// Resolve the session's shell identity once on the media worker. Browsers
+    /// such as Zen can publish an opaque ID while their windows use an exe path.
+    player: Option<Arc<Pin>>,
+    pub player_name: String,
+    pub source_count: usize,
+}
+
+impl Track {
+    pub fn belongs_to(&self, app_id: &str) -> bool {
+        !self.app.is_empty()
+            && (self
+                .player
+                .as_ref()
+                .is_some_and(|player| player.owns(app_id))
+                || crate::app::plays_from(app_id, &self.app))
+    }
 }
 
 fn read_artwork(thumbnail: IRandomAccessStreamReference) -> Option<Arc<IconImage>> {
@@ -323,6 +339,9 @@ fn complete_with_timeout<T: RuntimeType>(
 
 struct Current {
     session: Session,
+    app: String,
+    player: Option<Arc<Pin>>,
+    player_name: String,
     track_event: Option<i64>,
     playback_event: Option<i64>,
     timeline_event: Option<i64>,
@@ -338,6 +357,16 @@ struct Current {
 
 impl Current {
     fn new(session: Session, events: &Events) -> Self {
+        let app = session
+            .SourceAppUserModelId()
+            .map(|id| id.to_string_lossy())
+            .unwrap_or_default();
+        let player =
+            (!app.is_empty()).then(|| Arc::new(Pin::new(&format!(r"shell:AppsFolder\{app}"))));
+        let player_name = player
+            .as_ref()
+            .map(|pin| norbanner_shell::names::display_name(&pin.id))
+            .unwrap_or_default();
         let track = events.clone();
         let playback = events.clone();
         let track_event = session
@@ -354,6 +383,9 @@ impl Current {
             .ok();
         Self {
             session,
+            app,
+            player,
+            player_name,
             track_event,
             playback_event,
             timeline_event: None,
@@ -497,11 +529,10 @@ impl Current {
                     _ => Repeat::Off,
                 }
             }),
-            app: self
-                .session
-                .SourceAppUserModelId()
-                .map(|id| id.to_string_lossy())
-                .unwrap_or_default(),
+            app: self.app.clone(),
+            player: self.player.clone(),
+            player_name: self.player_name.clone(),
+            source_count: 1,
             toggle: controls.IsPlayPauseToggleEnabled().unwrap_or(false)
                 || if playing {
                     controls.IsPauseEnabled()
@@ -698,6 +729,7 @@ impl Worker<'_> {
         // Every session's playback is watched, so one starting to play is
         // followed even when Windows' pick does not change.
         let mut watched: Vec<(Session, i64)> = Vec::new();
+        let mut source_count = 0;
         events.mark(SESSION);
         while inbox.recv().is_ok() && window.load(Ordering::Acquire) != 0 {
             let mut dirty = events.dirty.swap(0, Ordering::AcqRel);
@@ -706,7 +738,9 @@ impl Worker<'_> {
                     for (session, token) in watched.drain(..) {
                         let _ = session.RemovePlaybackInfoChanged(token);
                     }
-                    for session in listed(&manager) {
+                    let sessions = listed(&manager);
+                    source_count = sessions.len();
+                    for session in sessions {
                         let others = events.clone();
                         if let Ok(token) =
                             session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
@@ -739,9 +773,12 @@ impl Worker<'_> {
                 {
                     current.update_track();
                 }
-                let latest = current
+                let mut latest = current
                     .as_mut()
                     .and_then(|current| current.snapshot(generation, progress));
+                if let Some(track) = &mut latest {
+                    track.source_count = source_count;
+                }
                 if let Ok(mut snapshot) = state.lock()
                     && *snapshot != latest
                 {
