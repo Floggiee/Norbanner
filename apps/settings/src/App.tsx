@@ -527,6 +527,9 @@ export function App() {
     { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar starred favorites design" },
     { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
     { section: "panels", label: t.launcherCategories, hint: t.launcherCategoriesHint, target: "launcher", keywords: "launcher automatic categories folders pinned apps az" },
+    { section: "panels", label: t.highlightDashboard, target: "launcher", keywords: "launcher dashboard button primary accent background" },
+    { section: "panels", label: t.highlightProfile, target: "launcher", keywords: "launcher profile account button primary accent background" },
+    { section: "panels", label: t.highlightCommands, target: "launcher", keywords: "launcher commands > terminal button primary accent background" },
     { section: "panels", label: t.launcherPins, hint: t.launcherPinsHint, target: "launcher-pinned-apps", keywords: "launcher start pinned apps reorder" },
     { section: "wallpaper", label: t.galleryStyle, target: "wallpaper-gallery", keywords: "gallery style estilo galeria" },
     { section: "panels", label: t.calculator, target: "launcher", keywords: "calculator calculadora" },
@@ -1410,6 +1413,18 @@ export function App() {
         <Row label={t.launcherCategories} hint={t.launcherCategoriesHint}>
           <Toggle label={t.launcherCategories} checked={config.launcher.showCategories}
             onChange={(showCategories) => change({ launcher: { showCategories } })} />
+        </Row>
+        <Row label={t.highlightDashboard}>
+          <Toggle label={t.highlightDashboard} checked={config.launcher.highlightDashboard ?? true}
+            onChange={(highlightDashboard) => change({ launcher: { highlightDashboard } })} />
+        </Row>
+        <Row label={t.highlightProfile}>
+          <Toggle label={t.highlightProfile} checked={config.launcher.highlightProfile ?? false}
+            onChange={(highlightProfile) => change({ launcher: { highlightProfile } })} />
+        </Row>
+        <Row label={t.highlightCommands}>
+          <Toggle label={t.highlightCommands} checked={config.launcher.highlightCommands ?? true}
+            onChange={(highlightCommands) => change({ launcher: { highlightCommands } })} />
         </Row>
       </Card>
       <Card id="launcher-pinned-apps" title={t.launcherPins} hint={t.launcherPinsHint}>

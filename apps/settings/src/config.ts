@@ -169,6 +169,9 @@ export interface Config {
     galleryStyle: "cinematic" | "minimal" | "neon";
     galleryAnimation: boolean;
     showCategories: boolean;
+    highlightDashboard?: boolean;
+    highlightProfile?: boolean;
+    highlightCommands?: boolean;
     /** Apps pinned to the launcher's home screen, in display order. */
     pins?: string[];
     /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
