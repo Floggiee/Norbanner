@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.39]
+
+### English
+
+- **Choose which app's media the bar controls**: with music and a video playing at once, scroll the mouse wheel over the bar's player to switch to the other app. The chosen app stays selected, even while another starts playing, until it closes.
+- **Every tray icon of a program**: for a program with several icons, such as two OneDrive accounts, *Open* now reaches each one, and *App menu* moves through them on repeated clicks.
+- Fixed: with the Windows taskbar at the top, a gap could stay under Norbanner's bar when maximising windows.
+- Fixed: after an update or a shell restart, a screen could keep an empty strip above the bar from the hidden Windows taskbar. It is now detected and repaired.
+
+### Español
+
+- **Elige qué app controla el reproductor de la barra**: con música y un video sonando a la vez, gira la rueda del ratón sobre el reproductor de la barra para pasar a la otra app. La app elegida se queda fija, aunque otra empiece a sonar, hasta que se cierre.
+- **Todos los iconos de bandeja de un programa**: en un programa con varios iconos, como dos cuentas de OneDrive, *Abrir* ahora llega a cada uno, y *Menú de la app* pasa de uno a otro con clics repetidos.
+- Arreglado: con la barra de Windows arriba, podía quedar un hueco bajo la barra de Norbanner al maximizar ventanas.
+- Arreglado: tras una actualización o un reinicio del shell, una pantalla podía conservar una franja vacía sobre la barra, de la barra de Windows oculta. Ahora se detecta y se repara.
+
 ## [0.2.38]
 
 ### English
