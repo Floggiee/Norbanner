@@ -1526,15 +1526,6 @@ export function App() {
             ]}
             onChange={(mediaStyle) => change({ dashboard: { mediaStyle: mediaStyle as "front" | "classic" } })} />
         </Row>}
-        <Row label={t.performanceLayout} hint={t.performanceLayoutHint}>
-          <Select label={t.performanceLayout} value={config.dashboard.performanceStyle ?? "rings"}
-            options={[
-              { value: "rings", label: t.performanceOrbit },
-              { value: "tiles", label: t.performanceTiles },
-              { value: "caelestia", label: t.performanceCaelestia },
-            ]}
-            onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
-        </Row>
       </Card>
       <Card id="launcher" title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>
