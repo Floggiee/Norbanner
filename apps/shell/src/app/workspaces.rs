@@ -213,7 +213,13 @@ impl App {
     /// Also used by foreground and periodic checks, which otherwise enumerate
     /// the same windows independently of TIMER_WINDOWS.
     pub(super) fn defer_window_scan(&self) -> bool {
-        self.desktop_switch.is_some() || self.state.switch_target(Instant::now()).is_some()
+        let now = Instant::now();
+        self.desktop_switch.is_some()
+            || self.state.switch_target(now).is_some()
+            || self
+                .screens
+                .iter()
+                .any(|screen| screen.fullscreen_animating(now))
     }
 
     pub(super) fn reconcile_desktops(&mut self) {

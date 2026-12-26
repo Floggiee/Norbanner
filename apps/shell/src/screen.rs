@@ -86,6 +86,29 @@ pub(crate) fn edge_px(depth: f32, scale: f32) -> i32 {
     (depth * scale).round() as i32
 }
 
+/// Animate auto-hide independently. Fullscreen already has its own curve,
+/// so apply it to the result without restarting the width animation each frame.
+fn animated_bar_width(
+    width: &mut Anim,
+    target: f32,
+    show_bar: bool,
+    fullscreen: f32,
+    scale: f32,
+    now: Instant,
+) -> f32 {
+    if width.target() < 0.0 || !show_bar {
+        width.snap(target);
+    } else {
+        let curve = if target > width.target() {
+            Curve::ExpressiveDefaultSpatial
+        } else {
+            Curve::Emphasized
+        };
+        width.set(target, curve, scale, now);
+    }
+    width.value(now) * (1.0 - fullscreen)
+}
+
 /// The hole for the windows in a `w`×`h` screen, with a bar `bar` deep on
 /// `side` and a frame of `border` on the other edges.
 fn hole(w: f32, h: f32, side: Side, bar: f32, border: f32) -> Rect {
@@ -745,6 +768,10 @@ impl Screen {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
 
+    pub fn fullscreen_animating(&self, now: Instant) -> bool {
+        self.fullscreen.animating(now)
+    }
+
     pub fn set_fullscreen(&mut self, fullscreen: bool, anim_scale: f32, now: Instant) {
         if self.is_fullscreen == fullscreen {
             return;
@@ -927,19 +954,16 @@ impl Screen {
             full_bar
         } else {
             config.border.thickness
-        } * (1.0 - fs);
-        if self.bar_width.target() < 0.0 || !self.show_bar {
-            self.bar_width.snap(bar_target);
-        } else {
-            let curve = if bar_target > self.bar_width.target() {
-                Curve::ExpressiveDefaultSpatial
-            } else {
-                Curve::Emphasized
-            };
-            self.bar_width
-                .set(bar_target, curve, config.appearance.anim(), now);
-        }
-        let bar_w = whole(self.bar_width.value(now)).max(border);
+        };
+        let bar_w = whole(animated_bar_width(
+            &mut self.bar_width,
+            bar_target,
+            self.show_bar,
+            fs,
+            config.appearance.anim(),
+            now,
+        ))
+        .max(border);
         let inner = hole(w, h, config.bar.side, bar_w, border);
         let radius = t.rounding.extra_large;
         let k = config.border.smoothing;
@@ -1496,7 +1520,9 @@ impl Screen {
         };
         self.layout(&ctx, launcher_state, now);
         let fresh = self.dirty;
-        self.dirty = false;
+        // Draw the settled frame too, so SW_HIDE below doesn't have to wait
+        // for an unrelated event after the last animated frame.
+        self.dirty = self.fullscreen.animating(now) || (self.is_fullscreen && self.animating(now));
         self.tick = false;
         // Files can be let go anywhere on the open dashboard.
         let zone = self.placements.dashboard.clip.scale(self.scale);
@@ -2334,6 +2360,44 @@ mod tests {
         let whole = |depth: f32| edge_px(depth, scale) as f32 / scale;
         let (w, h) = (size.0 as f32 / scale, size.1 as f32 / scale);
         hole(w, h, side, whole(bar), whole(border)).scale(scale)
+    }
+
+    #[test]
+    fn fullscreen_moves_the_bar_with_the_frame_without_a_second_animation() {
+        let start = Instant::now();
+        let mut width = Anim::new(70.0);
+        for (frame, fs) in [0.0, 0.25, 0.75, 1.0, 0.75, 0.25, 0.0]
+            .into_iter()
+            .enumerate()
+        {
+            let now = start + std::time::Duration::from_millis(frame as u64 * 16);
+            assert_eq!(
+                animated_bar_width(&mut width, 70.0, true, fs, 1.0, now),
+                70.0 * (1.0 - fs)
+            );
+            assert!(!width.animating(now));
+        }
+    }
+
+    #[test]
+    fn fullscreen_does_not_restart_an_auto_hiding_bar() {
+        let start = Instant::now();
+        let mut width = Anim::new(70.0);
+        let end = start + std::time::Duration::from_millis(Curve::Emphasized.duration_ms().into());
+        assert_eq!(
+            animated_bar_width(&mut width, 10.0, true, 0.0, 1.0, start),
+            70.0
+        );
+        assert!(width.animating(start));
+        assert_eq!(
+            animated_bar_width(&mut width, 10.0, true, 0.5, 1.0, end),
+            5.0
+        );
+        assert!(!width.animating(end));
+        assert_eq!(
+            animated_bar_width(&mut width, 10.0, true, 0.0, 1.0, end),
+            10.0
+        );
     }
 
     #[test]

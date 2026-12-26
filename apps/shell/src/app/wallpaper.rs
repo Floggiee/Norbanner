@@ -62,7 +62,7 @@ impl App {
         if !self.screens.iter().any(|s| s.launcher.wanted)
             && let Some(i) = self.pointer_screen()
         {
-            self.open_keyboard_drawer(i, super::KeyboardDrawer::Launcher);
+            self.open_keyboard_drawer(i, true);
         }
         self.launcher.clear();
         self.launcher.query = format!("{}{command}", self.config.launcher.action_prefix);
