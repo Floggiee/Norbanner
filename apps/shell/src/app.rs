@@ -6382,6 +6382,9 @@ impl App {
                         self.perform(Action::BrightnessStep(m, step))
                     }
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
+                    Some(Action::Media(Control::Source(_))) => {
+                        self.perform(Action::Media(Control::Source(-step)));
+                    }
                     Some(Action::CalendarMonth(_)) => self.perform(Action::CalendarMonth(-step)),
                     Some(Action::LyricsOffset(_)) => self.perform(Action::LyricsOffset(step)),
                     Some(Action::ShelfScroll(_)) => self.perform(Action::ShelfScroll(-step)),
