@@ -1016,6 +1016,11 @@ impl Screen {
             dh.min((inner.h - notice_room).max(inner.h * 0.7)),
         );
         let (lw, lh) = launcher::size(ctx, launcher_state);
+        let (lw, lh) = if config.launcher.design.is_list() {
+            (lw.min(w - border * 2.), lh.min(h - border * 2.))
+        } else {
+            (lw, lh)
+        };
         let (sw, sh) = session::size(ctx, inner.h);
         let (ow, oh) = osd::size(ctx, self.monitor);
         let (yw, yh) = lyrics::size(ctx);

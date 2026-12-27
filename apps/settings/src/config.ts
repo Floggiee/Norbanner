@@ -6,7 +6,7 @@ export type SchemeSource = "wallpaper" | "accent" | "custom";
 export type WorkspaceAppDisplay = "grouped" | "current" | "all";
 export type WorkspaceIndicatorScope = "current" | "all";
 export type OpenIndicatorStyle = "corner" | "edge";
-export type LauncherDesign = "windows" | "typebar";
+export type LauncherDesign = "windows" | "typebar" | "spotlight";
 export const VARIANTS = [
   "tonalSpot", "vibrant", "expressive", "neutral", "monochrome",
   "fidelity", "content", "rainbow", "fruitSalad",
@@ -123,6 +123,8 @@ export interface Config {
     logoRounding?: number;
     showAddFolder?: boolean;
     showAddDesktop?: boolean;
+    horizontalDesktopPill?: boolean;
+    monochromeIcons?: boolean;
     activeWindowOverflow?: "reserve" | "truncate" | "hide";
     /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
     logoFit?: LogoFit;
@@ -162,6 +164,9 @@ export interface Config {
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
     design: LauncherDesign;
+    monochromeIcons?: boolean;
+    showGreeting?: boolean;
+    greeting?: string;
     maxShown: number;
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
     galleryStyle: "cinematic" | "minimal" | "neon";

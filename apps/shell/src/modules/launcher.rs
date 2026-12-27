@@ -567,7 +567,7 @@ impl LauncherState {
         if self.home {
             self.gallery = None;
             self.build_home(apps, config);
-            self.items = if config.launcher.design == LauncherDesign::Typebar {
+            self.items = if config.launcher.design.is_list() {
                 self.typebar_starred.clone()
             } else {
                 self.pinned.clone()
@@ -1108,8 +1108,15 @@ struct Metrics {
     header: f32,
 }
 
+const SPOTLIGHT_ROWS: usize = 10;
+
 fn metrics(ui: &Ctx) -> Metrics {
-    let d = ui.t.bar_inner / 44.0;
+    let design = ui.config.launcher.design;
+    let d = if design.is_list() {
+        ui.t.density
+    } else {
+        ui.t.bar_inner / 44.0
+    };
     let pad = 22.0 * d;
     let search = 42.0 * d;
     let title = 34.0 * d;
@@ -1118,16 +1125,12 @@ fn metrics(ui: &Ctx) -> Metrics {
     let gap = 10.0 * d;
     let strip = 60.0 * d;
     let width = 640.0 * d;
-    let row = 44.0 * d;
+    let row = if design.is_list() { 52.0 } else { 44.0 } * d;
     let header = 28.0 * d;
-    let height = if ui.config.launcher.design == LauncherDesign::Typebar {
-        pad * 2.0
-            + search
-            + 8.0 * d
-            + title
-            + header
-            + row * ui.config.launcher.max_shown as f32
-            + strip
+    let height = if design == LauncherDesign::Spotlight {
+        pad * 2. + search + strip + gap * 2. + row * SPOTLIGHT_ROWS as f32
+    } else if design == LauncherDesign::Typebar {
+        pad * 2.0 + search + 8.0 * d + title + row * ui.config.launcher.max_shown as f32 + strip
     } else {
         pad + search
             + 8.0 * d
@@ -1162,7 +1165,12 @@ pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
     let m = metrics(ui);
     if launcher.in_gallery() {
         // The cards under the search field.
-        let height = m.pad + gallery::height(m.d) + m.search + m.pad + m.strip;
+        let gaps = if ui.config.launcher.design == LauncherDesign::Spotlight {
+            2. * m.gap
+        } else {
+            0.
+        };
+        let height = m.pad + gallery::height(m.d) + m.search + m.pad + m.strip + gaps;
         return (m.width, height);
     }
     (m.width, m.height)
@@ -1171,6 +1179,9 @@ pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
 /// Over the glass (drawn by the surface shader), which keeps one tone
 /// throughout: a hairline above the bottom strip.
 pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
+    if ui.config.launcher.design == LauncherDesign::Spotlight {
+        return;
+    }
     let pal = *ui.pal;
     let m = metrics(&ui.ctx());
     let strip_y = content.bottom() - m.strip;
@@ -1194,6 +1205,10 @@ fn button_colors(pal: &Palette, highlighted: bool) -> (Option<Color>, Color) {
 pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     let ctx = ui.ctx();
     let m = metrics(&ctx);
+    if ui.config.launcher.design == LauncherDesign::Spotlight {
+        spotlight(ui, rect, m, launcher);
+        return;
+    }
     let inner = Rect::new(
         rect.x + m.pad,
         rect.y + m.pad,
@@ -1280,6 +1295,140 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         &m,
         launcher,
     );
+}
+
+fn spotlight(ui: &mut Ui, rect: Rect, mut m: Metrics, launcher: &LauncherState) {
+    let inner = rect.inset(m.pad);
+    let header = Rect::new(inner.x, inner.y, inner.w, m.strip);
+    spotlight_header(ui, header, &m);
+    let search = Rect::new(inner.x, inner.bottom() - m.search, inner.w, m.search);
+    search_field(ui, search, launcher);
+    let top = header.bottom() + m.gap;
+    let body = Rect::new(inner.x, top, inner.w, (search.y - m.gap - top).max(0.));
+    if let Some(gallery) = launcher.gallery.as_ref().filter(|_| launcher.in_gallery()) {
+        gallery::draw(ui, body, m.d, launcher, gallery);
+    } else {
+        // Keep ten rows on shorter screens until the text would stop fitting.
+        m.row = (body.h / SPOTLIGHT_ROWS as f32).clamp(40. * m.d, m.row);
+        if launcher.home && launcher.items.is_empty() {
+            ui.p.text(
+                text().launcher_no_starred,
+                body,
+                TextStyle::new(ui.t.font.smaller).center(),
+                ui.pal.on_surface_variant,
+            );
+        } else {
+            results(ui, body, &m, launcher);
+        }
+    }
+    status(
+        ui,
+        Rect::new(inner.x, search.y - m.pad, inner.w, m.pad),
+        &m,
+        launcher,
+    );
+}
+
+fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics) {
+    let pal = *ui.pal;
+    let t = *ui.t;
+    let d = m.d;
+    let cy = rect.center().1;
+    let side = (32. * d).min(rect.w / 13.);
+    let gap = 2. * d;
+    let settings = &ui.config.launcher;
+    let count =
+        1 + usize::from(ui.config.session.enabled) + usize::from(ui.config.dashboard.enabled);
+    let width = tools_width(side, gap, d) + count as f32 * (side + gap) + 8. * d;
+    let pill = Rect::new(
+        rect.right() - width - 8. * d,
+        cy - side / 2. - 4. * d,
+        width,
+        side + 8. * d,
+    );
+    ui.p.rect(rect, t.rounding.large, pal.surface_container_high);
+    ui.p.rect(pill, pill.h / 2., pal.surface_container_highest);
+    let mut x = pill.x + 4. * d;
+    for (enabled, glyph, highlighted, action) in [
+        (
+            ui.config.session.enabled,
+            icons::ACCOUNT_CIRCLE,
+            settings.highlight_profile,
+            Action::ToggleSession,
+        ),
+        (
+            ui.config.dashboard.enabled,
+            icons::APPS,
+            settings.highlight_dashboard,
+            Action::ToggleDashboard,
+        ),
+        (
+            true,
+            icons::TERMINAL,
+            settings.highlight_commands,
+            Action::LauncherCommands,
+        ),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let tile = Rect::new(x, cy - side / 2., side, side);
+        let (bg, ink) = button_colors(&pal, highlighted);
+        ui.icon_button(tile, glyph, side * 0.6, 1., bg, ink, action);
+        if glyph == icons::ACCOUNT_CIRCLE
+            && let Some(image) = &ui.state.avatar
+        {
+            ui.p.image(
+                state::image_key("avatar"),
+                image,
+                tile.inset(4. * d),
+                side / 2.,
+            );
+        }
+        x += side + gap;
+    }
+    draw_tools(ui, x, cy, side, gap, m);
+    let clock = ui.state.clock;
+    let title = if !settings.show_greeting {
+        text().launcher_starred
+    } else if settings.greeting.trim().is_empty() {
+        word(match clock.hour {
+            5..=11 => "good_morning",
+            12..=17 => "good_afternoon",
+            _ => "good_evening",
+        })
+    } else {
+        settings.greeting.trim()
+    };
+    let style = TextStyle::new((t.font.normal * 1.15).min(21. * d)).weight(650.);
+    let mut box_x = rect.x + 10. * d;
+    if pill.x - box_x - m.gap >= 50. * d + ui.p.measure(title, style).0 {
+        let badge = Rect::new(box_x, cy - 20. * d, 40. * d, 40. * d);
+        ui.p.rect(badge, t.rounding.medium, pal.primary_container);
+        ui.p.icon(
+            icons::STAR,
+            badge.center().0,
+            cy,
+            24. * d,
+            1.,
+            pal.on_primary_container,
+        );
+        box_x = badge.right() + 10. * d;
+    }
+    let label = Rect::new(box_x, rect.y, (pill.x - box_x - m.gap).max(0.), rect.h);
+    let title_box = if settings.show_greeting {
+        let date = state::format_date(clock.year, clock.month, clock.day, "ddd, d MMMM");
+        ui.p.text(
+            &date,
+            Rect::new(label.x, cy, label.w, 22. * d),
+            TextStyle::new(t.font.small),
+            pal.on_surface_variant,
+        );
+        Rect::new(label.x, cy - 23. * d, label.w, 25. * d)
+    } else {
+        label
+    };
+    ui.p.text(title, title_box, style, pal.on_surface);
 }
 
 /// The last command's status, a pill over the bottom of the launcher: a
@@ -1393,7 +1542,12 @@ fn item_icon(ui: &mut Ui, item: &Item, rect: Rect) {
     if let Kind::App(id) = &item.kind
         && let Some(image) = ui.state.icons.get(id)
     {
-        ui.p.image_fit(state::image_key(id), &image, rect);
+        ui.p.app_icon(
+            state::image_key(id),
+            &image,
+            rect,
+            ui.config.launcher.monochrome_icons.then_some(pal.primary),
+        );
         return;
     }
     let (cx, cy) = rect.center();
@@ -1821,7 +1975,12 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
         ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.07));
     }
     ui.click(r, action);
-    let side = 28.0 * m.d;
+    let list = ui.config.launcher.design.is_list();
+    let side = if list {
+        (34.0 * m.d).min(r.h * 0.75)
+    } else {
+        28.0 * m.d
+    };
     let icon = Rect::new(r.x + 8.0 * m.d, r.y + (r.h - side) / 2.0, side, side);
     let mut right = r.right() - 6.0 * m.d;
     if item.tag.is_empty() {
@@ -1871,8 +2030,18 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     }
     let tx = icon.right() + 12.0 * m.d;
     let tw = right - tx;
-    let style = TextStyle::new(t.font.smaller).weight(if selected { 600.0 } else { 500.0 });
-    if item.subtitle.is_empty() {
+    let font = if list {
+        t.font.normal.min(r.h * 0.39)
+    } else {
+        t.font.smaller
+    };
+    let style = TextStyle::new(font).weight(if selected { 600.0 } else { 500.0 });
+    let subtitle = if list && matches!(item.kind, Kind::App(_)) && item.subtitle.is_empty() {
+        word("launcher_app")
+    } else {
+        item.subtitle.as_str()
+    };
+    if subtitle.is_empty() {
         ui.p.text(
             &item.title,
             Rect::new(tx, r.y, tw, r.h),
@@ -1888,9 +2057,13 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
             pal.on_surface,
         );
         ui.p.text(
-            &item.subtitle,
+            subtitle,
             Rect::new(tx, r.y + half * 0.95, tw, half * 0.8),
-            TextStyle::new(t.font.small),
+            TextStyle::new(if list {
+                t.font.small.min(r.h * 0.29)
+            } else {
+                t.font.small
+            }),
             pal.on_surface_variant,
         );
     }
@@ -1911,7 +2084,7 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
         );
         return;
     }
-    if ui.config.launcher.design == LauncherDesign::Typebar {
+    if ui.config.launcher.design.is_list() {
         typebar_rows(ui, area, m, launcher);
         return;
     }
@@ -1999,14 +2172,10 @@ fn settings_pulse(now: std::time::Instant) -> f32 {
     0.5 - 0.5 * (t * std::f32::consts::TAU / 1.6).cos()
 }
 
-/// The account on the left; tools, files, settings and power on the right.
-fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    let side = 34.0 * m.d;
-    let cy = rect.y + rect.h / 2.0;
-    let avatar = Rect::new(rect.x, cy - side / 2.0, side, side);
-    let buttons = [
+const TOOL_COUNT: usize = 7;
+
+fn tools() -> [(char, Action); TOOL_COUNT] {
+    [
         (icons::SCREENSHOT_REGION, Action::Screenshot),
         (icons::CONTENT_PASTE, Action::ClipboardHistory),
         (icons::MOOD, Action::EmojiPanel),
@@ -2018,9 +2187,22 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         // Back to Windows as it was (asks first).
         (icons::LOGOUT, Action::ReturnToWindows),
         (icons::POWER_SETTINGS_NEW, Action::ToggleSession),
-    ];
+    ]
+}
+
+fn tools_width(side: f32, gap: f32, d: f32) -> f32 {
+    TOOL_COUNT as f32 * (side + gap) - gap + 10. * d
+}
+
+/// The account on the left; tools, files, settings and power on the right.
+fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let side = 34.0 * m.d;
+    let cy = rect.y + rect.h / 2.0;
+    let avatar = Rect::new(rect.x, cy - side / 2.0, side, side);
     let gap = 4.0 * m.d;
-    let total = buttons.len() as f32 * (side + gap) - gap + 10.0 * m.d;
+    let total = tools_width(side, gap, m.d);
     let available = (rect.w - total - gap * 3.0).max(0.0);
     let account_w = if ui.config.dashboard.enabled {
         (available - gap * 2.0) / 2.0
@@ -2080,8 +2262,13 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         TextStyle::new(t.font.smaller).weight(600.0),
         profile_ink,
     );
-    let mut x = rect.right() - total;
-    for (k, (glyph, action)) in buttons.into_iter().enumerate() {
+    draw_tools(ui, rect.right() - total, cy, side, gap, m);
+}
+
+fn draw_tools(ui: &mut Ui, mut x: f32, cy: f32, side: f32, gap: f32, m: &Metrics) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    for (k, (glyph, action)) in tools().into_iter().enumerate() {
         // A thin divider between the tools and the system buttons.
         if k == 3 {
             ui.p.rect(
@@ -2388,7 +2575,28 @@ mod tests {
     }
 
     #[test]
-    fn typebar_shows_only_starred_apps_at_home_and_search_results_when_typing() {
+    fn spotlight_fits_ten_rows_independently_of_bar_thickness() {
+        let mut config = Config::default();
+        config.launcher.design = LauncherDesign::Spotlight;
+        let state = state::SystemState::default();
+        for thickness in [32., 75., 96.] {
+            config.bar.thickness = thickness;
+            let t = crate::tokens::Tokens::new(&config);
+            let m = metrics(&Ctx {
+                t: &t,
+                config: &config,
+                state: &state,
+            });
+            assert_eq!(m.row, 52.);
+            assert_eq!(
+                m.height - 2. * (m.pad + m.gap) - m.strip - m.search,
+                10. * m.row
+            );
+        }
+    }
+
+    #[test]
+    fn lists_show_only_starred_apps_at_home_and_search_results_when_typing() {
         fn app_ids(items: &[Item]) -> Vec<&str> {
             items
                 .iter()
@@ -2417,21 +2625,23 @@ mod tests {
             ..Default::default()
         };
         let mut config = Config::default();
-        config.launcher.design = LauncherDesign::Typebar;
-        config.launcher.pins = vec!["app-delta".into(), "app-alpha".into()];
+        for design in [LauncherDesign::Typebar, LauncherDesign::Spotlight] {
+            config.launcher.design = design;
+            config.launcher.pins = vec!["app-delta".into(), "app-alpha".into()];
 
-        launcher.refresh(&apps, &config);
+            launcher.refresh(&apps, &config);
 
-        assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
+            assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
 
-        launcher.query = "brav".into();
-        launcher.refresh(&apps, &config);
+            launcher.query = "brav".into();
+            launcher.refresh(&apps, &config);
 
-        assert_eq!(app_ids(&launcher.items), ["app-bravo"]);
+            assert_eq!(app_ids(&launcher.items), ["app-bravo"]);
 
-        launcher.query.clear();
-        launcher.refresh(&apps, &config);
-        assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
+            launcher.query.clear();
+            launcher.refresh(&apps, &config);
+            assert_eq!(app_ids(&launcher.items), ["app-delta", "app-alpha"]);
+        }
     }
 
     #[test]

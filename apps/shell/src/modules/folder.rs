@@ -148,7 +148,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
                 icon_side,
                 icon_side,
             );
-            ui.p.image_fit(image_key(id), &image, icon);
+            ui.p.app_icon(
+                image_key(id),
+                &image,
+                icon,
+                ui.config.bar.monochrome_icons.then_some(pal.primary),
+            );
         } else {
             ui.p.icon(icons::APPS, cx, cy, icon_side * 0.8, 0.0, pal.outline);
         }
@@ -220,7 +225,12 @@ pub fn draw_more(ui: &mut Ui, rect: Rect, apps: &[(usize, DesktopApp)], upright:
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             let icon = tile.inset(side * if over { 0.06 } else { 0.1 });
             ui.p.faded(opacity, |p| {
-                p.image_fit(image_key(&app.app_id), &image, icon);
+                p.app_icon(
+                    image_key(&app.app_id),
+                    &image,
+                    icon,
+                    ui.config.bar.monochrome_icons.then_some(pal.primary),
+                );
             });
         } else {
             let (x, y) = tile.center();

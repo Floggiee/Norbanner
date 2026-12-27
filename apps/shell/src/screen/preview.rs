@@ -142,6 +142,8 @@ fn preview() -> Result<()> {
             "own-dashboard",
             "own-dashboard-empty",
             "own-launcher",
+            "own-list-spotlight",
+            "own-list-typebar",
             "own-launcher-live",
             "own-dashboard-live",
             "own-commands",
@@ -216,6 +218,22 @@ fn preview() -> Result<()> {
                 });
             }
             launcher.clear();
+            if view.starts_with("own-list-") {
+                let spotlight = view.ends_with("spotlight");
+                config.launcher.design = if spotlight {
+                    norbanner_config::LauncherDesign::Spotlight
+                } else {
+                    norbanner_config::LauncherDesign::Typebar
+                };
+                config.launcher.max_shown = 10;
+                config.launcher.monochrome_icons = spotlight;
+                config.launcher.pins = state
+                    .apps
+                    .iter()
+                    .take(14)
+                    .map(|app| app.id.clone())
+                    .collect();
+            }
             launcher.query = match view {
                 "own-commands" => ">".into(),
                 "own-gallery" => ">wallpaper ".into(),
@@ -305,9 +323,8 @@ fn preview() -> Result<()> {
                         .select(crate::modules::dashboard::Page::Media, 0.0, now);
                     screen.dashboard.set(true, 0.0, now);
                 }
-                "launcher" | "commands" | "gallery" | "beside" => {
-                    screen.launcher.set(true, 0.0, now)
-                }
+                "launcher" | "commands" | "gallery" | "beside" | "list-spotlight"
+                | "list-typebar" => screen.launcher.set(true, 0.0, now),
                 "tray" => screen.tray.set(true, 0.0, now),
                 "session" | "centre" => screen.session.set(true, 0.0, now),
                 _ => {}
@@ -349,6 +366,8 @@ fn preview() -> Result<()> {
             std::fs::write(folder.join(name), &image.bgra)?;
         }
     }
+    // Drop cached graphics resources before Windows tears down the test thread.
+    crate::render::paint::with_cache(|cache| *cache = Default::default());
     Ok(())
 }
 

@@ -281,7 +281,12 @@ pub fn draw(
         icon_side,
     );
     if let Some(image) = ui.state.icons.get(&app.app_id) {
-        ui.p.image_fit(image_key(&app.app_id), &image, icon);
+        ui.p.app_icon(
+            image_key(&app.app_id),
+            &image,
+            icon,
+            ui.config.bar.monochrome_icons.then_some(pal.primary),
+        );
     }
     let name = ui.state.icons.name(&app.app_id).unwrap_or_else(|| {
         app.app_id
@@ -366,10 +371,11 @@ pub fn draw(
                 if let Some(image) = ui.state.icons.get(&app.app_id) {
                     let side = th * 0.45;
                     let (cx, cy) = thumb.center();
-                    ui.p.image_fit(
+                    ui.p.app_icon(
                         image_key(&app.app_id),
                         &image,
                         Rect::new(cx - side / 2.0, cy - side / 2.0, side, side),
+                        ui.config.bar.monochrome_icons.then_some(pal.primary),
                     );
                 }
             }

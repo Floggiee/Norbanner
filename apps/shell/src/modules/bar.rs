@@ -1009,9 +1009,20 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let cross_mid = cross_start + cross_len / 2.0;
     let mut pos = along.span(rect).0 + t.padding.small;
     let active_center = pos + (active_pos + 0.5) * hit_len;
+    let sideways = ui.config.bar.horizontal_desktop_pill && matches!(along, Along::Vertical);
+    let (length, breadth) = if sideways {
+        (
+            dot,
+            active_len
+                .min((cross_len - 2. * t.padding.small).max(dot))
+                .min(cross_len),
+        )
+    } else {
+        (active_len, dot)
+    };
     let pill = along.rect(
-        (active_center - active_len / 2.0, active_len),
-        (cross_mid - dot / 2.0, dot),
+        (active_center - length / 2.0, length),
+        (cross_mid - breadth / 2.0, breadth),
     );
 
     for i in 0..count {
@@ -1026,8 +1037,7 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             .is_some_and(|apps| apps.iter().any(|app| !app.windows.is_empty()));
         let center = pos + hit_len / 2.0;
         let dot_rect = along.rect((center - dot / 2.0, dot), (cross_mid - dot / 2.0, dot));
-        let covered =
-            ((active_len + dot) / 2.0 - (center - active_center).abs()).clamp(0.0, dot) / dot;
+        let covered = ((length + dot) / 2.0 - (center - active_center).abs()).clamp(0.0, dot) / dot;
         let base_alpha = if hovered {
             0.85
         } else if has_windows {
@@ -1297,7 +1307,12 @@ fn workspaces(
         );
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             ui.p.faded(opacity, |p| {
-                p.image_fit(image_key(&app.app_id), &image, icon);
+                p.app_icon(
+                    image_key(&app.app_id),
+                    &image,
+                    icon,
+                    ui.config.bar.monochrome_icons.then_some(pal.primary),
+                );
             });
         } else {
             let (tx, ty) = tile.center();
@@ -1502,7 +1517,12 @@ fn folders(
                 continue;
             };
             if let Some(image) = ui.state.icons.get(id) {
-                ui.p.image_fit(image_key(id), &image, at);
+                ui.p.app_icon(
+                    image_key(id),
+                    &image,
+                    at,
+                    ui.config.bar.monochrome_icons.then_some(pal.primary),
+                );
             } else {
                 let (x, y) = at.center();
                 ui.p.circle(x, y, mini / 3.0, pal.outline);

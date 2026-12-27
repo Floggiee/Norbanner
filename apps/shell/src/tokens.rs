@@ -46,6 +46,7 @@ pub struct IconSizes {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tokens {
+    pub density: f32,
     pub rounding: Steps,
     pub spacing: Steps,
     pub padding: Steps,
@@ -113,6 +114,7 @@ impl Tokens {
         let bar_tile = (12.0 + step * 0.4) * (thickness / 44.0);
         let gutter = (thickness - thickness * (32.0 / 44.0)).min(12.0);
         Self {
+            density: d,
             rounding: Steps::scaled(a.rounding.scale * d),
             spacing: Steps::scaled(a.spacing.scale * d),
             padding: Steps::scaled(a.padding.scale * d),

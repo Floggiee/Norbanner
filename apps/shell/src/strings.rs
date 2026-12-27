@@ -2042,6 +2042,27 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
     ("tab_media", ["Media", "Multimedia", "Médias", "Mídia"]),
     (
+        "launcher_app",
+        ["Application", "Aplicación", "Application", "Aplicativo"],
+    ),
+    (
+        "good_morning",
+        ["Good morning", "Buenos días", "Bonjour", "Bom dia"],
+    ),
+    (
+        "good_afternoon",
+        [
+            "Good afternoon",
+            "Buenas tardes",
+            "Bon après-midi",
+            "Boa tarde",
+        ],
+    ),
+    (
+        "good_evening",
+        ["Good evening", "Buenas noches", "Bonsoir", "Boa noite"],
+    ),
+    (
         "lyrics_island_hint",
         [
             "Look up lyrics online and show them here and in the desktop lyrics island.",

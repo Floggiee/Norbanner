@@ -206,6 +206,14 @@ pub enum LauncherDesign {
     #[default]
     Windows,
     Typebar,
+    Spotlight,
+}
+
+impl LauncherDesign {
+    #[must_use]
+    pub fn is_list(self) -> bool {
+        matches!(self, Self::Typebar | Self::Spotlight)
+    }
 }
 
 section!(
@@ -492,6 +500,8 @@ section!(
         logo_rounding: f32 = 0.0,
         show_add_folder: bool = true,
         show_add_desktop: bool = true,
+        horizontal_desktop_pill: bool = false,
+        monochrome_icons: bool = false,
         active_window_overflow: ActiveWindowOverflow = ActiveWindowOverflow::default(),
         /// How that image sits in its square: `cover` fills it, cropping
         /// what is left over; `contain` shows it whole.
@@ -629,6 +639,9 @@ section!(
         side: Side = Side::Bottom,
         /// Home-page layout: Windows-inspired tiles or a search-first app list.
         design: LauncherDesign = LauncherDesign::Windows,
+        monochrome_icons: bool = false,
+        show_greeting: bool = true,
+        greeting: String = String::new(),
         max_shown: u32 = 7,
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.

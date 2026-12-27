@@ -7445,8 +7445,7 @@ impl App {
             match vk {
                 VK_ESCAPE | VK_BACK
                     if self.launcher.home
-                        && self.config.launcher.design
-                            != norbanner_config::LauncherDesign::Typebar
+                        && !self.config.launcher.design.is_list()
                         && self.launcher.view != crate::modules::launcher::View::Categories =>
                 {
                     self.launcher
@@ -7457,24 +7456,14 @@ impl App {
                     self.return_focus();
                 }
                 VK_RETURN => self.perform(Action::LauncherRun(self.launcher.selected)),
-                VK_UP
-                    if self.launcher.home
-                        && self.config.launcher.design
-                            == norbanner_config::LauncherDesign::Typebar =>
-                {
+                VK_UP if self.launcher.home && self.config.launcher.design.is_list() => {
                     self.launcher.move_selection(-1)
                 }
-                VK_DOWN
-                    if self.launcher.home
-                        && self.config.launcher.design
-                            == norbanner_config::LauncherDesign::Typebar =>
-                {
+                VK_DOWN if self.launcher.home && self.config.launcher.design.is_list() => {
                     self.launcher.move_selection(1)
                 }
                 VK_LEFT | VK_RIGHT
-                    if self.launcher.home
-                        && self.config.launcher.design
-                            == norbanner_config::LauncherDesign::Typebar => {}
+                    if self.launcher.home && self.config.launcher.design.is_list() => {}
                 VK_UP if self.launcher.home => self.launcher.move_grid(0, -1),
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
