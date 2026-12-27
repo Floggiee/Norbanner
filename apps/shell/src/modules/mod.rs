@@ -26,6 +26,7 @@ pub mod osd;
 pub mod overlay;
 pub mod session;
 pub mod shelf;
+pub mod text;
 pub mod tray;
 pub mod update;
 pub mod visualizer;
