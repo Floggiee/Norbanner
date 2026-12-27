@@ -1110,27 +1110,41 @@ struct Metrics {
 
 const SPOTLIGHT_ROWS: usize = 10;
 
-fn metrics(ui: &Ctx) -> Metrics {
+fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics {
     let design = ui.config.launcher.design;
-    let d = if design.is_list() {
-        ui.t.density
-    } else {
-        ui.t.bar_inner / 44.0
+    let rows = match design {
+        LauncherDesign::Spotlight => SPOTLIGHT_ROWS as f32,
+        LauncherDesign::Typebar => ui.config.launcher.max_shown.max(1) as f32,
+        LauncherDesign::Windows => 0.,
     };
-    let pad = 22.0 * d;
-    let search = 42.0 * d;
-    let title = 34.0 * d;
+    // Both lists use the original Typebar footprint, including the space
+    // previously reserved for the section header. Fit controls inside it
+    // when the screen limits the requested drawer size.
+    let (pad, search, title, gap, strip, header) = (22., 42., 34., 10., 60., 28.);
+    let fixed = pad * 2. + search + strip;
+    let preferred_height = if launcher.in_gallery() {
+        let gaps = if design == LauncherDesign::Spotlight {
+            gap * 2.
+        } else {
+            0.
+        };
+        fixed + gallery::height(1.) + gaps
+    } else {
+        fixed + 8. + title + header + 44. * rows
+    };
+    let mut d = ui.t.bar_inner / 44.;
+    if design.is_list()
+        && let Some(rect) = bounds
+    {
+        d = d.min(rect.w / 640.).min(rect.h / preferred_height);
+    }
+    let [pad, search, title, gap, strip, header] =
+        [pad, search, title, gap, strip, header].map(|v| v * d);
     let cell_h = 84.0 * d;
     let tile_h = 118.0 * d;
-    let gap = 10.0 * d;
-    let strip = 60.0 * d;
     let width = 640.0 * d;
-    let row = if design.is_list() { 52.0 } else { 44.0 } * d;
-    let header = 28.0 * d;
-    let height = if design == LauncherDesign::Spotlight {
-        pad * 2. + search + strip + gap * 2. + row * SPOTLIGHT_ROWS as f32
-    } else if design == LauncherDesign::Typebar {
-        pad * 2.0 + search + 8.0 * d + title + row * ui.config.launcher.max_shown as f32 + strip
+    let height = if design.is_list() || launcher.in_gallery() {
+        preferred_height * d
     } else {
         pad + search
             + 8.0 * d
@@ -1142,6 +1156,17 @@ fn metrics(ui: &Ctx) -> Metrics {
             + gap
             + pad
             + strip
+    };
+    let row = if design.is_list() {
+        let heading = if design == LauncherDesign::Spotlight {
+            gap * 2.
+        } else {
+            8. * d + title
+        };
+        let available = bounds.map_or(height, |r| r.h) - pad * 2. - search - strip - heading;
+        (available / rows).max(32. * ui.t.density)
+    } else {
+        44. * d
     };
     Metrics {
         d,
@@ -1162,28 +1187,18 @@ fn metrics(ui: &Ctx) -> Metrics {
 
 /// The same size whatever is shown, so the drawer never jumps.
 pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
-    let m = metrics(ui);
-    if launcher.in_gallery() {
-        // The cards under the search field.
-        let gaps = if ui.config.launcher.design == LauncherDesign::Spotlight {
-            2. * m.gap
-        } else {
-            0.
-        };
-        let height = m.pad + gallery::height(m.d) + m.search + m.pad + m.strip + gaps;
-        return (m.width, height);
-    }
+    let m = metrics(ui, launcher, None);
     (m.width, m.height)
 }
 
 /// Over the glass (drawn by the surface shader), which keeps one tone
 /// throughout: a hairline above the bottom strip.
-pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect) {
+pub fn backdrop(ui: &mut Ui, blob: Blob, content: Rect, launcher: &LauncherState) {
     if ui.config.launcher.design == LauncherDesign::Spotlight {
         return;
     }
     let pal = *ui.pal;
-    let m = metrics(&ui.ctx());
+    let m = metrics(&ui.ctx(), launcher, Some(content));
     let strip_y = content.bottom() - m.strip;
     if strip_y > blob.rect.y {
         ui.p.rect(
@@ -1204,7 +1219,7 @@ fn button_colors(pal: &Palette, highlighted: bool) -> (Option<Color>, Color) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     let ctx = ui.ctx();
-    let m = metrics(&ctx);
+    let m = metrics(&ctx, launcher, Some(rect));
     if ui.config.launcher.design == LauncherDesign::Spotlight {
         spotlight(ui, rect, m, launcher);
         return;
@@ -1297,7 +1312,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     );
 }
 
-fn spotlight(ui: &mut Ui, rect: Rect, mut m: Metrics, launcher: &LauncherState) {
+fn spotlight(ui: &mut Ui, rect: Rect, m: Metrics, launcher: &LauncherState) {
     let inner = rect.inset(m.pad);
     let header = Rect::new(inner.x, inner.y, inner.w, m.strip);
     spotlight_header(ui, header, &m);
@@ -1308,8 +1323,6 @@ fn spotlight(ui: &mut Ui, rect: Rect, mut m: Metrics, launcher: &LauncherState) 
     if let Some(gallery) = launcher.gallery.as_ref().filter(|_| launcher.in_gallery()) {
         gallery::draw(ui, body, m.d, launcher, gallery);
     } else {
-        // Keep ten rows on shorter screens until the text would stop fitting.
-        m.row = (body.h / SPOTLIGHT_ROWS as f32).clamp(40. * m.d, m.row);
         if launcher.home && launcher.items.is_empty() {
             ui.p.text(
                 text().launcher_no_starred,
@@ -1418,13 +1431,14 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics) {
     let label = Rect::new(box_x, rect.y, (pill.x - box_x - m.gap).max(0.), rect.h);
     let title_box = if settings.show_greeting {
         let date = state::format_date(clock.year, clock.month, clock.day, "ddd, d MMMM");
+        let line = (22. * d).min(t.font.normal * 1.3);
         ui.p.text(
             &date,
-            Rect::new(label.x, cy, label.w, 22. * d),
-            TextStyle::new(t.font.small),
+            Rect::new(label.x, cy, label.w, line),
+            TextStyle::new(t.font.small.min(line * 0.8)),
             pal.on_surface_variant,
         );
-        Rect::new(label.x, cy - 23. * d, label.w, 25. * d)
+        Rect::new(label.x, cy - line, label.w, line)
     } else {
         label
     };
@@ -1542,12 +1556,7 @@ fn item_icon(ui: &mut Ui, item: &Item, rect: Rect) {
     if let Kind::App(id) = &item.kind
         && let Some(image) = ui.state.icons.get(id)
     {
-        ui.p.app_icon(
-            state::image_key(id),
-            &image,
-            rect,
-            ui.config.launcher.monochrome_icons.then_some(pal.primary),
-        );
+        ui.p.image_fit(state::image_key(id), &image, rect);
         return;
     }
     let (cx, cy) = rect.center();
@@ -1893,7 +1902,7 @@ fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, s
         return;
     };
     let palette = *ui.pal;
-    let button_side = 32.0 * m.d;
+    let button_side = (32.0 * m.d).min(row.h);
     let star_rect = Rect::new(
         row.right() - button_side,
         row.y + (row.h - button_side) / 2.0,
@@ -2049,16 +2058,22 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
             pal.on_surface,
         );
     } else {
-        let half = r.h / 2.0;
+        // Keep the two lines together even when the launcher has tall rows.
+        let half = if list {
+            (r.h / 2.).min(font * 1.45)
+        } else {
+            r.h / 2.
+        };
+        let top = r.center().1 - half;
         ui.p.text(
             &item.title,
-            Rect::new(tx, r.y + half * 0.15, tw, half),
+            Rect::new(tx, top + half * 0.15, tw, half),
             style,
             pal.on_surface,
         );
         ui.p.text(
             subtitle,
-            Rect::new(tx, r.y + half * 0.95, tw, half * 0.8),
+            Rect::new(tx, top + half * 0.95, tw, half * 0.8),
             TextStyle::new(if list {
                 t.font.small.min(r.h * 0.29)
             } else {
@@ -2575,23 +2590,37 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_fits_ten_rows_independently_of_bar_thickness() {
+    fn list_launchers_keep_typebar_dimensions_and_fit_the_requested_pins() {
         let mut config = Config::default();
-        config.launcher.design = LauncherDesign::Spotlight;
         let state = state::SystemState::default();
         for thickness in [32., 75., 96.] {
             config.bar.thickness = thickness;
             let t = crate::tokens::Tokens::new(&config);
-            let m = metrics(&Ctx {
-                t: &t,
-                config: &config,
-                state: &state,
-            });
-            assert_eq!(m.row, 52.);
-            assert_eq!(
-                m.height - 2. * (m.pad + m.gap) - m.strip - m.search,
-                10. * m.row
-            );
+            for (design, rows) in [
+                (LauncherDesign::Typebar, 7.),
+                (LauncherDesign::Spotlight, 10.),
+            ] {
+                config.launcher.design = design;
+                let ctx = Ctx {
+                    t: &t,
+                    config: &config,
+                    state: &state,
+                };
+                let launcher = LauncherState::default();
+                let (w, h) = size(&ctx, &launcher);
+                assert_eq!(w, 640. * (t.bar_inner / 44.));
+                assert_eq!(h, (216. + 44. * rows) * (t.bar_inner / 44.));
+                for height in [h, h.min(740.)] {
+                    let m = metrics(&ctx, &launcher, Some(Rect::new(0., 0., w, height)));
+                    let heading = if design == LauncherDesign::Spotlight {
+                        2. * m.gap
+                    } else {
+                        m.title + 8. * m.d
+                    };
+                    let body = height - 2. * m.pad - m.strip - m.search - heading;
+                    assert!((body - rows * m.row).abs() < 0.01);
+                }
+            }
         }
     }
 

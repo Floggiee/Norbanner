@@ -431,35 +431,6 @@ fn hashed(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// One hue, with the original luminance in the opacity so opaque tiles
-/// retain their internal detail. Both source and output are premultiplied.
-fn monochrome(pixels: &[u8], tint: [u8; 3]) -> Vec<u8> {
-    let mut result = pixels.to_vec();
-    for pixel in result.chunks_exact_mut(4) {
-        let luma =
-            (19 * u32::from(pixel[0]) + 183 * u32::from(pixel[1]) + 54 * u32::from(pixel[2])) / 256;
-        let alpha = (u32::from(pixel[3]) * 2 + luma.min(u32::from(pixel[3])) * 3) / 5;
-        for (channel, value) in pixel.iter_mut().zip(tint) {
-            *channel = ((u32::from(value) * alpha + 127) / 255) as u8;
-        }
-        pixel[3] = alpha as u8;
-    }
-    result
-}
-
-#[test]
-fn monochrome_retains_transparency_and_contrast_in_premultiplied_bgra() {
-    let pixels = [
-        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 128,
-    ];
-    assert_eq!(
-        monochrome(&pixels, [255, 100, 0]),
-        [
-            0, 0, 0, 0, 102, 40, 0, 102, 255, 100, 0, 255, 128, 50, 0, 128
-        ]
-    );
-}
-
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
@@ -1178,17 +1149,6 @@ impl<'a> Painter<'a> {
     }
 
     fn bitmap(&self, key: u64, image: &IconImage) -> Option<ID2D1Bitmap1> {
-        self.bitmap_with_tint(key, image, None)
-    }
-
-    fn bitmap_with_tint(
-        &self,
-        key: u64,
-        image: &IconImage,
-        tint: Option<Color>,
-    ) -> Option<ID2D1Bitmap1> {
-        let tint = tint.map(|c| [c.b, c.g, c.r].map(|v| (v * 255.).round() as u8));
-        let key = tint.map_or(key, |rgb| hashed(("mono", key, rgb)));
         with_cache(|cache| {
             if let Some((bitmap, _)) = cache.images.get(&key) {
                 return Some(bitmap.clone());
@@ -1196,16 +1156,14 @@ impl<'a> Painter<'a> {
             if image.width == 0 || image.height == 0 {
                 return None;
             }
-            let tinted = tint.map(|rgb| monochrome(&image.bgra, rgb));
-            let pixels = tinted.as_deref().unwrap_or(&image.bgra);
-            // SAFETY: `pixels` holds width*height*4 premultiplied bytes.
+            // SAFETY: `bgra` holds width*height*4 premultiplied bytes.
             let bitmap = unsafe {
                 self.gpu.dc.CreateBitmap(
                     D2D_SIZE_U {
                         width: image.width,
                         height: image.height,
                     },
-                    Some(pixels.as_ptr().cast()),
+                    Some(image.bgra.as_ptr().cast()),
                     image.width * 4,
                     &D2D1_BITMAP_PROPERTIES1 {
                         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -1431,11 +1389,7 @@ impl<'a> Painter<'a> {
 
     /// Draws `image` fitted inside `rect` without cropping (app icons).
     pub fn image_fit(&mut self, key: u64, image: &IconImage, rect: Rect) {
-        self.app_icon(key, image, rect, None);
-    }
-
-    pub fn app_icon(&mut self, key: u64, image: &IconImage, rect: Rect, tint: Option<Color>) {
-        let Some(bitmap) = self.bitmap_with_tint(key, image, tint) else {
+        let Some(bitmap) = self.bitmap(key, image) else {
             return;
         };
         let (iw, ih) = (image.width as f32, image.height as f32);

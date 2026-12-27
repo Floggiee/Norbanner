@@ -319,7 +319,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, &apps, fit)),
-                Entry::Desktops => Some(desktops_height(ui)),
+                Entry::Desktops => Some(desktops_height(ui, along)),
                 Entry::Tray => Some(inner * 0.6),
                 Entry::Weather => Some(weather_len),
                 Entry::ClaudeQuota => Some(quota_len),
@@ -950,27 +950,52 @@ fn folder_slots(bar: &norbanner_config::Bar) -> usize {
     bar.folders.len() + usize::from(bar.show_add_folder)
 }
 
-/// GNOME-style virtual desktop switcher metrics: `(dot, active_len, gap, add_len, show_add)`.
+struct DesktopMetrics {
+    dot: f32,
+    active_len: f32,
+    sideways: bool,
+    hit_len: f32,
+    add_hit: f32,
+}
+
 fn desktop_metrics(
     t: &crate::tokens::Tokens,
     count: usize,
-    add: bool,
-) -> (f32, f32, f32, f32, bool) {
+    bar: &norbanner_config::Bar,
+    along: Along,
+) -> DesktopMetrics {
     let dot = (t.icon.small * 0.42).clamp(6.0, 10.0);
     let active_len = dot * 2.8;
-    let gap = t.spacing.extra_small.max(4.0);
-    let show_add = add && count < 20;
-    let add_len = dot * 1.4;
-    (dot, active_len, gap, add_len, show_add)
+    let gap = if along == Along::Vertical {
+        t.spacing.small.max(8.)
+    } else {
+        t.spacing.extra_small.max(4.)
+    };
+    let sideways = bar.horizontal_desktop_pill && along == Along::Vertical;
+    let hit_len = if sideways {
+        dot + gap
+    } else {
+        desktop_hit_length(active_len, gap)
+    };
+    let add_hit = if !bar.show_add_desktop || count >= 20 {
+        0.
+    } else {
+        hit_len.max(dot * 1.4 + gap)
+    };
+    DesktopMetrics {
+        dot,
+        active_len,
+        sideways,
+        hit_len,
+        add_hit,
+    }
 }
 
-fn desktops_height(ui: &Ui) -> f32 {
+fn desktops_height(ui: &Ui, along: Along) -> f32 {
     let t = ui.t;
     let count = ui.state.desktops.list.len().max(1);
-    let (_, active_len, gap, _, show_add) =
-        desktop_metrics(t, count, ui.config.bar.show_add_desktop);
-    let slots = count + usize::from(show_add);
-    t.padding.small * 2.0 + slots as f32 * desktop_hit_length(active_len, gap)
+    let m = desktop_metrics(t, count, &ui.config.bar, along);
+    t.padding.small * 2.0 + count as f32 * m.hit_len + m.add_hit
 }
 
 const MIN_DESKTOP_HIT_LENGTH: f32 = 28.0;
@@ -1002,14 +1027,17 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
         .desktop_position(current, scale, ui.now)
         .clamp(0.0, (count - 1) as f32);
 
-    let (dot, active_len, gap, add_len, show_add) =
-        desktop_metrics(&t, count, ui.config.bar.show_add_desktop);
-    let hit_len = desktop_hit_length(active_len, gap);
+    let DesktopMetrics {
+        dot,
+        active_len,
+        sideways,
+        hit_len,
+        add_hit,
+    } = desktop_metrics(&t, count, &ui.config.bar, along);
     let (cross_start, cross_len) = along.cross(rect);
     let cross_mid = cross_start + cross_len / 2.0;
     let mut pos = along.span(rect).0 + t.padding.small;
     let active_center = pos + (active_pos + 0.5) * hit_len;
-    let sideways = ui.config.bar.horizontal_desktop_pill && matches!(along, Along::Vertical);
     let (length, breadth) = if sideways {
         (
             dot,
@@ -1058,11 +1086,12 @@ fn desktops(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     }
     ui.p.rect_gradient(pill, dot / 2.0, a, b);
 
-    if show_add {
-        let hit = along.rect((pos, hit_len), (cross_start, cross_len));
+    if add_hit > 0. {
+        let hit = along.rect((pos, add_hit), (cross_start, cross_len));
         ui.click(hit, Action::GoToDesktop(count));
         let hovered = ui.hovered(hit);
-        let add_pos = pos + (hit_len - add_len) / 2.0;
+        let add_len = dot * 1.4;
+        let add_pos = pos + (add_hit - add_len) / 2.0;
         let add_rect = along.rect((add_pos, add_len), (cross_mid - add_len / 2.0, add_len));
         let (ax, ay) = add_rect.center();
         if hovered {
@@ -1307,12 +1336,7 @@ fn workspaces(
         );
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             ui.p.faded(opacity, |p| {
-                p.app_icon(
-                    image_key(&app.app_id),
-                    &image,
-                    icon,
-                    ui.config.bar.monochrome_icons.then_some(pal.primary),
-                );
+                p.image_fit(image_key(&app.app_id), &image, icon);
             });
         } else {
             let (tx, ty) = tile.center();
@@ -1517,12 +1541,7 @@ fn folders(
                 continue;
             };
             if let Some(image) = ui.state.icons.get(id) {
-                ui.p.app_icon(
-                    image_key(id),
-                    &image,
-                    at,
-                    ui.config.bar.monochrome_icons.then_some(pal.primary),
-                );
+                ui.p.image_fit(image_key(id), &image, at);
             } else {
                 let (x, y) = at.center();
                 ui.p.circle(x, y, mini / 3.0, pal.outline);
@@ -2231,6 +2250,22 @@ mod tests {
     }
 
     #[test]
+    fn sideways_pill_only_reserves_the_dot_and_gap_on_side_bars() {
+        let mut c = norbanner_config::Config::default();
+        let t = crate::tokens::Tokens::new(&c);
+        let normal = desktop_metrics(&t, 4, &c.bar, Along::Vertical);
+        c.bar.horizontal_desktop_pill = true;
+        let compact = desktop_metrics(&t, 4, &c.bar, Along::Vertical);
+        assert_eq!(compact.hit_len, compact.dot + 8.);
+        assert!(compact.hit_len < normal.hit_len);
+        assert!(compact.add_hit >= compact.dot * 1.4);
+        let top = desktop_metrics(&t, 4, &c.bar, Along::Horizontal);
+        assert_eq!(top.hit_len, desktop_hit_length(top.active_len, 4.));
+        assert_eq!(normal.hit_len, desktop_hit_length(normal.active_len, 8.));
+        assert!(normal.hit_len > top.hit_len);
+    }
+
+    #[test]
     fn desktop_pill_crosses_the_intervening_slots_and_reverses_without_a_jump() {
         let mut state = BarState::default();
         let start = Instant::now();
@@ -2279,9 +2314,10 @@ mod tests {
         assert_eq!(folder_slots(&c.bar), 0);
         c.bar.folders.push(Default::default());
         assert_eq!(folder_slots(&c.bar), 1);
-        assert!(desktop_metrics(&t, 2, c.bar.show_add_desktop).4);
-        assert!(!desktop_metrics(&t, 20, true).4);
-        assert!(!desktop_metrics(&t, 2, false).4);
+        assert!(desktop_metrics(&t, 2, &c.bar, Along::Vertical).add_hit > 0.);
+        assert_eq!(desktop_metrics(&t, 20, &c.bar, Along::Vertical).add_hit, 0.);
+        c.bar.show_add_desktop = false;
+        assert_eq!(desktop_metrics(&t, 2, &c.bar, Along::Vertical).add_hit, 0.);
     }
 
     #[test]

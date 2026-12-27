@@ -124,7 +124,6 @@ export interface Config {
     showAddFolder?: boolean;
     showAddDesktop?: boolean;
     horizontalDesktopPill?: boolean;
-    monochromeIcons?: boolean;
     activeWindowOverflow?: "reserve" | "truncate" | "hide";
     /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
     logoFit?: LogoFit;
@@ -164,7 +163,6 @@ export interface Config {
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
     design: LauncherDesign;
-    monochromeIcons?: boolean;
     showGreeting?: boolean;
     greeting?: string;
     maxShown: number;

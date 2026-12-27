@@ -479,7 +479,6 @@ export function App() {
     { section: "bar", label: t.showAddFolder, hint: t.showAddFolderHint, target: "bar-workspaces", keywords: "plus + folder folders add taskbar launcher command" },
     { section: "bar", label: t.showAddDesktop, target: "bar-workspaces", keywords: "plus desktop add switcher" },
     { section: "bar", label: t.horizontalDesktopPill, target: "bar-workspaces", keywords: "gnome desktop workspace horizontal indicator" },
-    { section: "bar", label: t.barMono, target: "bar-workspaces", keywords: "taskbar monochrome tint theme icons" },
     { section: "bar", label: t.activeWindowOverflow, target: "bar-elements", keywords: "active window name overflow truncate ellipsis hide" },
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.hoverDelay, hint: t.hoverDelayHint, target: "bar-position", keywords: "hover delay preview audio volume slider timer windows" },
@@ -527,7 +526,6 @@ export function App() {
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
     { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar spotlight stellaria starred favorites design" },
-    { section: "panels", label: t.launcherMono, target: "launcher", keywords: "launcher monochrome tint theme icons" },
     { section: "panels", label: t.showGreeting, target: "launcher", keywords: "launcher spotlight greeting message date" },
     { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
     { section: "panels", label: t.launcherCategories, hint: t.launcherCategoriesHint, target: "launcher", keywords: "launcher automatic categories folders pinned apps az" },
@@ -1116,10 +1114,6 @@ export function App() {
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
       <Card id="bar-workspaces" title={t.workspaces}>
-        <Row label={t.barMono}>
-          <Toggle label={t.barMono} checked={config.bar.monochromeIcons ?? false}
-            onChange={(monochromeIcons) => change({ bar: { monochromeIcons } })} />
-        </Row>
         <Row label={t.showAddFolder} hint={t.showAddFolderHint}>
           <Toggle label={t.showAddFolder} checked={config.bar.showAddFolder ?? true}
             onChange={(showAddFolder) => change({ bar: { showAddFolder } })} />
@@ -1405,10 +1399,6 @@ export function App() {
             maxLength={64} value={config.launcher.greeting ?? ""}
             onChange={(event) => change({ launcher: { greeting: event.target.value } })} />
         </SubRow>
-        <Row label={t.launcherMono}>
-          <Toggle label={t.launcherMono} checked={config.launcher.monochromeIcons ?? false}
-            onChange={(monochromeIcons) => change({ launcher: { monochromeIcons } })} />
-        </Row>
         <Row label={t.side}>
           <Segmented label={t.side} value={config.launcher.side}
             options={[

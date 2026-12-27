@@ -501,7 +501,6 @@ section!(
         show_add_folder: bool = true,
         show_add_desktop: bool = true,
         horizontal_desktop_pill: bool = false,
-        monochrome_icons: bool = false,
         active_window_overflow: ActiveWindowOverflow = ActiveWindowOverflow::default(),
         /// How that image sits in its square: `cover` fills it, cropping
         /// what is left over; `contain` shows it whole.
@@ -639,7 +638,6 @@ section!(
         side: Side = Side::Bottom,
         /// Home-page layout: Windows-inspired tiles or a search-first app list.
         design: LauncherDesign = LauncherDesign::Windows,
-        monochrome_icons: bool = false,
         show_greeting: bool = true,
         greeting: String = String::new(),
         max_shown: u32 = 7,

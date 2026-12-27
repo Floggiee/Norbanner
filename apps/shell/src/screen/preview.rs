@@ -144,6 +144,8 @@ fn preview() -> Result<()> {
             "own-launcher",
             "own-list-spotlight",
             "own-list-typebar",
+            "own-list-wide-spotlight",
+            "own-list-wide-typebar",
             "own-launcher-live",
             "own-dashboard-live",
             "own-commands",
@@ -219,6 +221,9 @@ fn preview() -> Result<()> {
             }
             launcher.clear();
             if view.starts_with("own-list-") {
+                if view.starts_with("own-list-wide-") {
+                    config.bar.thickness = 75.;
+                }
                 let spotlight = view.ends_with("spotlight");
                 config.launcher.design = if spotlight {
                     norbanner_config::LauncherDesign::Spotlight
@@ -226,7 +231,6 @@ fn preview() -> Result<()> {
                     norbanner_config::LauncherDesign::Typebar
                 };
                 config.launcher.max_shown = 10;
-                config.launcher.monochrome_icons = spotlight;
                 config.launcher.pins = state
                     .apps
                     .iter()
@@ -323,8 +327,10 @@ fn preview() -> Result<()> {
                         .select(crate::modules::dashboard::Page::Media, 0.0, now);
                     screen.dashboard.set(true, 0.0, now);
                 }
-                "launcher" | "commands" | "gallery" | "beside" | "list-spotlight"
-                | "list-typebar" => screen.launcher.set(true, 0.0, now),
+                "launcher" | "commands" | "gallery" | "beside" => {
+                    screen.launcher.set(true, 0.0, now)
+                }
+                name if name.starts_with("list-") => screen.launcher.set(true, 0.0, now),
                 "tray" => screen.tray.set(true, 0.0, now),
                 "session" | "centre" => screen.session.set(true, 0.0, now),
                 _ => {}
@@ -360,6 +366,19 @@ fn preview() -> Result<()> {
             }
             if let Some(items) = kept {
                 state.shelf.items = items;
+            }
+            if view.starts_with("own-list-") && h >= 720 {
+                let rows = screen
+                    .hits
+                    .iter()
+                    .filter(|hit| {
+                        matches!(
+                            hit.kind,
+                            HitKind::Click(crate::actions::Action::LauncherRun(_))
+                        ) && hit.rect.h > 0.
+                    })
+                    .count();
+                assert_eq!(rows, launcher.items.len().min(10), "{view}");
             }
             let image = screen.surface.pixels(&gpu)?;
             let name = format!("{view}-{}.bgra", if dark { "dark" } else { "light" });

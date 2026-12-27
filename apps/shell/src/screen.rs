@@ -1797,7 +1797,7 @@ impl Screen {
                 dashboard::draw(&mut dash, r, dash_state);
             });
             if let Some(blob) = placements.launcher.blob {
-                launcher::backdrop(&mut ui, blob, placements.launcher.content);
+                launcher::backdrop(&mut ui, blob, placements.launcher.content, launcher_state);
             }
             drawer(&mut ui, &placements.launcher, |ui, r| {
                 launcher::draw(ui, r, launcher_state)
