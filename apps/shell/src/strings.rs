@@ -1852,6 +1852,74 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "inbox_title",
+        [
+            "Notifications",
+            "Notificaciones",
+            "Notifications",
+            "Notificações",
+        ],
+    ),
+    (
+        "inbox_clear",
+        ["Clear all", "Borrar todo", "Tout effacer", "Limpar tudo"],
+    ),
+    (
+        "inbox_empty",
+        [
+            "Nothing new",
+            "No hay avisos",
+            "Rien de nouveau",
+            "Nenhum aviso",
+        ],
+    ),
+    (
+        "inbox_windows",
+        [
+            "Windows notifications",
+            "Notificaciones de Windows",
+            "Notifications de Windows",
+            "Notificações do Windows",
+        ],
+    ),
+    ("inbox_now", ["now", "ahora", "maintenant", "agora"]),
+    (
+        "inbox_update",
+        [
+            "A new version is ready to install",
+            "Hay una versión nueva para instalar",
+            "Une nouvelle version est prête à installer",
+            "Há uma nova versão para instalar",
+        ],
+    ),
+    (
+        "inbox_updated",
+        [
+            "Norbanner was updated",
+            "Norbanner se actualizó",
+            "Norbanner a été mis à jour",
+            "O Norbanner foi atualizado",
+        ],
+    ),
+    (
+        "battery_low",
+        [
+            "Low battery",
+            "Batería baja",
+            "Batterie faible",
+            "Bateria fraca",
+        ],
+    ),
+    (
+        "battery_low_body",
+        [
+            "Plug in the charger soon.",
+            "Conecta pronto el cargador.",
+            "Branchez bientôt le chargeur.",
+            "Conecte o carregador em breve.",
+        ],
+    ),
+    (
         "battery_saver_off",
         [
             "Energy saver off",

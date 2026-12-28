@@ -12,6 +12,7 @@ pub mod depth;
 pub mod drip;
 pub mod folder;
 pub mod gallery;
+pub mod inbox;
 pub mod inspector;
 pub mod keyboard;
 pub mod launcher;

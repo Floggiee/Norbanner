@@ -31,6 +31,13 @@ código.
   batería y Bloq Mayús, y botón de apagado. La batería abre un panel con carga,
   estado de carga y ahorro de energía. Desplaza la rueda sobre la barra para
   cambiar de escritorio, el volumen (mitad superior) o el brillo (mitad inferior).
+  Cinco estilos (Configuración → Barra → Estilo de la barra): uno con marco y
+  cuatro sin él (islas, cristal, flotante y dock), que solo muestran las piezas de
+  la barra, en cualquier lado de la pantalla.
+- **Centro de notificaciones** (la campana de la barra): lo que Norbanner te
+  avisó (batería baja, cargador, temporizador, actualizaciones, errores),
+  guardado para leerlo después. Las notificaciones de otras apps siguen en el
+  centro de Windows, a un clic.
 - **Panel** (pasa el puntero por el borde superior): todo en una sola vista —
   tu usuario y tiempo encendido, el tiempo actual (el resumen abre el
   pronóstico completo al hacer clic), un reloj grande, el mes, medidores de

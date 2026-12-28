@@ -29,7 +29,12 @@ Caelestia's design, not its code.
   icons, a vertical clock, network/Bluetooth/battery/Caps Lock status and a
   power button. Battery opens a popout with charge, charging and Energy Saver
   state. Scroll on the bar to switch desktops, change the volume (top half)
-  or brightness (bottom half).
+  or brightness (bottom half). Five looks (Settings → Bar → Bar style): one with
+  the frame, and four without it (islands, glass, floating and dock) that show
+  nothing but the bar's own pieces, on any side of the screen.
+- **Notification centre** (the bell on the bar): what Norbanner told you (low
+  battery, charger, timer, updates, errors), kept to read later. Other apps'
+  notifications stay in Windows' own centre, one click away.
 - **Dashboard** (hover the top edge): everything in one view — you and your
   uptime, the weather now (its summary opens the full forecast with a click),
   a large clock, the month, CPU/memory/disk meters, what is playing with

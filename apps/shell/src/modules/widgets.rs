@@ -243,7 +243,7 @@ pub fn safe_area_with_bar(
     bounds: Rect,
     has_bar: bool,
 ) -> Rect {
-    let border = config.border.thickness;
+    let border = config.frame_depth();
     let bar = if has_bar && config.bar.persistent {
         super::bar::width(
             t.bar_inner * config.bar.scale,

@@ -164,6 +164,24 @@ fn frame_cost() -> Result<()> {
             );
         });
     }
+    // The looks without a frame.
+    for style in norbanner_config::Bar::FRAMELESS {
+        let mut config = config.clone();
+        config.bar.style = style.into();
+        config.appearance.neon_frame = true;
+        cost(&gpu, &format!("bar, {style} + neon"), |_| {
+            let _ = screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            );
+        });
+    }
     // The neon in the user's own colour; then under a full-screen app, with
     // nothing to show and with the sliders out.
     let mut own = config.clone();

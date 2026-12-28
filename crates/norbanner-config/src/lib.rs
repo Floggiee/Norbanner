@@ -385,8 +385,13 @@ section!(
     Bar {
         /// The edge it sits on: left (the default), right, top or bottom.
         side: Side = Side::Left,
+        /// How it looks: `frame` (the default) is one with the frame around
+        /// the screen; `islands`, `glass`, `float` and `dock` have no frame
+        /// at all, only pieces of their own over the desktop.
+        style: String = "frame".into(),
         /// Its items gathered in the middle on a soft glass island (as a
-        /// dock) instead of spread along the edge.
+        /// dock) instead of spread along the edge. Without a frame, the
+        /// logo and the apps in the middle instead of at the bar's start.
         centered: bool = false,
         /// Always shown and reserved; otherwise it slides out on hover.
         persistent: bool = true,
@@ -428,6 +433,8 @@ section!(
             ("claudeQuota", false),
             ("clock", true),
             ("statusIcons", true),
+            // The bell: Norbanner's own notices, to read later.
+            ("notifications", true),
             // The user's picture: the control centre comes out of it.
             ("power", true),
         ]),
@@ -459,6 +466,15 @@ section!(
 );
 
 impl Bar {
+    /// The looks with no frame around the screen.
+    pub const FRAMELESS: [&str; 4] = ["islands", "glass", "float", "dock"];
+
+    /// Whether the bar's look goes without the frame around the screen.
+    #[must_use]
+    pub fn frameless(&self) -> bool {
+        Self::FRAMELESS.contains(&self.style.as_str())
+    }
+
     /// Whether the logo's image fills its square (else it shows whole).
     #[must_use]
     pub fn logo_covers(&self) -> bool {
@@ -1396,6 +1412,17 @@ impl Config {
             .any(|e| e.id == "kbLayout" && e.enabled)
     }
 
+    /// How deep the frame around the screen is, on the edges without the
+    /// bar: none with a bar that goes without it.
+    #[must_use]
+    pub fn frame_depth(&self) -> f32 {
+        if self.bar.frameless() {
+            0.0
+        } else {
+            self.border.thickness
+        }
+    }
+
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -1426,6 +1453,9 @@ impl Config {
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         self.bar.logo_rounding = self.bar.logo_rounding.min(100);
+        if !self.bar.frameless() {
+            self.bar.style = "frame".into();
+        }
         // The desktop title is trimmed; left blank, it goes back to Norbanner.
         let title = self.bar.default_title.trim().to_string();
         self.bar.default_title = if title.is_empty() {
@@ -1458,6 +1488,18 @@ impl Config {
                     },
                 );
             }
+        }
+        // The bell, new: on, before the user's picture (or last).
+        if !self.bar.entries.iter().any(|e| e.id == "notifications") {
+            let entries = &mut self.bar.entries;
+            let at = entries.iter().position(|e| e.id == "power");
+            entries.insert(
+                at.unwrap_or(entries.len()),
+                Entry {
+                    id: "notifications".to_string(),
+                    enabled: true,
+                },
+            );
         }
         // The bar's music item, new: before the tray (or the weather, or
         // the clock), on, since it only shows while something plays.
@@ -2014,7 +2056,7 @@ mod tests {
         assert_eq!(config.bar.scale, 1.0);
         assert_eq!(config.desktop.icon_size, "medium");
         assert_eq!(config.desktop.icon_size_px(), 46);
-        assert_eq!(config.bar.entries.len(), 12);
+        assert_eq!(config.bar.entries.len(), 13);
         Ok(())
     }
 
@@ -2072,6 +2114,23 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn the_frame_goes_with_the_looks_that_have_none() {
+        let depth = |style: &str| {
+            let mut config = Config::default();
+            config.bar.style = style.into();
+            let config = config.sanitized();
+            // What the user set stays for when the frame is back.
+            assert_eq!(config.border.thickness, 10.0);
+            (config.bar.style.clone(), config.frame_depth())
+        };
+        assert_eq!(depth("frame"), ("frame".into(), 10.0));
+        assert_eq!(depth("?"), ("frame".into(), 10.0));
+        for style in Bar::FRAMELESS {
+            assert_eq!(depth(style), (style.into(), 0.0));
+        }
     }
 
     #[test]
@@ -2133,14 +2192,22 @@ mod tests {
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["logo", "music", "weather", "claudeQuota", "clock", "power"]
+            [
+                "logo",
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "notifications",
+                "power"
+            ]
         );
         assert!(config.bar.entries[1].enabled);
         assert!(!config.bar.entries[2].enabled);
         // Once there, it stays where the user put it.
         config.bar.entries.swap(2, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 6);
+        assert_eq!(config.bar.entries.len(), 7);
         assert_eq!(config.bar.entries[0].id, "weather");
         Ok(())
     }
@@ -2152,12 +2219,23 @@ mod tests {
         )?;
         let mut config = config.sanitized();
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["music", "weather", "claudeQuota", "clock", "power"]);
+        assert_eq!(
+            ids,
+            [
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "notifications",
+                "power"
+            ]
+        );
+        assert!(config.bar.entries[4].enabled);
         assert!(config.bar.entries[1].enabled);
         assert!(!config.bar.entries[2].enabled);
         config.bar.entries.swap(2, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 5);
+        assert_eq!(config.bar.entries.len(), 6);
         assert_eq!(config.bar.entries[0].id, "claudeQuota");
         Ok(())
     }
