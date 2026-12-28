@@ -163,6 +163,7 @@
   "launcherDesign": "লঞ্চারের বিন্যাস",
   "launcherDesignHint": "গ্রিড বা পিন করা অ্যাপের তালিকা বেছে নিন। Spotlight-এ অনুসন্ধান নিচে থাকে।",
   "horizontalDesktopPill": "অনুভূমিক ডেস্কটপ নির্দেশক",
+  "showAppCategory": "অ্যাপের নামের নিচে বিভাগ দেখান",
   "showGreeting": "শুভেচ্ছা ও তারিখ দেখান",
   "greeting": "নিজস্ব শুভেচ্ছা",
   "autoGreeting": "সময় অনুযায়ী স্বয়ংক্রিয়",

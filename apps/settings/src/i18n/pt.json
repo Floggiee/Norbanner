@@ -163,6 +163,7 @@
   "launcherDesign": "Layout do lançador",
   "launcherDesignHint": "Escolha uma grade ou lista de apps fixados. Spotlight coloca a busca embaixo.",
   "horizontalDesktopPill": "Indicador de área de trabalho horizontal",
+  "showAppCategory": "Mostrar categoria abaixo do nome dos apps",
   "showGreeting": "Mostrar saudação e data",
   "greeting": "Saudação personalizada",
   "autoGreeting": "Automática conforme a hora",

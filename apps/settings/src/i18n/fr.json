@@ -163,6 +163,7 @@
   "launcherDesign": "Disposition du lanceur",
   "launcherDesignHint": "Choisissez une grille ou une liste d’applications épinglées. Spotlight place la recherche en bas.",
   "horizontalDesktopPill": "Indicateur de bureau horizontal",
+  "showAppCategory": "Afficher la catégorie sous le nom des applications",
   "showGreeting": "Afficher le message et la date",
   "greeting": "Message personnalisé",
   "autoGreeting": "Automatique selon l’heure",

@@ -143,6 +143,8 @@ fn preview() -> Result<()> {
             "own-dashboard-empty",
             "own-launcher",
             "own-list-spotlight",
+            "own-list-search-spotlight",
+            "own-list-commands-spotlight",
             "own-list-typebar",
             "own-list-wide-spotlight",
             "own-list-wide-typebar",
@@ -231,6 +233,13 @@ fn preview() -> Result<()> {
                     norbanner_config::LauncherDesign::Typebar
                 };
                 config.launcher.max_shown = 10;
+                if matches!(
+                    view,
+                    "own-list-search-spotlight" | "own-list-commands-spotlight"
+                ) {
+                    config.launcher.show_greeting = false;
+                    config.launcher.show_app_category = false;
+                }
                 config.launcher.pins = state
                     .apps
                     .iter()
@@ -239,6 +248,8 @@ fn preview() -> Result<()> {
                     .collect();
             }
             launcher.query = match view {
+                "own-list-search-spotlight" => "a".into(),
+                "own-list-commands-spotlight" => config.launcher.action_prefix.clone(),
                 "own-commands" => ">".into(),
                 "own-gallery" => ">wallpaper ".into(),
                 _ => String::new(),

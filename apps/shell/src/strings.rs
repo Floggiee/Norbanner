@@ -2042,6 +2042,14 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
     ("tab_media", ["Media", "Multimedia", "Médias", "Mídia"]),
     (
+        "launcher_search",
+        ["Search", "Buscar", "Recherche", "Pesquisa"],
+    ),
+    (
+        "launcher_commands",
+        ["Commands", "Comandos", "Commandes", "Comandos"],
+    ),
+    (
         "launcher_app",
         ["Application", "Aplicación", "Application", "Aplicativo"],
     ),

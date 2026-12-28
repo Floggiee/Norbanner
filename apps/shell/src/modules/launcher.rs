@@ -418,14 +418,7 @@ impl LauncherState {
     /// Builds the home view: the grid, "Most used" and the A–Z list.
     fn build_home(&mut self, apps: &[App], config: &Config) {
         self.load_usage();
-        let item = |app: &App| Item {
-            kind: Kind::App(app.id.clone()),
-            title: app.name.clone(),
-            subtitle: String::new(),
-            glyph: icons::APPS,
-            tag: "",
-            group: 0,
-        };
+        let item = |app: &App| app_item(app, false);
         let mut alphabetical: Vec<&App> = apps.iter().collect();
         alphabetical.sort_by_key(|app| app.name.to_lowercase());
         // Launches from here weigh more than Windows' record of runs and
@@ -491,7 +484,10 @@ impl LauncherState {
             }
         }
         self.pinned = pinned.into_iter().map(item).collect();
-        self.typebar_starred = start_pins.iter().copied().map(item).collect();
+        self.typebar_starred = start_pins
+            .iter()
+            .map(|app| app_item(app, show_app_category(config)))
+            .collect();
         let mut list = Vec::new();
         if !most.is_empty() {
             list.push(Row::Header(text().most_used.to_string()));
@@ -575,50 +571,44 @@ impl LauncherState {
             self.select(self.selected);
             return;
         }
-        self.items =
-            if let Some(rest) = query.strip_prefix(prefix) {
-                let (name, argument) = split_command(rest);
-                if argument.is_none() || name != "wallpaper" {
-                    self.gallery = None;
-                }
-                if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
-                    return self.show_gallery(filter, config);
-                }
-                match (name.as_str(), argument) {
-                    ("keyboard", Some(filter)) => self.languages(filter),
-                    ("rename", Some(name)) if self.renaming.is_some() => {
-                        let old = self.renaming.as_ref().map_or("", |(_, shown)| shown);
-                        vec![rename_row(old, name)]
-                    }
-                    _ => commands(rest, config),
-                }
-            } else {
+        self.items = if let Some(rest) = query.strip_prefix(prefix) {
+            let (name, argument) = split_command(rest);
+            if argument.is_none() || name != "wallpaper" {
                 self.gallery = None;
-                let mut items = Vec::new();
-                if config.launcher.enable_calculator && calc::looks_like_math(&query) {
-                    items.push(calc_item(&query));
+            }
+            if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
+                return self.show_gallery(filter, config);
+            }
+            match (name.as_str(), argument) {
+                ("keyboard", Some(filter)) => self.languages(filter),
+                ("rename", Some(name)) if self.renaming.is_some() => {
+                    let old = self.renaming.as_ref().map_or("", |(_, shown)| shown);
+                    vec![rename_row(old, name)]
                 }
-                let web = Item {
-                    kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
-                    title: text().search_web.replace("{}", query.trim()),
-                    subtitle: String::new(),
-                    glyph: icons::TRAVEL_EXPLORE,
-                    tag: "",
-                    group: 0,
-                };
-                items.extend(fuzzy::rank(&query, apps, |a| &a.search).into_iter().map(
-                    |(app, _)| Item {
-                        kind: Kind::App(app.id.clone()),
-                        title: app.name.clone(),
-                        subtitle: String::new(),
-                        glyph: icons::APPS,
-                        tag: "",
-                        group: 0,
-                    },
-                ));
-                items.push(web);
-                items
+                _ => commands(rest, config),
+            }
+        } else {
+            self.gallery = None;
+            let mut items = Vec::new();
+            if config.launcher.enable_calculator && calc::looks_like_math(&query) {
+                items.push(calc_item(&query));
+            }
+            let web = Item {
+                kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
+                title: text().search_web.replace("{}", query.trim()),
+                subtitle: String::new(),
+                glyph: icons::TRAVEL_EXPLORE,
+                tag: "",
+                group: 0,
             };
+            items.extend(
+                fuzzy::rank(&query, apps, |a| &a.search)
+                    .into_iter()
+                    .map(|(app, _)| app_item(app, show_app_category(config))),
+            );
+            items.push(web);
+            items
+        };
         self.selected = self.selected.min(self.items.len().saturating_sub(1));
         self.first = self.first.min(self.items.len().saturating_sub(1));
         self.follow_selection();
@@ -686,6 +676,28 @@ impl LauncherState {
             }
             Kind::Run(action) => Some(action),
         }
+    }
+}
+
+fn show_app_category(config: &Config) -> bool {
+    config.launcher.design == LauncherDesign::Spotlight && config.launcher.show_app_category
+}
+
+fn app_item(app: &App, show_category: bool) -> Item {
+    let mut subtitle = String::new();
+    if show_category {
+        let category = categories::classify(&app.name, &app.id);
+        if category != Category::Other {
+            subtitle.push_str(category.label());
+        }
+    }
+    Item {
+        kind: Kind::App(app.id.clone()),
+        title: app.name.clone(),
+        subtitle,
+        glyph: icons::APPS,
+        tag: "",
+        group: 0,
     }
 }
 
@@ -1315,7 +1327,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
 fn spotlight(ui: &mut Ui, rect: Rect, m: Metrics, launcher: &LauncherState) {
     let inner = rect.inset(m.pad);
     let header = Rect::new(inner.x, inner.y, inner.w, m.strip);
-    spotlight_header(ui, header, &m);
+    spotlight_header(ui, header, &m, launcher);
     let search = Rect::new(inner.x, inner.bottom() - m.search, inner.w, m.search);
     search_field(ui, search, launcher);
     let top = header.bottom() + m.gap;
@@ -1342,7 +1354,35 @@ fn spotlight(ui: &mut Ui, rect: Rect, m: Metrics, launcher: &LauncherState) {
     );
 }
 
-fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics) {
+fn spotlight_heading(launcher: &LauncherState, prefix: &str) -> (char, &'static str) {
+    let s = text();
+    if launcher.home {
+        return (icons::STAR, s.launcher_starred);
+    }
+    if let Some(rest) = launcher.query.strip_prefix(prefix) {
+        let (name, argument) = split_command(rest);
+        return match (name.as_str(), argument) {
+            ("wallpaper", Some(_)) => (icons::WALLPAPER, s.action_wallpaper),
+            ("keyboard", Some(_)) => (icons::TRAVEL_EXPLORE, word("keyboard_title")),
+            ("folder", Some(_)) => (icons::FOLDER, word("new_folder")),
+            ("variant", Some(_)) => (icons::PALETTE, s.action_variant),
+            ("calc", Some(_)) => (icons::CALCULATE, s.calculator),
+            ("rename", Some(_)) if launcher.renaming.is_some() => {
+                (icons::EDIT, word("folder_rename"))
+            }
+            _ => (icons::TERMINAL, word("launcher_commands")),
+        };
+    }
+    if matches!(
+        launcher.items.first().map(|item| &item.kind),
+        Some(Kind::Calc(_))
+    ) {
+        return (icons::CALCULATE, s.calculator);
+    }
+    (icons::SEARCH, word("launcher_search"))
+}
+
+fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherState) {
     let pal = *ui.pal;
     let t = *ui.t;
     let d = m.d;
@@ -1402,8 +1442,9 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics) {
     }
     draw_tools(ui, x, cy, side, gap, m);
     let clock = ui.state.clock;
+    let (glyph, heading) = spotlight_heading(launcher, &settings.action_prefix);
     let title = if !settings.show_greeting {
-        text().launcher_starred
+        heading
     } else if settings.greeting.trim().is_empty() {
         word(match clock.hour {
             5..=11 => "good_morning",
@@ -1415,11 +1456,11 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics) {
     };
     let style = TextStyle::new((t.font.normal * 1.15).min(21. * d)).weight(650.);
     let mut box_x = rect.x + 10. * d;
-    if pill.x - box_x - m.gap >= 50. * d + ui.p.measure(title, style).0 {
+    if pill.x - box_x - m.gap >= 100. * d {
         let badge = Rect::new(box_x, cy - 20. * d, 40. * d, 40. * d);
         ui.p.rect(badge, t.rounding.medium, pal.primary_container);
         ui.p.icon(
-            icons::STAR,
+            glyph,
             badge.center().0,
             cy,
             24. * d,
@@ -2045,7 +2086,10 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
         t.font.smaller
     };
     let style = TextStyle::new(font).weight(if selected { 600.0 } else { 500.0 });
-    let subtitle = if list && matches!(item.kind, Kind::App(_)) && item.subtitle.is_empty() {
+    let subtitle = if ui.config.launcher.design == LauncherDesign::Typebar
+        && matches!(item.kind, Kind::App(_))
+        && item.subtitle.is_empty()
+    {
         word("launcher_app")
     } else {
         item.subtitle.as_str()
@@ -2281,7 +2325,6 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
 }
 
 fn draw_tools(ui: &mut Ui, mut x: f32, cy: f32, side: f32, gap: f32, m: &Metrics) {
-    let t = *ui.t;
     let pal = *ui.pal;
     for (k, (glyph, action)) in tools().into_iter().enumerate() {
         // A thin divider between the tools and the system buttons.
@@ -2294,15 +2337,11 @@ fn draw_tools(ui: &mut Ui, mut x: f32, cy: f32, side: f32, gap: f32, m: &Metrics
             x += 10.0 * m.d;
         }
         let r = Rect::new(x, cy - side / 2.0, side, side);
-        let hovered = ui.hovered(r);
+        let hovered = ui.button(r, side / 2., pal.on_surface, action);
         // Settings breathes until it has been opened once: the gear itself
         // fills, takes the accent, turns a little and glows (a halo of the
         // same glyph), with no box behind it.
         let beckon = glyph == icons::SETTINGS && !ui.config.launcher.settings_seen;
-        if hovered {
-            ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.08));
-        }
-        ui.click(r, action);
         let (icx, size) = (r.center().0, side * 0.56);
         if beckon {
             let pulse = settings_pulse(ui.now);
@@ -2621,6 +2660,64 @@ mod tests {
                     assert!((body - rows * m.row).abs() < 0.01);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn spotlight_only_labels_recognized_apps_when_enabled() {
+        let mut config = Config::default();
+        config.launcher.design = LauncherDesign::Spotlight;
+        let apps = ["Steam", "Zzzqqq"].map(|name| App {
+            id: name.into(),
+            name: name.into(),
+            search: name.to_ascii_lowercase(),
+        });
+        config.launcher.pins = apps.iter().map(|a| a.id.clone()).collect();
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            ..Default::default()
+        };
+        launcher.refresh(&apps, &config);
+        assert_eq!(launcher.items[0].subtitle, text().cat_games);
+        assert!(launcher.items[1].subtitle.is_empty());
+        launcher.query = "steam".into();
+        launcher.refresh(&apps, &config);
+        assert_eq!(launcher.items[0].subtitle, text().cat_games);
+        config.launcher.show_app_category = false;
+        launcher.refresh(&apps, &config);
+        assert!(launcher.items[0].subtitle.is_empty());
+        launcher.query.clear();
+        launcher.refresh(&apps, &config);
+        assert!(launcher.items.iter().all(|i| i.subtitle.is_empty()));
+    }
+
+    #[test]
+    fn spotlight_heading_follows_the_view_and_configured_command_prefix() {
+        let mut config = Config::default();
+        config.launcher.design = LauncherDesign::Spotlight;
+        config.launcher.action_prefix = "!".into();
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            ..Default::default()
+        };
+        for (query, icon, heading) in [
+            ("", icons::STAR, text().launcher_starred),
+            ("steam", icons::SEARCH, word("launcher_search")),
+            ("!", icons::TERMINAL, word("launcher_commands")),
+            ("!calc 2+3", icons::CALCULATE, text().calculator),
+            ("!FOLDER Games", icons::FOLDER, word("new_folder")),
+            ("!keyboard ", icons::TRAVEL_EXPLORE, word("keyboard_title")),
+            ("!variant ", icons::PALETTE, text().action_variant),
+            ("2+3", icons::CALCULATE, text().calculator),
+            ("  ", icons::STAR, text().launcher_starred),
+        ] {
+            launcher.query = query.into();
+            launcher.refresh(&[], &config);
+            assert_eq!(
+                spotlight_heading(&launcher, "!"),
+                (icon, heading),
+                "{query}"
+            );
         }
     }
 

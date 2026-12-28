@@ -163,6 +163,7 @@
   "launcherDesign": "Diseño del lanzador",
   "launcherDesignHint": "Elige una cuadrícula o una lista de apps fijadas. Spotlight coloca la búsqueda abajo.",
   "horizontalDesktopPill": "Indicador de escritorio horizontal",
+  "showAppCategory": "Mostrar la categoría debajo del nombre de la aplicación",
   "showGreeting": "Mostrar saludo y fecha",
   "greeting": "Saludo personalizado",
   "autoGreeting": "Automático según la hora",

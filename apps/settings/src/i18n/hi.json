@@ -163,6 +163,7 @@
   "launcherDesign": "लॉन्चर लेआउट",
   "launcherDesignHint": "ग्रिड या पिन किए गए ऐप्स की सूची चुनें। Spotlight में खोज नीचे होती है।",
   "horizontalDesktopPill": "क्षैतिज डेस्कटॉप संकेतक",
+  "showAppCategory": "ऐप के नाम के नीचे श्रेणी दिखाएँ",
   "showGreeting": "अभिवादन और तारीख दिखाएँ",
   "greeting": "अपना अभिवादन",
   "autoGreeting": "समय के अनुसार अपने आप",

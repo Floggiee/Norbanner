@@ -166,6 +166,7 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     design: LauncherDesign;
     showGreeting?: boolean;
+    showAppCategory?: boolean;
     greeting?: string;
     maxShown: number;
     actionPrefix: string; hotkey: string; enableCalculator: boolean;

@@ -92,6 +92,19 @@ const RULES: [(Category, &[&str]); 7] = [
             "warcraft",
             "hoyoplay",
             "genshin",
+            "zenless zone zero",
+            "zenlesszonezero",
+            "silver palace",
+            "silverpalace",
+            "wuthering waves",
+            "wutheringwaves",
+            "kuro games",
+            "kurogames",
+            "infinity nikki",
+            "infinitynikki",
+            "gryphline",
+            "arknights",
+            "endfield",
             "osu",
         ],
     ),
@@ -485,6 +498,35 @@ mod tests {
         assert_eq!(classify("Calculadora", ""), Category::Utilities);
         assert_eq!(classify("Configuración", ""), Category::Utilities);
         assert_eq!(classify("Some Thing", ""), Category::Other);
+    }
+
+    #[test]
+    fn game_launchers_match_by_title_or_install_path() {
+        for name in [
+            "Silver Palace",
+            "SilverPalaceGlobal Launcher",
+            "Wuthering Waves",
+            "KURO GAMES",
+            "Infinity Nikki",
+            "Zenless Zone Zero",
+            "GRYPHLINE Launcher",
+            "Arknights",
+            "Arknights: Endfield",
+        ] {
+            assert_eq!(classify(name, ""), Category::Games, "{name}");
+        }
+        for id in [
+            r"C:\SilverPalaceLauncherGlobal.exe",
+            r"C:\Wuthering Waves\3.2.0.2\launcher_main.exe",
+            r"C:\WutheringWaves.exe",
+            r"C:\InfinityNikkiGlobal Launcher\launcher.exe",
+            r"C:\ZenlessZoneZero.exe",
+            r"C:\GRYPHLINE\launcher.exe",
+            r"C:\Endfield.exe",
+        ] {
+            assert_eq!(classify("Launcher", id), Category::Games, "{id}");
+        }
+        assert_ne!(classify("Launcher", "launcher.exe"), Category::Games);
     }
 
     #[test]

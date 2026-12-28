@@ -535,6 +535,7 @@ export function App() {
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
     { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar spotlight stellaria starred favorites design" },
     { section: "panels", label: t.showGreeting, target: "launcher", keywords: "launcher spotlight greeting message date" },
+    { section: "panels", label: t.showAppCategory, target: "launcher", keywords: "launcher spotlight category subtitle second line application" },
     { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
     { section: "panels", label: t.launcherCategories, hint: t.launcherCategoriesHint, target: "launcher", keywords: "launcher automatic categories folders pinned apps az" },
     { section: "panels", label: t.highlightDashboard, target: "launcher", keywords: "launcher dashboard button primary accent background" },
@@ -1412,6 +1413,10 @@ export function App() {
             onChange={(design) => change({ launcher: { design } })}
           />
         </Row>
+        <SubRow open={config.launcher.design === "spotlight"} label={t.showAppCategory}>
+          <Toggle label={t.showAppCategory} checked={config.launcher.showAppCategory ?? true}
+            onChange={(showAppCategory) => change({ launcher: { showAppCategory } })} />
+        </SubRow>
         <SubRow open={config.launcher.design === "spotlight"} label={t.showGreeting}>
           <Toggle label={t.showGreeting} checked={config.launcher.showGreeting ?? true}
             onChange={(showGreeting) => change({ launcher: { showGreeting } })} />

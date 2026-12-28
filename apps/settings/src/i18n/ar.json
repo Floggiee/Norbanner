@@ -163,6 +163,7 @@
   "launcherDesign": "تخطيط المشغّل",
   "launcherDesignHint": "اختر شبكة أو قائمة تطبيقات مثبتة. يضع Spotlight البحث في الأسفل.",
   "horizontalDesktopPill": "مؤشر أفقي لسطح المكتب",
+  "showAppCategory": "إظهار الفئة أسفل اسم التطبيق",
   "showGreeting": "إظهار التحية والتاريخ",
   "greeting": "تحية مخصصة",
   "autoGreeting": "تلقائي حسب الوقت",

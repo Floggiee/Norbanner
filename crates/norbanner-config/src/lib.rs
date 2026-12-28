@@ -642,6 +642,7 @@ section!(
         /// Home-page layout: Windows-inspired tiles or a search-first app list.
         design: LauncherDesign = LauncherDesign::Windows,
         show_greeting: bool = true,
+        show_app_category: bool = true,
         greeting: String = String::new(),
         max_shown: u32 = 7,
         action_prefix: String = ">".into(),
