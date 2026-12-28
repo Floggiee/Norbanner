@@ -806,7 +806,8 @@ section!(
     /// One widget on the desktop.
     Widget {
         /// `clock`, `music`, `lyrics`, `calendar`, `notes`, `system`,
-        /// `claude` (Claude Code's tokens) or `text` (the user's own words).
+        /// `claude` (Claude Code's tokens), `text` (the user's own words) or
+        /// `mascot`.
         kind: String = "clock".into(),
         /// How it looks; each kind has its own (see `WIDGET_STYLES`).
         style: String = String::new(),
@@ -866,6 +867,9 @@ section!(
         /// How much of the wallpaper's light and shade a mouth takes: `none`,
         /// `soft` or `strong`.
         blend: String = "none".into(),
+        /// What the mascot wears on her hair: `clips`, `brooch`, `band`,
+        /// `bow`, `fin` or nothing (`bare`).
+        hair: String = "clips".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// Until 0.2.34 a clock had a date, which could be moved apart from
@@ -1020,6 +1024,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
             "bars", "wave", "circle", "fluid", "minimal", "pulse", "mouth",
         ],
     ),
+    ("mascot", &["shirt", "jacket"]),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -1039,6 +1044,7 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
     ),
     ("lyrics", &[("title", true)]),
     ("visualizer", &[("peaks", false), ("eye", true)]),
+    ("mascot", &[("border", true)]),
 ];
 
 /// The pieces a widget of this kind and style can show.
@@ -1057,7 +1063,7 @@ pub fn widget_parts(kind: &str, style: &str) -> &'static [(&'static str, bool)] 
         .map_or(&[], |(_, parts)| parts)
 }
 
-/// A choice about how a widget shows the sound.
+/// A choice about how a widget shows the sound, or how the mascot looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visual {
     Bars,
@@ -1067,13 +1073,14 @@ pub enum Visual {
     Tone,
     Look,
     Blend,
+    Hair,
 }
 
 impl Visual {
     /// The ones a widget of this kind and style has.
     #[must_use]
     pub fn of(kind: &str, style: &str) -> &'static [Self] {
-        use Visual::{Bars, Blend, Flow, Grow, Look, Sense, Tone};
+        use Visual::{Bars, Blend, Flow, Grow, Hair, Look, Sense, Tone};
         match (kind, style) {
             ("visualizer", "wave") => &[Flow, Sense, Tone],
             ("visualizer", "circle" | "minimal") => &[Bars, Flow, Sense, Tone],
@@ -1082,6 +1089,7 @@ impl Visual {
             ("visualizer", "mouth") => &[Look, Blend, Sense],
             ("visualizer", _) => &[Bars, Flow, Grow, Sense, Tone],
             ("music", "spectrum") => &[Bars, Flow, Sense, Tone],
+            ("mascot", _) => &[Hair],
             _ => &[],
         }
     }
@@ -1097,6 +1105,7 @@ impl Visual {
             Self::Tone => &["even", "bass", "voice", "treble"],
             Self::Look => &["color", "line", "neon"],
             Self::Blend => &["none", "soft", "strong"],
+            Self::Hair => &["clips", "brooch", "band", "bow", "fin", "bare"],
         }
     }
 
@@ -1111,6 +1120,7 @@ impl Visual {
             Self::Tone => choice == widget.tone,
             Self::Look => choice == widget.look,
             Self::Blend => choice == widget.blend,
+            Self::Hair => choice == widget.hair,
         }
     }
 
@@ -1125,6 +1135,7 @@ impl Visual {
             Self::Sense => widget.sense = choice.into(),
             Self::Tone => widget.tone = choice.into(),
             Self::Blend => widget.blend = choice.into(),
+            Self::Hair => widget.hair = choice.into(),
             Self::Look => {
                 widget.look = choice.into();
                 // Only the line: no card behind it either.
@@ -1266,6 +1277,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
         ("visualizer", "mouth") => (180.0, 120.0),
         ("visualizer", _) => (160.0, 70.0),
+        ("mascot", _) => (140.0, 140.0),
         _ => (120.0, 80.0),
     }
 }
@@ -1315,6 +1327,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "minimal") => (220.0, 100.0),
         ("visualizer", "mouth") => (400.0, 340.0),
         ("visualizer", _) => (380.0, 160.0),
+        ("mascot", _) => (320.0, 320.0),
         _ => (240.0, 160.0),
     }
 }
@@ -1883,6 +1896,7 @@ impl Config {
                 (&mut w.tone, Visual::Tone.choices(), "even"),
                 (&mut w.look, Visual::Look.choices(), "color"),
                 (&mut w.blend, Visual::Blend.choices(), "none"),
+                (&mut w.hair, Visual::Hair.choices(), "clips"),
             ] {
                 if !choices.contains(&value.as_str()) {
                     *value = own.into();
