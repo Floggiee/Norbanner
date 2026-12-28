@@ -173,13 +173,15 @@ impl App {
         remap_apps(&self.state.desktops, &current, &mut self.state.desktop_apps);
         self.state.desktops = current;
         self.refresh_pinned_apps();
-        self.refresh_active();
-        self.mark_all_dirty();
         self.desktop_frame = Some(SwitchTiming {
             started,
             confirmed,
             updated: Instant::now(),
         });
+        // Guard the gap before the first draw starts the pill animation.
+        // Foreground events in this gap used to scan windows synchronously.
+        self.refresh_active();
+        self.mark_screens_dirty();
     }
 
     pub(super) fn desktop_frame_drawn(&mut self) {
@@ -189,7 +191,7 @@ impl App {
         let drawn = Instant::now();
         if std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some() {
             norbanner_shell::log::line(&format!(
-                "desktop change: confirmed {:?}, state {:?}, frame {:?} since request or first event",
+                "desktop change: confirmed {:?}, apps updated {:?}, frame {:?} since request or first event",
                 timing.confirmed - timing.started,
                 timing.updated - timing.started,
                 drawn - timing.started,
@@ -214,7 +216,8 @@ impl App {
     /// the same windows independently of TIMER_WINDOWS.
     pub(super) fn defer_window_scan(&self) -> bool {
         let now = Instant::now();
-        self.desktop_switch.is_some()
+        self.desktop_frame.is_some()
+            || self.desktop_switch.is_some()
             || self.state.switch_target(now).is_some()
             // Same-desktop clicks have no pending switch, and a slow first
             // frame or animation scale above 1 can outlast the focus guard.

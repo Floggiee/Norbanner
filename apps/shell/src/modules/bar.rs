@@ -119,8 +119,10 @@ impl BarState {
             self.desktop_pill.snap(target);
             self.desktop_pill_init = true;
         } else {
+            // Emphasized concentrates most of the travel in a few frames
+            // at reduced animation scales. Ease out from the first frame.
             self.desktop_pill
-                .set(target, Curve::Emphasized, scale * 0.7, now);
+                .set(target, Curve::ExpressiveSlowEffects, scale, now);
         }
         self.desktop_pill.value(now)
     }
@@ -2709,6 +2711,22 @@ mod tests {
         assert_eq!(top.hit_len, desktop_hit_length(top.active_len, 4.));
         assert_eq!(normal.hit_len, desktop_hit_length(normal.active_len, 8.));
         assert!(normal.hit_len > top.hit_len);
+    }
+
+    #[test]
+    fn desktop_pill_moves_evenly_on_an_empty_bar_at_max_performance() {
+        let mut state = BarState::default();
+        let start = Instant::now();
+        state.desktop_position(0, 0.6, start);
+        state.desktop_position(3, 0.6, start);
+        let mut previous = 0.0;
+        for frame in 1..=11 {
+            let now = start + std::time::Duration::from_secs_f32(frame as f32 / 60.0);
+            let position = state.desktop_position(3, 0.6, now);
+            assert!(position > previous && position - previous < 0.75);
+            previous = position;
+        }
+        assert_eq!(previous, 3.0);
     }
 
     #[test]

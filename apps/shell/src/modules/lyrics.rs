@@ -3,7 +3,7 @@
 //! pointer comes near the top edge.
 //!
 //! The line is drawn dim and a sweep of the accent colour fills it word by
-//! word as it is sung. Between changes nothing is drawn: a timer wakes the
+//! word as it is sung. While the wave moves, a separate timer wakes the
 //! shell when the next word or line starts, and each change is a short
 //! animation (the sweep reaching the new word, or the old line rising while
 //! the new one comes up from below). Scrolling over the island moves the
@@ -82,7 +82,7 @@ fn wave(ui: &mut Ui, x: f32, cy: f32, height: f32, playing: bool, time: f32) -> 
     let gap = bar * 0.8;
     for (i, (speed, phase)) in BARS.iter().enumerate() {
         let level = if playing {
-            0.3 + 0.7 * (time * speed + phase).sin().abs()
+            0.65 + 0.35 * (time * speed + phase).sin()
         } else {
             0.25
         };
@@ -95,7 +95,7 @@ fn wave(ui: &mut Ui, x: f32, cy: f32, height: f32, playing: bool, time: f32) -> 
 
 /// The title row: the wave, then "title · artist", centred together.
 fn header(ui: &mut Ui, row: Rect) {
-    let Some(track) = ui.state.media.clone() else {
+    let Some(track) = ui.state.media.as_ref() else {
         return;
     };
     let t = *ui.t;
@@ -131,20 +131,6 @@ fn progress(since: Instant, length: Duration, anim_scale: f32, now: Instant) -> 
         return 1.0;
     }
     (now.saturating_duration_since(since).as_secs_f32() / length).clamp(0.0, 1.0)
-}
-
-/// How often the wave moves while a song plays: smooth enough to read as
-/// motion, far below the screen's rate (the island is all that changes).
-pub const WAVE_FRAME: Duration = Duration::from_millis(66);
-
-/// How often the island redraws while a song plays: smoother for the
-/// Beautiful lyrics, which move every frame.
-pub fn frame(animation: &str) -> Duration {
-    if Mode::from(animation) == Mode::Beautiful {
-        Duration::from_millis(16)
-    } else {
-        WAVE_FRAME
-    }
 }
 
 /// Whether anything on the island is still moving (frames are needed).

@@ -129,7 +129,7 @@ const TIMER_OSD: usize = 4;
 const TIMER_WALLPAPER: usize = 5;
 /// When the next line of the lyrics starts.
 const TIMER_LYRICS: usize = 6;
-/// Moves the lyrics island's wave while a song plays.
+/// Animates the playing island or wakes it once to hide after a pause.
 const TIMER_WAVE: usize = 7;
 /// Moves what animates on the desktop (a turning record, waves, hover
 /// effects, drop places), only while something does.
@@ -1337,8 +1337,8 @@ pub struct App {
     lyrics: Option<crate::lyrics::Fetcher>,
     /// Numbers the window pictures, for their image cache keys.
     preview_counter: u64,
-    /// Whether the wave timer runs (an island shows a playing song).
-    wave_running: bool,
+    island_timer: Option<IslandTimer>,
+    paused_since: Option<Instant>,
     /// Timing corrections the user made per song this session, in ms.
     lyrics_offsets: std::collections::HashMap<crate::lyrics::Song, i32>,
     /// The app Win+number last started and when: while it has no window
@@ -1600,7 +1600,8 @@ impl App {
             desktop_frame: None,
             app_key_launch: None,
             preview_counter: 0,
-            wave_running: false,
+            island_timer: None,
+            paused_since: None,
             desktops_watch: RegistryWatch::new(
                 desktops::WATCH_KEY,
                 true,
@@ -2119,10 +2120,15 @@ impl App {
     }
 
     fn mark_all_dirty(&mut self) {
+        self.mark_screens_dirty();
+        self.mark_desks_dirty();
+    }
+
+    /// The bar and its panels live on separate surfaces from desktop widgets.
+    fn mark_screens_dirty(&mut self) {
         for screen in &mut self.screens {
             screen.dirty = true;
         }
-        self.mark_desks_dirty();
     }
     /// Creates, moves or removes screens to match the monitors.
     fn sync_screens(&mut self) -> Result<()> {
@@ -2443,7 +2449,7 @@ impl App {
         }
         self.state.window_monitors = self.window_monitors();
         self.sync_window_panels(&previous_apps);
-        self.mark_all_dirty();
+        self.mark_screens_dirty();
     }
 
     fn refresh_pinned_apps(&mut self) {
@@ -2659,7 +2665,10 @@ impl App {
         }
         if !self.defer_window_scan() {
             self.see_maximized(foreground);
-        } else if self.desktop_switch.is_none() && self.state.switch_target(now).is_none() {
+        } else if self.desktop_switch.is_none()
+            && self.desktop_frame.is_none()
+            && self.state.switch_target(now).is_none()
+        {
             // A second foreground change during a slide can be the last
             // event. Recheck maximized windows once the bar has settled.
             self.schedule_window_refresh();
@@ -2694,12 +2703,17 @@ impl App {
         if active.is_none() && self.state.switch_target(now).is_some() {
             return;
         }
+        // Explorer can report the same foreground repeatedly during a switch.
+        // Check its bounds even if the title and active app haven't changed.
+        self.refresh_fullscreen(foreground, Instant::now());
+        if self.state.active == active {
+            return;
+        }
         self.state.active = active;
         if let Some(active) = &self.state.active {
             let _ = self.state.icons.get(&active.app_id);
         }
-        self.refresh_fullscreen(foreground, Instant::now());
-        self.mark_all_dirty();
+        self.mark_screens_dirty();
     }
 
     fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
@@ -5639,14 +5653,20 @@ impl App {
                 norbanner_shell::sound::stop();
                 self.mark_all_dirty();
             }
-            Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
+            Action::ActivateApp { desktop, windows } => {
+                self.activate_app(desktop, &windows);
+                self.mark_screens_dirty();
+                return;
+            }
             Action::StepDesktop(delta) => {
                 let target =
                     desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
                 self.track_switch(target, Vec::new(), now);
+                return;
             }
             Action::GoToDesktop(index) => {
                 self.go_to_desktop(index, Vec::new());
+                return;
             }
             Action::Media(control) => {
                 if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
@@ -7295,7 +7315,7 @@ impl App {
             }
             Event::Timer(TIMER_WAVE) => {
                 for screen in &mut self.screens {
-                    screen.dirty |= screen.lyrics.wanted;
+                    screen.tick |= screen.lyrics.wanted;
                 }
             }
             Event::Timer(TIMER_KEYBOARD) => {
@@ -7586,6 +7606,11 @@ impl App {
                 if message == WM_SYSTEM_OSD {
                     self.brightness_key = Some(Instant::now());
                     self.read_brightness();
+                    // Windows' desktop-name overlay can look like the volume
+                    // indicator. Brightness results invalidate their own panels.
+                    if before == self.state.volume {
+                        return;
+                    }
                 }
             }
             WM_NETWORK => self.state.network = Some(norbanner_shell::status::network()),
@@ -7608,6 +7633,9 @@ impl App {
                     watch.arm();
                 }
                 self.desktop_registry_changed();
+                // A confirmed change invalidates its own screens. A duplicate
+                // notification must not restart full-surface rendering.
+                return;
             }
             WM_WALLPAPER => {
                 if let Some(watch) = &mut self.wallpaper_watch {
@@ -7617,6 +7645,8 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
                 }
+                // The worker invalidates the surfaces when a new image arrives.
+                return;
             }
             WM_ENGINE_WALLPAPER => {
                 if let Some(watch) = &mut self.engine_watch {
@@ -7659,7 +7689,7 @@ impl App {
                     self.mark_all_dirty();
                 }
             }
-            WM_WORKER => self.receive_work(),
+            WM_WORKER => return self.receive_work(),
             _ => {}
         }
         self.mark_all_dirty();
@@ -7675,7 +7705,11 @@ impl App {
 
     fn receive_work(&mut self) {
         let now = Instant::now();
+        let mut redraw_all = false;
         while let Ok(work) = self.work_rx.try_recv() {
+            // A switch can generate several corner and brightness results.
+            // These handlers already invalidate just the affected screens.
+            redraw_all |= !matches!(work, Work::Corners(_) | Work::Brightness(..));
             match work {
                 Work::Theme(generation, source) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
@@ -8019,6 +8053,9 @@ impl App {
                     self.mark_all_dirty();
                 }
             }
+        }
+        if redraw_all {
+            self.mark_all_dirty();
         }
     }
 
@@ -9047,6 +9084,18 @@ impl App {
             .any(|s| s.dashboard.wanted && s.dash_state.page.shows_media());
         // The lyrics follow the song's position too.
         let lyrics_on = self.config.dashboard.lyrics && self.state.media.is_some();
+        let playing = self.state.media.as_ref().is_some_and(|track| track.playing);
+        let dashboard = &self.config.dashboard;
+        let deadline = pause_deadline(
+            &mut self.paused_since,
+            lyrics_on && !playing,
+            dashboard.lyrics_hide_paused,
+            dashboard.lyrics_pause_seconds,
+            now,
+        );
+        let show_island = lyrics_on
+            && (!dashboard.lyrics_desktop_only || self.state.active.is_none())
+            && deadline.is_none_or(|at| now < at);
         // The desktop's music and lyrics widgets follow the position too.
         let progress = media_dashboard_visible
             || lyrics_on
@@ -9062,7 +9111,7 @@ impl App {
         for screen in &mut self.screens {
             // The second bar goes before the lyrics where both would be.
             let strip = screen.folder.wanted && screen.strip_over(screen.placements.lyrics_open);
-            let want = lyrics_on && !screen.dashboard.wanted && !screen.is_fullscreen && !strip;
+            let want = show_island && !screen.dashboard.wanted && !screen.is_fullscreen && !strip;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;
@@ -9130,31 +9179,28 @@ impl App {
         if lost {
             self.check_gpu();
         }
-        // A line slides in for a moment; then nothing until the next one.
-        let island = self.screens.iter().any(|s| s.lyrics.wanted);
-        // The wave moves at its own low rate, only while a song plays.
-        let wave = island && self.state.media.as_ref().is_some_and(|t| t.playing);
-        if wave != self.wave_running {
-            self.wave_running = wave;
-            // SAFETY: Starts or stops a timer on our own window.
+        let timer = if !self.screens.iter().any(|s| s.lyrics.wanted) {
+            None
+        } else if playing {
+            Some(IslandTimer::Wave(crate::pace::frame(
+                self.config.appearance.frame_ms(true),
+            )))
+        } else {
+            deadline.map(IslandTimer::Hide)
+        };
+        // Keep the absolute deadline across progress updates and incidental redraws.
+        if timer != self.island_timer {
+            self.island_timer = timer;
+            // SAFETY: Replaces or stops a timer on our own window.
             unsafe {
-                if wave {
-                    SetTimer(
-                        Some(self.control),
-                        TIMER_WAVE,
-                        crate::modules::lyrics::frame(&self.config.dashboard.lyrics_animation)
-                            .max(
-                                if self.config.appearance.performance()
-                                    == norbanner_config::Performance::Max
-                                {
-                                    Duration::from_millis(100)
-                                } else {
-                                    Duration::ZERO
-                                },
-                            )
-                            .as_millis() as u32,
-                        None,
-                    );
+                if let Some(timer) = timer {
+                    let ms = match timer {
+                        IslandTimer::Wave(ms) => ms,
+                        IslandTimer::Hide(at) => {
+                            at.saturating_duration_since(Instant::now()).as_millis() as u32 + 1
+                        }
+                    };
+                    SetTimer(Some(self.control), TIMER_WAVE, ms, None);
                 } else {
                     let _ = KillTimer(Some(self.control), TIMER_WAVE);
                 }
@@ -9312,6 +9358,42 @@ impl App {
                 )
         }) || self.desk_wants_frame()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IslandTimer {
+    Wave(u32),
+    Hide(Instant),
+}
+
+fn pause_deadline(
+    since: &mut Option<Instant>,
+    paused: bool,
+    hide: bool,
+    seconds: u32,
+    now: Instant,
+) -> Option<Instant> {
+    if !paused || !hide {
+        *since = None;
+        return None;
+    }
+    Some(*since.get_or_insert(now) + Duration::from_secs(u64::from(seconds.clamp(1, 60))))
+}
+
+#[test]
+fn island_pause_deadline_survives_updates_and_resets_on_resume() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(2);
+    let mut since = None;
+    assert_eq!(pause_deadline(&mut since, true, false, 5, now), None);
+    let end = Some(now + Duration::from_secs(5));
+    assert_eq!(pause_deadline(&mut since, true, true, 5, now), end);
+    assert_eq!(pause_deadline(&mut since, true, true, 5, later), end);
+    assert_eq!(pause_deadline(&mut since, false, true, 5, later), None);
+    assert_eq!(
+        pause_deadline(&mut since, true, true, 5, later),
+        Some(later + Duration::from_secs(5))
+    );
 }
 
 /// First readings and temporarily unavailable devices are not adjustments.

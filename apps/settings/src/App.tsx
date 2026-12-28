@@ -566,6 +566,8 @@ export function App() {
     { section: "panels", label: t.lyricsSource, target: "music", keywords: "lyrics server source servidor letras netease kugou qq lrclib" },
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
+    { section: "panels", label: t.lyricsDesktopOnly, target: "music", keywords: "lyrics island desktop only apps fullscreen" },
+    { section: "panels", label: t.lyricsHidePaused, target: "music", keywords: "lyrics island hide pause seconds delay" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
     { section: "panels", label: t.launcherSize, target: "launcher", keywords: "launcher spotlight typebar launcher size" },
     { section: "panels", label: t.launcherItemSize, target: "launcher", keywords: "launcher spotlight typebar launcher item size" },
@@ -1439,6 +1441,18 @@ export function App() {
           <Toggle label={t.lyricsIsland} checked={config.dashboard.lyrics ?? false}
             onChange={(lyrics) => change({ dashboard: { lyrics } })} />
         </Row>
+        <SubRow open={config.dashboard.lyrics ?? false} label={t.lyricsDesktopOnly}>
+          <Toggle label={t.lyricsDesktopOnly} checked={config.dashboard.lyricsDesktopOnly ?? false}
+            onChange={(lyricsDesktopOnly) => change({ dashboard: { lyricsDesktopOnly } })} />
+        </SubRow>
+        <SubRow open={config.dashboard.lyrics ?? false} label={t.lyricsHidePaused}>
+          <Toggle label={t.lyricsHidePaused} checked={config.dashboard.lyricsHidePaused ?? false}
+            onChange={(lyricsHidePaused) => change({ dashboard: { lyricsHidePaused } })} />
+        </SubRow>
+        <SubRow open={!!config.dashboard.lyrics && !!config.dashboard.lyricsHidePaused} label={t.lyricsPauseSeconds}>
+          <Slider label={t.lyricsPauseSeconds} unit="s" min={1} max={60} value={config.dashboard.lyricsPauseSeconds ?? 5}
+            onChange={(lyricsPauseSeconds) => change({ dashboard: { lyricsPauseSeconds } })} />
+        </SubRow>
         <SubRow open={config.dashboard.lyrics ?? false} label={t.lyricsAnimation}>
           <Select label={t.lyricsAnimation} value={config.dashboard.lyricsAnimation ?? "sweep"}
             options={LYRICS_ANIMATIONS.map((value) => ({ value, label: lyricsAnimationLabel(t, value) }))}

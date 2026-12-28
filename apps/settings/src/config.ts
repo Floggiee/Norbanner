@@ -163,6 +163,7 @@ export interface Config {
     /** The screen edge the dashboard opens from. */
     side: "left" | "right" | "top" | "bottom";
     /** The lyrics island, how its lyrics move, and the dashboard's size (1 = normal). */
+    lyricsDesktopOnly?: boolean; lyricsHidePaused?: boolean; lyricsPauseSeconds?: number;
     lyrics: boolean; lyricsAnimation: LyricsAnimation; scale: number;
     /** The lyrics server: `auto` asks them all. */
     lyricsSource?: LyricsSource;

@@ -681,6 +681,9 @@ section!(
         /// Off by default: it looks the song up on lrclib.net and on
         /// Better Lyrics (Unison and its API).
         lyrics: bool = false,
+        lyrics_desktop_only: bool = false,
+        lyrics_hide_paused: bool = false,
+        lyrics_pause_seconds: u32 = 5,
         /// How the lyrics move: `sweep` (colour fills word by word), `word`
         /// (the word being sung stands out), `line` (whole lines slide in)
         /// or `fade` (lines fade into each other).

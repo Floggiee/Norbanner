@@ -145,6 +145,52 @@ fn selector_frames() -> Result<()> {
         draw(&mut screen, offset + 900)?;
         assert!(!screen.tick);
     }
+
+    // On an empty desktop the GNOME pill alone must keep requesting frames,
+    // even with the shortest performance profile and no app selector.
+    config.appearance.performance = "max".into();
+    config.bar.entries.retain(|entry| entry.id == "desktops");
+    config.bar.entries[0].enabled = true;
+    config.bar.workspaces.switch_animation = true;
+    let tokens = Tokens::for_scale(&config, 1.);
+    let mut empty = SystemState::default();
+    empty.desktops.list = (1..=4)
+        .map(|id| norbanner_shell::desktops::Desktop {
+            id: windows::core::GUID::from_u128(id),
+            name: None,
+        })
+        .collect();
+    let mut draw_empty = |screen: &mut Screen, index, ms: u64| {
+        empty.desktops.current = index;
+        screen.draw(
+            &gpu,
+            &config,
+            &tokens,
+            &palette,
+            &empty,
+            &launcher,
+            &session,
+            start + Duration::from_millis(3000 + ms),
+        )
+    };
+    screen.dirty = true;
+    draw_empty(&mut screen, 0, 0)?;
+    screen.dirty = true;
+    for ms in [16, 32, 48, 64, 80, 96, 96] {
+        draw_empty(&mut screen, 3, ms)?;
+        assert!(screen.tick, "lost the pill animation at {ms}ms");
+    }
+    let sliding = screen.surface.pixels(&gpu)?;
+    for _ in 0..2 {
+        screen.dirty = true;
+        draw_empty(&mut screen, 3, 96)?;
+    }
+    assert!(sliding.bgra == screen.surface.pixels(&gpu)?.bgra);
+    for _ in 0..2 {
+        draw_empty(&mut screen, 3, 500)?;
+    }
+    assert!(!screen.tick);
+    assert!(sliding.bgra != screen.surface.pixels(&gpu)?.bgra);
     Ok(())
 }
 

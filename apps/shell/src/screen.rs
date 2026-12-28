@@ -2070,7 +2070,8 @@ impl Screen {
         let p = &self.placements;
         let folding = self.fullscreen.animating(now);
         let notches = usize::from(p.dashboard_notch.is_some()) + usize::from(p.osd_notch.is_some());
-        let busy = self.scene.blobs.len() != notches
+        let island = p.lyrics.blob;
+        let busy = self.scene.blobs.len() != notches + usize::from(island.is_some())
             || self.panels_animating(now)
             || (folding && scene.neon.a > 0.0)
             || self.bar_drop.is_some()
@@ -2136,7 +2137,9 @@ impl Screen {
             depth.max(if side == edge { bar } else { 0.0 })
         };
         let left = deep(inner.x, Side::Left);
-        let top = deep(inner.y, Side::Top);
+        // The stable island can share the top strip during wave ticks.
+        let top = deep(inner.y, Side::Top)
+            .max(island.map_or(0.0, |blob| blob.rect.bottom() + scene.shadow_size / s + 2.0));
         let right = deep(w - inner.right(), Side::Right);
         let bottom = deep(h - inner.bottom(), Side::Bottom);
         let px = |v: f32| (v * s).ceil() as i32;
