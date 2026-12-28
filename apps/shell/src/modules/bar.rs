@@ -1334,11 +1334,7 @@ fn workspaces(
             is_front,
             here,
         );
-        if let Some(image) = ui.state.icons.get(&app.app_id) {
-            ui.p.faded(opacity, |p| {
-                p.image_fit(image_key(&app.app_id), &image, icon);
-            });
-        } else {
+        if !ui.app_icon(&app.app_id, icon, &ui.config.bar.icon_theme, opacity) {
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
@@ -1540,9 +1536,7 @@ fn folders(
                 ui.p.rect(at.inset(1.0), mini * 0.28, colour.with_alpha(alpha));
                 continue;
             };
-            if let Some(image) = ui.state.icons.get(id) {
-                ui.p.image_fit(image_key(id), &image, at);
-            } else {
+            if !ui.app_icon(id, at, &ui.config.bar.icon_theme, 1.) {
                 let (x, y) = at.center();
                 ui.p.circle(x, y, mini / 3.0, pal.outline);
             }

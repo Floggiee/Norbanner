@@ -149,6 +149,27 @@ test("the stepper clamps to its range", async () => {
   assert.match(html, /<output class="stepper-value">1<\/output>/);
 });
 
+test("icon themes distinguish launchers and retain unpinned exceptions", async () => {
+  const { IconThemeControls } = await load("IconThemeControls.tsx", {
+    "./controls": await load("controls.tsx"), "./config": {},
+  });
+  const t = JSON.parse(readFileSync(path.join(source, "i18n/en.json"), "utf8"));
+  const html = renderToStaticMarkup(React.createElement(IconThemeControls, {
+    t, label: t.barIconTheme, onChange: () => {},
+    pins: ["Alpha", "Beta"].map(game => ({ id: "D:/" + game + "/launcher.exe", name: "Launcher" })),
+    theme: { enabled: true, strength: 65, overrides: [
+      { id: "d:/alpha/launcher.exe", artwork: "C:/images/alpha.png" },
+      { id: "D:/Gamma/game.exe", artwork: "" },
+    ] },
+  }));
+  assert.equal((html.match(/<option /g) ?? []).length, 3);
+  assert.match(html, /Launcher · Alpha/);
+  assert.match(html, /Launcher · Beta/);
+  assert.match(html, /Gamma\/game.exe/);
+  assert.match(html, /alpha.png/);
+  assert.match(html, /value="65"/);
+});
+
 test("every text is used somewhere", () => {
   const code = readdirSync(source).filter((file) => /\.tsx?$/.test(file))
     .map((file) => readFileSync(path.join(source, file), "utf8")).join("\n");

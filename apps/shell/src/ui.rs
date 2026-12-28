@@ -191,6 +191,33 @@ impl Ui<'_, '_> {
         self.pointer.is_some_and(|(x, y)| rect.contains(x, y))
     }
 
+    /// Draw an app icon without changing the source used by other surfaces.
+    pub fn app_icon(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        theme: &norbanner_config::IconTheme,
+        opacity: f32,
+    ) -> bool {
+        let icons = &self.state.icons;
+        let artwork = theme.override_for(id);
+        let tone = (theme.enabled && theme.strength > 0 && artwork.is_none())
+            .then_some((self.pal.primary, theme.strength));
+        let custom = artwork
+            .filter(|path| !path.is_empty())
+            .and_then(|path| icons.artwork(path));
+        let Some((key, image)) = custom.or_else(|| {
+            icons
+                .get(id)
+                .map(|image| (crate::state::image_key(id), image))
+        }) else {
+            return false;
+        };
+        self.p
+            .faded(opacity, |p| p.image_fit_toned(key, &image, rect, tone));
+        true
+    }
+
     pub fn click(&mut self, rect: Rect, action: Action) {
         self.hits.push(Hit {
             rect,

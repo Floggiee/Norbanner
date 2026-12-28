@@ -1912,14 +1912,10 @@ impl Screen {
                 crate::modules::notice::draw(&mut ui, scene_inner, lift, now);
             }
             // The app dragged out of the launcher follows the pointer.
-            if let Some((app_id, (x, y))) = &ghost
-                && let Some(image) = ui.state.icons.get(app_id)
-            {
+            if let Some((app_id, (x, y))) = &ghost {
                 let side = 44.0;
                 let rect = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
-                ui.p.faded(0.85, |p| {
-                    p.image_fit(crate::state::image_key(app_id), &image, rect);
-                });
+                ui.app_icon(app_id, rect, &config.launcher.icon_theme, 0.85);
             }
             crate::notifications::banners::draw(&mut ui, &banners);
             // The intro or the Game Over, over everything.

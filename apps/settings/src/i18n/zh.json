@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "任务栏单色图标",
+  "launcherIconTheme": "启动器单色图标",
+  "iconThemeHint": "使用主题色为应用图标着色。选择已固定的应用，可保留原始图标或使用本地图片。",
+  "iconStrength": "着色强度",
+  "iconApp": "已固定的应用",
+  "iconStyle": "应用图标",
+  "iconThemed": "主题色",
+  "iconOriginal": "原始",
+  "iconImageError": "无法打开此图片。",
   "language": "语言",
   "languageSystem": "跟随 Windows",
   "title": "Norbanner",

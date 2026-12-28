@@ -8,7 +8,7 @@ use crate::{
     actions::Action,
     icons,
     render::paint::TextStyle,
-    state::{DesktopApp, image_key},
+    state::DesktopApp,
     strings::word,
     ui::{Ctx, Ui},
 };
@@ -141,15 +141,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
         ui.click(place, Action::Launch(id.clone()));
         let (cx, cy) = tile.center();
         let icon_side = side * if over { 0.72 } else { 0.66 };
-        if let Some(image) = ui.state.icons.get(id) {
-            let icon = Rect::new(
-                cx - icon_side / 2.0,
-                cy - icon_side / 2.0,
-                icon_side,
-                icon_side,
-            );
-            ui.p.image_fit(image_key(id), &image, icon);
-        } else {
+        if !ui.app_icon(
+            id,
+            tile.centered(icon_side, icon_side),
+            &ui.config.bar.icon_theme,
+            1.,
+        ) {
             ui.p.icon(icons::APPS, cx, cy, icon_side * 0.8, 0.0, pal.outline);
         }
         let name = app_name(ui, id);
@@ -217,12 +214,8 @@ pub fn draw_more(ui: &mut Ui, rect: Rect, apps: &[(usize, DesktopApp)], upright:
             front.is_some_and(|hwnd| app.windows.contains(&hwnd)),
             *desktop == current,
         );
-        if let Some(image) = ui.state.icons.get(&app.app_id) {
-            let icon = tile.inset(side * if over { 0.06 } else { 0.1 });
-            ui.p.faded(opacity, |p| {
-                p.image_fit(image_key(&app.app_id), &image, icon);
-            });
-        } else {
+        let icon = tile.inset(side * if over { 0.06 } else { 0.1 });
+        if !ui.app_icon(&app.app_id, icon, &ui.config.bar.icon_theme, opacity) {
             let (x, y) = tile.center();
             ui.p.circle(x, y, side / 6.0, pal.outline);
         }

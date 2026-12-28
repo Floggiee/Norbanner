@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "أيقونات شريط المهام أحادية اللون",
+  "launcherIconTheme": "أيقونات المشغّل أحادية اللون",
+  "iconThemeHint": "تلوين الأيقونات بلون السمة. اختر تطبيقًا مثبّتًا للاحتفاظ بأيقونته الأصلية أو استخدام صورة محلية.",
+  "iconStrength": "شدة اللون",
+  "iconApp": "تطبيق مثبّت",
+  "iconStyle": "أيقونة التطبيق",
+  "iconThemed": "السمة",
+  "iconOriginal": "الأصلية",
+  "iconImageError": "تعذّر فتح هذه الصورة.",
   "language": "اللغة",
   "languageSystem": "مثل Windows",
   "title": "Norbanner",

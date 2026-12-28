@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "Iconos monocromáticos de la barra",
+  "launcherIconTheme": "Iconos monocromáticos del lanzador",
+  "iconThemeHint": "Usa el color del tema para los iconos. Elige una aplicación anclada para conservar su icono original o usar una imagen local.",
+  "iconStrength": "Intensidad del color",
+  "iconApp": "Aplicación anclada",
+  "iconStyle": "Icono de la aplicación",
+  "iconThemed": "Del tema",
+  "iconOriginal": "Original",
+  "iconImageError": "No se pudo abrir la imagen.",
   "language": "Idioma",
   "languageSystem": "Igual que Windows",
   "title": "Norbanner",

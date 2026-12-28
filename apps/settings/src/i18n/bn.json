@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "টাস্কবারের একরঙা আইকন",
+  "launcherIconTheme": "লঞ্চারের একরঙা আইকন",
+  "iconThemeHint": "থিমের রঙে অ্যাপের আইকন দেখান। আসল আইকন রাখতে বা স্থানীয় ছবি ব্যবহার করতে পিন করা অ্যাপ বেছে নিন।",
+  "iconStrength": "রঙের তীব্রতা",
+  "iconApp": "পিন করা অ্যাপ",
+  "iconStyle": "অ্যাপের আইকন",
+  "iconThemed": "থিম",
+  "iconOriginal": "আসল",
+  "iconImageError": "এই ছবিটি খোলা যায়নি।",
   "language": "ভাষা",
   "languageSystem": "Windows-এর মতো",
   "title": "Norbanner",

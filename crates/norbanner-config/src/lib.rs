@@ -468,9 +468,36 @@ impl BarMonitors {
     }
 }
 
+section!(IconTheme {
+    enabled: bool = false,
+    /// Percentage of the three-tone mapping blended into the original.
+    strength: u8 = 100,
+    overrides: Vec<IconOverride> = Vec::new(),
+});
+
+section!(IconOverride {
+    /// Full shell ID or program path. Many unrelated games share a filename.
+    id: String = String::new(),
+    /// A local picture shown as-is. Empty keeps the original Windows icon.
+    artwork: String = String::new(),
+});
+
+impl IconTheme {
+    pub fn override_for(&self, id: &str) -> Option<&str> {
+        if !self.enabled {
+            return None;
+        }
+        self.overrides
+            .iter()
+            .find(|entry| entry.id.eq_ignore_ascii_case(id))
+            .map(|entry| entry.artwork.as_str())
+    }
+}
+
 section!(
     /// The bar along one screen edge.
     Bar {
+        icon_theme: IconTheme = IconTheme::default(),
         /// The edge it sits on: left (the default), right, top or bottom.
         side: Side = Side::Left,
         /// Inner thickness of the bar in logical pixels.
@@ -641,6 +668,7 @@ section!(
         side: Side = Side::Bottom,
         /// Home-page layout: Windows-inspired tiles or a search-first app list.
         design: LauncherDesign = LauncherDesign::Windows,
+        icon_theme: IconTheme = IconTheme::default(),
         show_greeting: bool = true,
         show_app_category: bool = true,
         greeting: String = String::new(),
@@ -1550,6 +1578,8 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
+        self.bar.icon_theme.strength = self.bar.icon_theme.strength.min(100);
+        self.launcher.icon_theme.strength = self.launcher.icon_theme.strength.min(100);
         self.bar.drawer_icon_scale = self.bar.drawer_icon_scale.clamp(0.75, 1.5);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         if !self
@@ -2280,6 +2310,33 @@ mod tests {
                 .get("appIconScale")
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn icon_themes_are_independent_and_match_the_full_app_id() -> serde_json::Result<()> {
+        let config: Config = serde_json::from_str(
+            r#"{
+          "bar":{"iconTheme":{"enabled":true,"strength":145,"overrides":[
+            {"id":"D:/Games/One/Launcher.exe"},
+            {"id":"D:/Games/Two/Launcher.exe","artwork":"two.png"}
+          ]}}
+        }"#,
+        )?;
+        let config = config.sanitized();
+        let bar = &config.bar.icon_theme;
+        assert_eq!(bar.strength, 100);
+        assert_eq!(bar.override_for("d:/games/one/launcher.exe"), Some(""));
+        assert_eq!(
+            bar.override_for("D:/Games/Two/Launcher.exe"),
+            Some("two.png")
+        );
+        assert_eq!(bar.override_for("Launcher.exe"), None);
+        assert!(!config.launcher.icon_theme.enabled);
+        let mut saved: IconTheme = serde_json::from_value(serde_json::to_value(bar)?)?;
+        assert_eq!(&saved, bar);
+        saved.enabled = false;
+        assert_eq!(saved.override_for("D:/Games/Two/Launcher.exe"), None);
         Ok(())
     }
 

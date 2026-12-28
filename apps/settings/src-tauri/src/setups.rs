@@ -333,6 +333,16 @@ fn settle(config: &mut Config, current: &Config, notes: &BTreeMap<u64, String>) 
     // The bar comes with its looks and its order, not with someone's apps:
     // the pinned ones and the folders are those of here.
     config.bar.pins.clone_from(&current.bar.pins);
+    config
+        .bar
+        .icon_theme
+        .overrides
+        .clone_from(&current.bar.icon_theme.overrides);
+    config
+        .launcher
+        .icon_theme
+        .overrides
+        .clone_from(&current.launcher.icon_theme.overrides);
     config.bar.folders.clone_from(&current.bar.folders);
     // The items this desktop has: those of the file first, then its own
     // where they do not fall on them.
@@ -894,6 +904,8 @@ fn save_to(path: &Path, what: What, screen: u32) -> Result<Saved, String> {
     let mut config = crate::get_config()?;
     // The apps are this computer's: loading it would not bring them.
     config.bar.pins = None;
+    config.bar.icon_theme.overrides.clear();
+    config.launcher.icon_theme.overrides.clear();
     config.bar.folders.clear();
     let mut picture = wallpaper::current();
     let mut shared = true;
@@ -1750,6 +1762,14 @@ mod tests {
         };
         current.desktop.themes = vec![named("home")];
         current.bar.pins = Some(vec!["mine".into()]);
+        current
+            .bar
+            .icon_theme
+            .overrides
+            .push(norbanner_config::IconOverride {
+                id: "mine".into(),
+                artwork: "my-icon.png".into(),
+            });
         current.bar.folders = vec![BarFolder {
             name: "Games".into(),
             apps: vec!["mine".into()],
@@ -1763,6 +1783,14 @@ mod tests {
         config.paths.wallpaper_dir = "\\\\elsewhere\\share".into();
         config.desktop.themes = vec![named("work")];
         config.bar.pins = Some(vec!["theirs".into()]);
+        config
+            .launcher
+            .icon_theme
+            .overrides
+            .push(norbanner_config::IconOverride {
+                id: "theirs".into(),
+                artwork: "their-icon.png".into(),
+            });
         config.bar.folders = vec![BarFolder {
             name: "Theirs".into(),
             apps: vec!["theirs".into()],
@@ -1784,6 +1812,11 @@ mod tests {
         assert_eq!(config.paths.wallpaper_dir, "D:\\Mine");
         // Their bar, with the apps and the folders of here.
         assert_eq!(config.bar.pins, current.bar.pins);
+        assert_eq!(
+            config.bar.icon_theme.overrides,
+            current.bar.icon_theme.overrides
+        );
+        assert!(config.launcher.icon_theme.overrides.is_empty());
         assert_eq!(config.bar.folders, current.bar.folders);
         assert_eq!(config.bar.scale, 1.3);
         assert_eq!(config.bar.entries, bar.entries);

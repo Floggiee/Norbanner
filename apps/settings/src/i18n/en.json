@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "Monochrome taskbar icons",
+  "launcherIconTheme": "Monochrome launcher icons",
+  "iconThemeHint": "Shade app icons with the theme color. Choose a pinned app to keep its original icon or use a local image.",
+  "iconStrength": "Color strength",
+  "iconApp": "Pinned app",
+  "iconStyle": "App icon",
+  "iconThemed": "Themed",
+  "iconOriginal": "Original",
+  "iconImageError": "This image could not be opened.",
   "language": "Language",
   "languageSystem": "Same as Windows",
   "title": "Norbanner",

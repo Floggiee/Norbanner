@@ -551,10 +551,15 @@ impl Icons {
             crate::pace::in_background();
             let cache = norbanner_shell::icon_cache::IconCache::new(cache_dir);
             while let Ok(id) = worker_rx.recv() {
-                let icon = cache.get(&id, 64).ok().map(|mut visual| {
-                    norbanner_shell::icons::tidy(&mut visual.icon);
-                    (visual.icon, visual.name)
-                });
+                let icon = if let Some(path) = id.strip_prefix('\0') {
+                    norbanner_shell::wallpaper::thumbnail(std::path::Path::new(path), 128)
+                        .map(|image| (image, String::new()))
+                } else {
+                    cache.get(&id, 64).ok().map(|mut visual| {
+                        norbanner_shell::icons::tidy(&mut visual.icon);
+                        (visual.icon, visual.name)
+                    })
+                };
                 if worker_tx.send((id, icon)).is_err() {
                     break;
                 }
@@ -583,6 +588,13 @@ impl Icons {
             let _ = tx.send(app_id.to_string());
         }
         None
+    }
+
+    /// NUL cannot occur in a Windows shell ID. Keep artwork distinct from
+    /// the program icon and never load files on the drawing thread.
+    pub fn artwork(&self, path: &str) -> Option<(u64, Arc<IconImage>)> {
+        let key = format!("\0{path}");
+        self.get(&key).map(|image| (image_key(&key), image))
     }
 
     /// The app's display name ("Google Chrome"), once its icon was loaded.

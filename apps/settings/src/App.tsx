@@ -8,6 +8,7 @@ import {
   BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type BarPin, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { BarMonitorList } from "./BarMonitors";
+import { IconThemeControls } from "./IconThemeControls";
 import { Card, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
@@ -501,6 +502,7 @@ export function App() {
     { section: "bar", label: t.windowsSwitchAnimation, target: "bar-workspaces", keywords: "workspace desktop animation slide" },
     { section: "panels", label: t.notificationCenter, hint: t.notificationCenterHint, target: "notifications", keywords: "toast alerts banners win+n do not disturb" },
     { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
+    { section: "bar", label: t.barIconTheme, target: "bar-icon-theme", keywords: "monochrome taskbar apps color strength custom icon" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
     { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
     { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
@@ -542,6 +544,7 @@ export function App() {
     { section: "panels", label: t.highlightProfile, target: "launcher", keywords: "launcher profile account button primary accent background" },
     { section: "panels", label: t.highlightCommands, target: "launcher", keywords: "launcher commands > terminal button primary accent background" },
     { section: "panels", label: t.launcherPins, hint: t.launcherPinsHint, target: "launcher-pinned-apps", keywords: "launcher start pinned apps reorder" },
+    { section: "panels", label: t.launcherIconTheme, target: "launcher-icon-theme", keywords: "monochrome launcher start color strength custom icon" },
     { section: "wallpaper", label: t.galleryStyle, target: "wallpaper-gallery", keywords: "gallery style estilo galeria" },
     { section: "panels", label: t.calculator, target: "launcher", keywords: "calculator calculadora" },
     { section: "wallpaper", label: t.galleryAnimation, target: "wallpaper-gallery", keywords: "gallery wallpaper animation galeria animacion" },
@@ -1097,6 +1100,10 @@ export function App() {
         <ListEditor items={config.bar.entries} names={entryNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>
+      <Card id="bar-icon-theme" title={t.barIconTheme}>
+        <IconThemeControls t={t} pins={barPins} label={t.barIconTheme} theme={config.bar.iconTheme}
+          onChange={(iconTheme) => change({ bar: { iconTheme } })} />
+      </Card>
       <Card id="bar-pinned-apps" title={t.pinnedApps} hint={t.pinnedAppsHint}>
         {barPins === null ? (
           <div className="list-item"><span className="list-name">
@@ -1460,6 +1467,10 @@ export function App() {
           <Toggle label={t.highlightCommands} checked={config.launcher.highlightCommands ?? true}
             onChange={(highlightCommands) => change({ launcher: { highlightCommands } })} />
         </Row>
+      </Card>
+      <Card id="launcher-icon-theme" title={t.launcherIconTheme}>
+        <IconThemeControls t={t} pins={launcherPins} label={t.launcherIconTheme} theme={config.launcher.iconTheme}
+          onChange={(iconTheme) => change({ launcher: { iconTheme } })} />
       </Card>
       <Card id="launcher-pinned-apps" title={t.launcherPins} hint={t.launcherPinsHint}>
         {launcherPins === null ? (

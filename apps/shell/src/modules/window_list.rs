@@ -13,7 +13,7 @@ use crate::{
     icons,
     media::Track,
     render::paint::TextStyle,
-    state::{DesktopApp, SystemState, image_key},
+    state::{DesktopApp, SystemState},
     ui::{Ctx, Ui},
 };
 
@@ -280,9 +280,7 @@ pub fn draw(
         icon_side,
         icon_side,
     );
-    if let Some(image) = ui.state.icons.get(&app.app_id) {
-        ui.p.image_fit(image_key(&app.app_id), &image, icon);
-    }
+    ui.app_icon(&app.app_id, icon, &ui.config.bar.icon_theme, 1.);
     let name = ui.state.icons.name(&app.app_id).unwrap_or_else(|| {
         app.app_id
             .rsplit(['\\', '/'])
@@ -363,15 +361,13 @@ pub fn draw(
             }
             None => {
                 ui.p.rect(thumb, t.rounding.small, pal.surface_container_highest);
-                if let Some(image) = ui.state.icons.get(&app.app_id) {
-                    let side = th * 0.45;
-                    let (cx, cy) = thumb.center();
-                    ui.p.image_fit(
-                        image_key(&app.app_id),
-                        &image,
-                        Rect::new(cx - side / 2.0, cy - side / 2.0, side, side),
-                    );
-                }
+                let side = th * 0.45;
+                ui.app_icon(
+                    &app.app_id,
+                    thumb.centered(side, side),
+                    &ui.config.bar.icon_theme,
+                    1.,
+                );
             }
         }
         let mut title = norbanner_shell::tracker::title(hwnd);

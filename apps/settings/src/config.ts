@@ -21,6 +21,11 @@ export type LyricsSource = typeof LYRICS_SOURCES[number];
 
 export interface Entry { id: string; enabled: boolean }
 export interface BarPin { id: string; name: string }
+export interface IconTheme {
+  enabled: boolean;
+  strength: number;
+  overrides: { id: string; artwork: string }[];
+}
 export const BAR_MONITOR_MODES = ["all", "primary", "selected"] as const;
 export type BarMonitorMode = typeof BAR_MONITOR_MODES[number];
 /** A connected monitor, as `list_monitors` reports it. */
@@ -102,6 +107,7 @@ export interface Config {
     hoverNotches?: boolean;
   };
   bar: {
+    iconTheme: IconTheme;
     /** The screen edge the bar sits on. */
     side: "left" | "right" | "top" | "bottom";
     /** Inner thickness of the bar in logical pixels. */
@@ -161,6 +167,7 @@ export interface Config {
     fullWidthTabs?: boolean;
   };
   launcher: {
+    iconTheme: IconTheme;
     enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";

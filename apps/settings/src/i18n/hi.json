@@ -1,4 +1,13 @@
 {
+  "barIconTheme": "टास्कबार के एकरंगी आइकन",
+  "launcherIconTheme": "लॉन्चर के एकरंगी आइकन",
+  "iconThemeHint": "ऐप आइकन को थीम के रंग में दिखाएँ। मूल आइकन रखने या स्थानीय चित्र चुनने के लिए पिन किया गया ऐप चुनें।",
+  "iconStrength": "रंग की तीव्रता",
+  "iconApp": "पिन किया गया ऐप",
+  "iconStyle": "ऐप आइकन",
+  "iconThemed": "थीम",
+  "iconOriginal": "मूल",
+  "iconImageError": "यह चित्र नहीं खुल सका।",
   "language": "भाषा",
   "languageSystem": "Windows के समान",
   "title": "Norbanner",

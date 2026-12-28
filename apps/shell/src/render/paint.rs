@@ -431,6 +431,53 @@ fn hashed(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
+/// Three sRGB stops from the icon study. Working in premultiplied BGRA keeps
+/// the same gradient at translucent edges without unpremultiplying the icon.
+fn tonal_pixels(pixels: &[u8], accent: [u8; 3], strength: u8) -> Vec<u8> {
+    let accent = accent.map(|v| f32::from(v) / 255.);
+    let shadows = accent.map(|v| v * 0.21);
+    let midtones = accent.map(|v| v * 0.72);
+    let highlights = accent.map(|v| v * 0.22 + 0.78);
+    let mix = f32::from(strength.min(100)) / 100.;
+    let mut result = pixels.to_vec();
+    for pixel in result.chunks_exact_mut(4) {
+        let alpha = f32::from(pixel[3]);
+        let gray = (0.072 * f32::from(pixel[0])
+            + 0.715 * f32::from(pixel[1])
+            + 0.213 * f32::from(pixel[2]))
+        .min(alpha);
+        let (from, to, weight) = if gray * 2. <= alpha {
+            (shadows, midtones, gray * 2.)
+        } else {
+            (midtones, highlights, gray * 2. - alpha)
+        };
+        for i in 0..3 {
+            let mapped = from[i] * (alpha - weight) + to[i] * weight;
+            let original = f32::from(pixel[i]);
+            pixel[i] = (original + (mapped - original) * mix).round() as u8;
+        }
+    }
+    result
+}
+
+#[test]
+fn tonal_mapping_preserves_alpha_and_detail_at_each_strength() {
+    let src = [
+        0, 0, 0, 255, 100, 100, 100, 200, 255, 255, 255, 255, 0, 0, 0, 0,
+    ];
+    let accent = [200, 100, 0];
+    assert_eq!(tonal_pixels(&src, accent, 0), src);
+    let full = tonal_pixels(&src, accent, 100);
+    assert_eq!(
+        full,
+        [
+            42, 21, 0, 255, 113, 56, 0, 200, 243, 221, 199, 255, 0, 0, 0, 0
+        ]
+    );
+    assert_eq!(&tonal_pixels(&src, accent, 50)[4..8], &[106, 78, 50, 200]);
+    assert_ne!(tonal_pixels(&src, [80, 80, 80], 100), full);
+}
+
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
@@ -1149,6 +1196,16 @@ impl<'a> Painter<'a> {
     }
 
     fn bitmap(&self, key: u64, image: &IconImage) -> Option<ID2D1Bitmap1> {
+        self.bitmap_with_tone(key, image, None)
+    }
+
+    fn bitmap_with_tone(
+        &self,
+        key: u64,
+        image: &IconImage,
+        tone: Option<([u8; 3], u8)>,
+    ) -> Option<ID2D1Bitmap1> {
+        let key = tone.map_or(key, |tone| hashed(("tonal_icon", key, tone)));
         with_cache(|cache| {
             if let Some((bitmap, _)) = cache.images.get(&key) {
                 return Some(bitmap.clone());
@@ -1156,14 +1213,16 @@ impl<'a> Painter<'a> {
             if image.width == 0 || image.height == 0 {
                 return None;
             }
-            // SAFETY: `bgra` holds width*height*4 premultiplied bytes.
+            let mapped = tone.map(|(accent, strength)| tonal_pixels(&image.bgra, accent, strength));
+            let pixels = mapped.as_deref().unwrap_or(&image.bgra);
+            // SAFETY: Both forms hold width*height*4 premultiplied bytes.
             let bitmap = unsafe {
                 self.gpu.dc.CreateBitmap(
                     D2D_SIZE_U {
                         width: image.width,
                         height: image.height,
                     },
-                    Some(image.bgra.as_ptr().cast()),
+                    Some(pixels.as_ptr().cast()),
                     image.width * 4,
                     &D2D1_BITMAP_PROPERTIES1 {
                         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -1389,7 +1448,23 @@ impl<'a> Painter<'a> {
 
     /// Draws `image` fitted inside `rect` without cropping (app icons).
     pub fn image_fit(&mut self, key: u64, image: &IconImage, rect: Rect) {
-        let Some(bitmap) = self.bitmap(key, image) else {
+        self.image_fit_toned(key, image, rect, None);
+    }
+
+    pub fn image_fit_toned(
+        &mut self,
+        key: u64,
+        image: &IconImage,
+        rect: Rect,
+        tone: Option<(Color, u8)>,
+    ) {
+        let tone = tone.map(|(accent, strength)| {
+            (
+                [accent.b, accent.g, accent.r].map(|v| (v * 255.).round() as u8),
+                strength,
+            )
+        });
+        let Some(bitmap) = self.bitmap_with_tone(key, image, tone) else {
             return;
         };
         let (iw, ih) = (image.width as f32, image.height as f32);

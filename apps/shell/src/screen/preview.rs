@@ -36,7 +36,21 @@ fn preview() -> Result<()> {
     };
     let (w, h) = (back.width as i32, back.height as i32);
     let source = norbanner_theme::source_from_pixels(&wallpaper::pixels_of(&wall)).unwrap_or(0);
-    let apps = norbanner_shell::apps::list();
+    let mut apps = norbanner_shell::apps::list();
+    // Include directly pinned programs which have no Start menu shortcut.
+    for id in config.launcher.pins.iter().rev() {
+        if !apps.iter().any(|a| a.id.eq_ignore_ascii_case(id)) {
+            let name = norbanner_shell::names::display_name(id);
+            apps.insert(
+                0,
+                norbanner_shell::apps::App {
+                    id: id.clone(),
+                    search: name.to_lowercase(),
+                    name,
+                },
+            );
+        }
+    }
     let mut launcher = LauncherState::default();
     launcher.taskbar = config.bar.pins.clone().unwrap_or_default();
     launcher.refresh(&apps, &config);
@@ -143,6 +157,8 @@ fn preview() -> Result<()> {
             "own-dashboard-empty",
             "own-launcher",
             "own-list-spotlight",
+            "own-list-tonal-spotlight",
+            "own-list-tonal-half-spotlight",
             "own-list-search-spotlight",
             "own-list-commands-spotlight",
             "own-list-typebar",
@@ -233,6 +249,12 @@ fn preview() -> Result<()> {
                     norbanner_config::LauncherDesign::Typebar
                 };
                 config.launcher.max_shown = 10;
+                let tonal = view.starts_with("own-list-tonal-");
+                if tonal {
+                    config.launcher.icon_theme.enabled = true;
+                    config.launcher.icon_theme.strength =
+                        if view.contains("-half-") { 50 } else { 100 };
+                }
                 if matches!(
                     view,
                     "own-list-search-spotlight" | "own-list-commands-spotlight"
@@ -240,12 +262,14 @@ fn preview() -> Result<()> {
                     config.launcher.show_greeting = false;
                     config.launcher.show_app_category = false;
                 }
-                config.launcher.pins = state
-                    .apps
-                    .iter()
-                    .take(14)
-                    .map(|app| app.id.clone())
-                    .collect();
+                if !tonal || config.launcher.pins.is_empty() {
+                    config.launcher.pins = state
+                        .apps
+                        .iter()
+                        .take(14)
+                        .map(|app| app.id.clone())
+                        .collect();
+                }
             }
             launcher.query = match view {
                 "own-list-search-spotlight" => "a".into(),
