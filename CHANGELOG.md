@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.41]
+
+### English
+
+- **Four new looks for the bar, without the frame**: islands, glass, floating and dock show nothing but the bar's own pieces, on any side of the screen. Choose one in *Settings → Bar → Bar style*. The apps start at the bar's end, or go in the middle with *Centered*.
+- **A notification centre**: the bell on the bar keeps what Norbanner told you (charger, timer, updates, wallpaper changes and errors) to read later, even after a restart. A button opens Windows' own centre, where other apps' notifications are.
+- **Low battery notices**: at 20% and at 10%.
+- **The bubbles of apps and folders come out centred** on the icon you point at, instead of to one side.
+- Fixed: a bar set to hide could take long to come out, or not come out at all, above all beside another screen. It now comes out sooner, stays while one of its bubbles is open, and waits a moment before it goes.
+
+### Español
+
+- **Cuatro estilos nuevos para la barra, sin marco**: islas, cristal, flotante y dock muestran solo las piezas de la barra, en cualquier lado de la pantalla. Elige uno en *Configuración → Barra → Estilo de la barra*. Las apps empiezan en el extremo de la barra, o van en el medio con *Centrada*.
+- **Un centro de notificaciones**: la campana de la barra guarda lo que Norbanner te avisó (cargador, temporizador, actualizaciones, cambios de fondo y errores) para leerlo después, incluso tras reiniciar. Un botón abre el centro de Windows, donde están las notificaciones de las demás apps.
+- **Avisos de batería baja**: al 20 % y al 10 %.
+- **Las burbujas de las apps y las carpetas salen centradas** sobre el icono que señalas, en vez de hacia un lado.
+- Arreglado: la barra que se oculta podía tardar en salir, o no salir, sobre todo junto a otra pantalla. Ahora sale antes, se queda mientras una de sus burbujas esté abierta y espera un momento antes de irse.
+
 ## [0.2.40]
 
 ### English
