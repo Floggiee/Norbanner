@@ -4360,18 +4360,6 @@ impl App {
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
-            for item in
-                self.launcher
-                    .items
-                    .iter()
-                    .take(crate::modules::launcher::home_grid_capacity(
-                        self.config.launcher.show_categories,
-                    ))
-            {
-                if let crate::modules::launcher::Kind::App(id) = &item.kind {
-                    let _ = self.state.icons.get(id);
-                }
-            }
         } else {
             screen.launcher.close_now();
             // The other panels on that side make way for it.
@@ -4393,6 +4381,9 @@ impl App {
             self.previous_front = front;
         }
         self.keyboard = Some(id);
+        if launcher {
+            self.request_visible_icons();
+        }
         take_focus(hwnd);
     }
 
@@ -7440,9 +7431,10 @@ impl App {
 
     fn request_visible_icons(&self) {
         // As many as the home grid or the results ever show.
-        let shown = (self.launcher.fit.get() + 2).max(
-            crate::modules::launcher::home_grid_capacity(self.config.launcher.show_categories),
-        );
+        let (columns, rows) = self.launcher.dimensions();
+        let shown = (columns * (rows + 2)).max(crate::modules::launcher::home_grid_capacity(
+            self.config.launcher.show_categories,
+        ));
         for item in self
             .launcher
             .items
@@ -7481,8 +7473,7 @@ impl App {
         }
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
-        let gallery = self.launcher.in_gallery();
-        let row = crate::modules::gallery::COLUMNS as i32;
+
         let vk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk);
         if self
             .screens
@@ -7543,28 +7534,14 @@ impl App {
                     self.return_focus();
                 }
                 VK_RETURN => self.perform(Action::LauncherRun(self.launcher.selected)),
-                VK_UP if self.launcher.home && self.config.launcher.design.is_list() => {
-                    self.launcher.move_selection(-1)
-                }
-                VK_DOWN if self.launcher.home && self.config.launcher.design.is_list() => {
-                    self.launcher.move_selection(1)
-                }
-                VK_LEFT | VK_RIGHT
-                    if self.launcher.home && self.config.launcher.design.is_list() => {}
-                VK_UP if self.launcher.home => self.launcher.move_grid(0, -1),
-                VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
-                VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
-                VK_RIGHT if self.launcher.home => self.launcher.move_grid(1, 0),
-                VK_LEFT if gallery => self.launcher.move_selection(-1),
-                VK_RIGHT if gallery => self.launcher.move_selection(1),
-                VK_UP if gallery => self.launcher.move_selection(-row),
-                VK_DOWN if gallery => self.launcher.move_selection(row),
+                VK_UP => self.launcher.move_grid(0, -1),
+                VK_DOWN => self.launcher.move_grid(0, 1),
+                VK_LEFT if self.launcher.dimensions().0 > 1 => self.launcher.move_grid(-1, 0),
+                VK_RIGHT if self.launcher.dimensions().0 > 1 => self.launcher.move_grid(1, 0),
                 VK_PRIOR => self.launcher.page(-1),
                 VK_NEXT => self.launcher.page(1),
                 VK_HOME => self.launcher.move_selection(i32::MIN / 2),
                 VK_END => self.launcher.move_selection(i32::MAX / 2),
-                VK_UP => self.launcher.move_selection(-1),
-                VK_DOWN => self.launcher.move_selection(1),
                 VK_TAB => self.launcher.move_selection(if shift { -1 } else { 1 }),
                 VK_BACK => {
                     self.launcher.backspace(ctrl);

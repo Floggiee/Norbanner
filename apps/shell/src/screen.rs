@@ -574,6 +574,7 @@ pub struct NotchPlacement {
 pub struct Placements {
     pub dashboard: Placement,
     pub launcher: Placement,
+    launcher_scale: f32,
     pub session: Placement,
     pub osd: Placement,
     pub mixer: Placement,
@@ -1089,7 +1090,16 @@ impl Screen {
             dh.min((inner.h - notice_room).max(inner.h * 0.7)),
         );
         let (lw, lh) = launcher::size(ctx, launcher_state);
-        let (lw, lh) = if config.launcher.design.is_list() {
+        let launcher_scale = if config.launcher.menu_size == norbanner_config::LauncherSize::Small {
+            // A wide dashboard should never make the small launcher larger.
+            let width = if dw < lw { dw } else { lw * 0.85 };
+            (width / lw).min((h - 2. * border) / lh).max(0.01)
+        } else {
+            1.
+        };
+        let (lw, lh) = if launcher_scale < 1. {
+            (lw * launcher_scale, lh * launcher_scale)
+        } else if config.launcher.design.is_list() {
             (lw.min(w - border * 2.), lh.min(h - border * 2.))
         } else {
             (lw, lh)
@@ -1324,6 +1334,7 @@ impl Screen {
                     k,
                 )
             },
+            launcher_scale,
             launcher: {
                 let edge = Edge::from(config.launcher.side);
                 // Match the dashboard's final center from the very first
@@ -1914,11 +1925,19 @@ impl Screen {
                 dashboard::draw(&mut dash, r, dash_state);
             });
             if let Some(blob) = placements.launcher.blob {
+                let scaled =
+                    Tokens::with_density(config, tokens.density * placements.launcher_scale);
+                let mut ui = Ui {
+                    t: &scaled,
+                    p: &mut *ui.p,
+                    hits: &mut *ui.hits,
+                    ..ui
+                };
                 launcher::backdrop(&mut ui, blob, placements.launcher.content, launcher_state);
+                drawer(&mut ui, &placements.launcher, |ui, r| {
+                    launcher::draw(ui, r, launcher_state)
+                });
             }
-            drawer(&mut ui, &placements.launcher, |ui, r| {
-                launcher::draw(ui, r, launcher_state)
-            });
             drawer(&mut ui, &placements.session, |ui, r| {
                 session::draw(ui, r, session_state, monitor);
             });

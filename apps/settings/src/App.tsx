@@ -567,6 +567,16 @@ export function App() {
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
+    { section: "panels", label: t.launcherSize, target: "launcher", keywords: "launcher spotlight typebar launcher size" },
+    { section: "panels", label: t.launcherItemSize, target: "launcher", keywords: "launcher spotlight typebar launcher item size" },
+    { section: "panels", label: t.customItemScale, target: "launcher", keywords: "launcher spotlight typebar custom item scale" },
+    { section: "panels", label: t.launcherColumns, target: "launcher", keywords: "launcher spotlight typebar launcher columns" },
+    { section: "panels", label: t.columnsPinnedOnly, target: "launcher", keywords: "launcher spotlight typebar columns pinned only" },
+    { section: "panels", label: t.dashboardWidth, target: "launcher", keywords: "launcher spotlight typebar dashboard width" },
+    { section: "panels", label: t.showEmoji, target: "launcher", keywords: "launcher spotlight typebar show emoji" },
+    { section: "panels", label: t.showReturnToWindows, target: "launcher", keywords: "launcher spotlight typebar show return to windows" },
+    { section: "panels", label: t.showCommands, target: "launcher", keywords: "launcher spotlight typebar show commands" },
+    { section: "panels", label: t.showProfile, target: "launcher", keywords: "launcher spotlight typebar show profile" },
     { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar spotlight stellaria starred favorites design" },
     { section: "panels", label: t.showGreeting, target: "launcher", keywords: "launcher spotlight greeting message date" },
     { section: "panels", label: t.showAppCategory, target: "launcher", keywords: "launcher spotlight category subtitle second line application" },
@@ -1464,6 +1474,56 @@ export function App() {
             ]}
             onChange={(design) => change({ launcher: { design } })}
           />
+        </Row>
+        <Row label={t.launcherSize}>
+          <Segmented label={t.launcherSize} value={config.launcher.menuSize ?? "standard"}
+            options={[
+              { value: "small", label: t.iconSizeSmall },
+              { value: "standard", label: t.sizeStandard },
+            ]}
+            onChange={(menuSize) => change({ launcher: { menuSize } })} />
+        </Row>
+        <SubRow open={config.launcher.design !== "windows"} label={t.launcherItemSize}>
+          <Segmented label={t.launcherItemSize} value={config.launcher.itemSize ?? "standard"}
+            options={[
+              { value: "small", label: t.iconSizeSmall },
+              { value: "standard", label: t.sizeStandard },
+              { value: "large", label: t.iconSizeLarge },
+              { value: "custom", label: t.iconSizeCustom },
+            ]}
+            onChange={(itemSize) => change({ launcher: { itemSize } })} />
+        </SubRow>
+        <SubRow open={config.launcher.design !== "windows" && config.launcher.itemSize === "custom"} label={t.customItemScale}>
+          <Slider label={t.customItemScale} min={60} max={180} unit="%" value={config.launcher.customItemScale ?? 100}
+            onChange={(customItemScale) => change({ launcher: { customItemScale } })} />
+        </SubRow>
+        <SubRow open={config.launcher.design !== "windows"} label={t.launcherColumns}>
+          <Stepper label={t.launcherColumns} min={1} max={3} value={config.launcher.columns ?? 1}
+            onChange={(columns) => change({ launcher: { columns } })} />
+        </SubRow>
+        <SubRow open={config.launcher.design !== "windows" && (config.launcher.columns ?? 1) > 1} label={t.columnsPinnedOnly}>
+          <Toggle label={t.columnsPinnedOnly} checked={config.launcher.columnsPinnedOnly ?? false}
+            onChange={(columnsPinnedOnly) => change({ launcher: { columnsPinnedOnly } })} />
+        </SubRow>
+        <SubRow open={config.launcher.design === "spotlight"} label={t.dashboardWidth}>
+          <Stepper label={t.dashboardWidth} min={1} max={3} value={config.launcher.dashboardWidth ?? 1}
+            onChange={(dashboardWidth) => change({ launcher: { dashboardWidth } })} />
+        </SubRow>
+        <Row label={t.showEmoji}>
+          <Toggle label={t.showEmoji} checked={config.launcher.showEmoji ?? true}
+            onChange={(showEmoji) => change({ launcher: { showEmoji } })} />
+        </Row>
+        <Row label={t.showReturnToWindows}>
+          <Toggle label={t.showReturnToWindows} checked={config.launcher.showReturnToWindows ?? true}
+            onChange={(showReturnToWindows) => change({ launcher: { showReturnToWindows } })} />
+        </Row>
+        <Row label={t.showCommands}>
+          <Toggle label={t.showCommands} checked={config.launcher.showCommands ?? true}
+            onChange={(showCommands) => change({ launcher: { showCommands } })} />
+        </Row>
+        <Row label={t.showProfile}>
+          <Toggle label={t.showProfile} checked={config.launcher.showProfile ?? true}
+            onChange={(showProfile) => change({ launcher: { showProfile } })} />
         </Row>
         <SubRow open={config.launcher.design === "spotlight"} label={t.showAppCategory}>
           <Toggle label={t.showAppCategory} checked={config.launcher.showAppCategory ?? true}

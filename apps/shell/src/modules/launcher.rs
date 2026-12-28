@@ -60,6 +60,7 @@ pub struct LauncherState {
     pub home: bool,
     /// Visible rows on the Windows-style home grid. Lists use the measured fit.
     grid_rows: Option<usize>,
+    list_columns: usize,
     /// What the home view shows below the pinned apps.
     pub view: View,
     /// The apps by category, the categories in display order, empty ones
@@ -305,13 +306,13 @@ impl LauncherState {
         self.follow_selection();
     }
 
-    fn dimensions(&self) -> (usize, usize) {
+    pub fn dimensions(&self) -> (usize, usize) {
         if self.in_gallery() {
             (gallery::COLUMNS, gallery::ROWS)
         } else if let Some(rows) = self.grid_rows {
             (GRID_COLUMNS, rows)
         } else {
-            (1, self.shown())
+            (self.list_columns.max(1), self.shown())
         }
     }
 
@@ -548,9 +549,9 @@ impl LauncherState {
         self.list_first = 0;
     }
 
-    /// Moves the selection on the home grid.
+    /// Move by the visible column count in grids, lists and the gallery.
     pub fn move_grid(&mut self, dx: i32, dy: i32) {
-        self.move_selection(dx + dy * GRID_COLUMNS as i32);
+        self.move_selection(dx + dy * self.dimensions().0 as i32);
     }
 
     /// Rebuilds the rows for the current query.
@@ -558,6 +559,13 @@ impl LauncherState {
         let prefix = config.launcher.action_prefix.as_str();
         let query = self.query.clone();
         self.home = query.trim().is_empty();
+        self.list_columns = if config.launcher.design.is_list()
+            && (self.home || !config.launcher.columns_pinned_only)
+        {
+            config.launcher.columns.clamp(1, 3) as usize
+        } else {
+            1
+        };
         self.grid_rows = (self.home && config.launcher.design == LauncherDesign::Windows)
             .then(|| home_grid_rows(config.launcher.show_categories));
         if self.home {
@@ -1117,6 +1125,7 @@ struct Metrics {
     gap: f32,
     strip: f32,
     row: f32,
+    item_scale: f32,
     header: f32,
 }
 
@@ -1169,6 +1178,7 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
             + pad
             + strip
     };
+    let mut item_scale = 1.;
     let row = if design.is_list() {
         let heading = if design == LauncherDesign::Spotlight {
             gap * 2.
@@ -1176,7 +1186,29 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
             8. * d + title
         };
         let available = bounds.map_or(height, |r| r.h) - pad * 2. - search - strip - heading;
-        (available / rows).max(32. * ui.t.density)
+        use norbanner_config::LauncherItemSize;
+        let standard = (available / rows).max(1.);
+        let space = if !launcher.home && design == LauncherDesign::Typebar {
+            available + title
+        } else {
+            available
+        };
+        let target = match ui.config.launcher.item_size {
+            LauncherItemSize::Small => standard * 0.8,
+            LauncherItemSize::Standard => standard,
+            LauncherItemSize::Large => standard * 1.25,
+            LauncherItemSize::Custom => {
+                standard * ui.config.launcher.custom_item_scale as f32 / 100.
+            }
+        };
+        let height = if ui.config.launcher.item_size == LauncherItemSize::Custom {
+            target.min(space)
+        } else {
+            space / (space / target).round().max(1.)
+        }
+        .max(1.);
+        item_scale = height / standard;
+        height
     } else {
         44. * d
     };
@@ -1193,6 +1225,7 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
         gap,
         strip,
         row,
+        item_scale,
         header,
     }
 }
@@ -1243,19 +1276,30 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         rect.h - m.pad - m.strip,
     );
     let wallpaper_gallery = launcher.in_gallery();
-    let search = Rect::new(inner.x, inner.y, inner.w - m.search - m.gap, m.search);
-    search_field(ui, search, launcher);
-    let commands = Rect::new(search.right() + m.gap, search.y, m.search, m.search);
-    let (background, ink) = button_colors(ui.pal, ui.config.launcher.highlight_commands);
-    ui.icon_button(
-        commands,
-        icons::TERMINAL,
-        m.search * 0.54,
-        1.0,
-        background,
-        ink,
-        Action::LauncherCommands,
+    let search = Rect::new(
+        inner.x,
+        inner.y,
+        if ui.config.launcher.show_commands {
+            inner.w - m.search - m.gap
+        } else {
+            inner.w
+        },
+        m.search,
     );
+    search_field(ui, search, launcher);
+    if ui.config.launcher.show_commands {
+        let commands = Rect::new(search.right() + m.gap, search.y, m.search, m.search);
+        let (background, ink) = button_colors(ui.pal, ui.config.launcher.highlight_commands);
+        ui.icon_button(
+            commands,
+            icons::TERMINAL,
+            m.search * 0.54,
+            1.0,
+            background,
+            ink,
+            Action::LauncherCommands,
+        );
+    }
     let body = if wallpaper_gallery {
         let top = search.bottom();
         Rect::new(inner.x, top, inner.w, inner.bottom() - m.pad - top)
@@ -1390,9 +1434,10 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherSta
     let side = (32. * d).min(rect.w / 13.);
     let gap = 2. * d;
     let settings = &ui.config.launcher;
-    let count =
-        1 + usize::from(ui.config.session.enabled) + usize::from(ui.config.dashboard.enabled);
-    let width = tools_width(side, gap, d) + count as f32 * (side + gap) + 8. * d;
+    let count = usize::from(settings.show_commands)
+        + usize::from(settings.show_profile && ui.config.session.enabled)
+        + usize::from(ui.config.dashboard.enabled) * settings.dashboard_width as usize;
+    let width = tools_width(ui.config, side, gap, d) + count as f32 * (side + gap) + 8. * d;
     let pill = Rect::new(
         rect.right() - width - 8. * d,
         cy - side / 2. - 4. * d,
@@ -1404,7 +1449,7 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherSta
     let mut x = pill.x + 4. * d;
     for (enabled, glyph, highlighted, action) in [
         (
-            ui.config.session.enabled,
+            ui.config.session.enabled && settings.show_profile,
             icons::ACCOUNT_CIRCLE,
             settings.highlight_profile,
             Action::ToggleSession,
@@ -1416,7 +1461,7 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherSta
             Action::ToggleDashboard,
         ),
         (
-            true,
+            settings.show_commands,
             icons::TERMINAL,
             settings.highlight_commands,
             Action::LauncherCommands,
@@ -1425,7 +1470,12 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherSta
         if !enabled {
             continue;
         }
-        let tile = Rect::new(x, cy - side / 2., side, side);
+        let span = if glyph == icons::APPS {
+            settings.dashboard_width
+        } else {
+            1
+        };
+        let tile = Rect::new(x, cy - side / 2., span as f32 * (side + gap) - gap, side);
         let (bg, ink) = button_colors(&pal, highlighted);
         ui.icon_button(tile, glyph, side * 0.6, 1., bg, ink, action);
         if glyph == icons::ACCOUNT_CIRCLE
@@ -1438,7 +1488,7 @@ fn spotlight_header(ui: &mut Ui, rect: Rect, m: &Metrics, launcher: &LauncherSta
                 side / 2.,
             );
         }
-        x += side + gap;
+        x = tile.right() + gap;
     }
     draw_tools(ui, x, cy, side, gap, m);
     let clock = ui.state.clock;
@@ -1916,22 +1966,30 @@ fn typebar_rows(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) 
         area
     };
     ui.p.clip(area);
-    let mut y = area.y;
-    let mut index = launcher.first.min(launcher.items.len());
-    while let Some(item) = launcher.items.get(index) {
-        if y + m.row > area.bottom() + 0.01 {
-            break;
-        }
+    let (columns, _) = launcher.dimensions();
+    let gap = m.gap * 0.6;
+    let width = (area.w + gap) / columns as f32 - gap;
+    let first = launcher
+        .first
+        .min(launcher.items.len().div_ceil(columns).saturating_sub(fit) * columns);
+    for (slot, item) in launcher
+        .items
+        .iter()
+        .skip(first)
+        .take(columns * fit)
+        .enumerate()
+    {
+        let index = first + slot;
+        let x = area.x + (slot % columns) as f32 * (width + gap);
+        let y = area.y + (slot / columns) as f32 * m.row;
         typebar_row(
             ui,
-            Rect::new(area.x, y, area.w, m.row).inset_xy(0.0, 1.0),
+            Rect::new(x, y, width, m.row).inset_xy(0., 1.),
             m,
             item,
             index,
             index == launcher.selected,
         );
-        y += m.row;
-        index += 1;
     }
     ui.p.unclip();
 }
@@ -1942,7 +2000,7 @@ fn typebar_row(ui: &mut Ui, row: Rect, m: &Metrics, item: &Item, index: usize, s
         return;
     };
     let palette = *ui.pal;
-    let button_side = (32.0 * m.d).min(row.h);
+    let button_side = (32.0 * m.d * m.item_scale).min(row.h).min(row.w * 0.21);
     let star_rect = Rect::new(
         row.right() - button_side,
         row.y + (row.h - button_side) / 2.0,
@@ -2026,7 +2084,7 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     ui.click(r, action);
     let list = ui.config.launcher.design.is_list();
     let side = if list {
-        (34.0 * m.d).min(r.h * 0.75)
+        (34.0 * m.d * m.item_scale).min(r.h * 0.75).min(r.w * 0.3)
     } else {
         28.0 * m.d
     };
@@ -2052,35 +2110,37 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
         let label = format!("{}{}", ui.config.launcher.action_prefix, item.tag);
         let style = TextStyle::new(t.font.small * 0.92).weight(600.0).mono();
         let (w, _) = ui.p.measure(&label, style);
-        let chip_h = 20.0 * m.d;
-        let chip = Rect::new(
-            right - w - 14.0 * m.d,
-            r.y + (r.h - chip_h) / 2.0,
-            w + 14.0 * m.d,
-            chip_h,
-        );
-        ui.p.rect(
-            chip,
-            chip_h / 2.0,
-            pal.on_surface
-                .with_alpha(if selected { 0.12 } else { 0.06 }),
-        );
-        ui.p.text(
-            &label,
-            chip,
-            style.center(),
-            if selected {
+        if w + side + 110. * m.d < r.w {
+            let chip_h = (20.0 * m.d).min(r.h);
+            let chip = Rect::new(
+                right - w - 14.0 * m.d,
+                r.y + (r.h - chip_h) / 2.0,
+                w + 14.0 * m.d,
+                chip_h,
+            );
+            ui.p.rect(
+                chip,
+                chip_h / 2.0,
                 pal.on_surface
-            } else {
-                pal.on_surface_variant
-            },
-        );
-        right = chip.x - 8.0 * m.d;
+                    .with_alpha(if selected { 0.12 } else { 0.06 }),
+            );
+            ui.p.text(
+                &label,
+                chip,
+                style.center(),
+                if selected {
+                    pal.on_surface
+                } else {
+                    pal.on_surface_variant
+                },
+            );
+            right = chip.x - 8.0 * m.d;
+        }
     }
     let tx = icon.right() + 12.0 * m.d;
     let tw = right - tx;
     let font = if list {
-        t.font.normal.min(r.h * 0.39)
+        (t.font.normal * m.item_scale).min(r.h * 0.39)
     } else {
         t.font.smaller
     };
@@ -2118,7 +2178,7 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
             subtitle,
             Rect::new(tx, top + half * 0.95, tw, half * 0.8),
             TextStyle::new(if list {
-                t.font.small.min(r.h * 0.29)
+                (t.font.small * m.item_scale).min(r.h * 0.29)
             } else {
                 t.font.small
             }),
@@ -2248,8 +2308,11 @@ fn tools() -> [(char, Action); TOOL_COUNT] {
     ]
 }
 
-fn tools_width(side: f32, gap: f32, d: f32) -> f32 {
-    TOOL_COUNT as f32 * (side + gap) - gap + 10. * d
+fn tools_width(config: &Config, side: f32, gap: f32, d: f32) -> f32 {
+    let count = TOOL_COUNT
+        - usize::from(!config.launcher.show_emoji)
+        - usize::from(!config.launcher.show_return_to_windows);
+    count as f32 * (side + gap) - gap + 10. * d
 }
 
 /// The account on the left; tools, files, settings and power on the right.
@@ -2260,23 +2323,54 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     let cy = rect.y + rect.h / 2.0;
     let avatar = Rect::new(rect.x, cy - side / 2.0, side, side);
     let gap = 4.0 * m.d;
-    let total = tools_width(side, gap, m.d);
+    let total = tools_width(ui.config, side, gap, m.d);
     let available = (rect.w - total - gap * 3.0).max(0.0);
-    let account_w = if ui.config.dashboard.enabled {
+    let profile = ui.config.launcher.show_profile;
+    let account_w = if profile && ui.config.dashboard.enabled {
         (available - gap * 2.0) / 2.0
     } else {
         available
     };
     let account = Rect::new(rect.x, avatar.y, account_w, side);
-    let (background, profile_ink) = button_colors(&pal, ui.config.launcher.highlight_profile);
-    if let Some(fill) = background {
-        ui.p.rect(account, side / 2.0, fill);
-    }
-    if ui.config.session.enabled {
-        ui.button(account, side / 2.0, profile_ink, Action::ToggleSession);
+    if profile {
+        let (background, profile_ink) = button_colors(&pal, ui.config.launcher.highlight_profile);
+        if let Some(fill) = background {
+            ui.p.rect(account, side / 2.0, fill);
+        }
+        if ui.config.session.enabled {
+            ui.button(account, side / 2.0, profile_ink, Action::ToggleSession);
+        }
+        if let Some(image) = &ui.state.avatar {
+            ui.p.image(state::image_key("avatar"), image, avatar, side / 2.0);
+        } else {
+            ui.p.rect(avatar, side / 2.0, pal.primary_container);
+            ui.p.icon(
+                icons::ACCOUNT_CIRCLE,
+                avatar.center().0,
+                cy,
+                side * 0.8,
+                1.0,
+                pal.on_primary_container,
+            );
+        }
+        ui.p.text(
+            &ui.state.user_name,
+            Rect::new(
+                avatar.right() + 10.0 * m.d,
+                rect.y,
+                (account.w - side - 16.0 * m.d).max(0.0),
+                rect.h,
+            ),
+            TextStyle::new(t.font.smaller).weight(600.0),
+            profile_ink,
+        );
     }
     if ui.config.dashboard.enabled {
-        let dashboard = account.offset(account.w + gap * 2.0, 0.0);
+        let dashboard = if profile {
+            account.offset(account.w + gap * 2.0, 0.0)
+        } else {
+            account
+        };
         let (background, ink) = button_colors(&pal, ui.config.launcher.highlight_dashboard);
         if let Some(fill) = background {
             ui.p.rect(dashboard, side / 2.0, fill);
@@ -2296,36 +2390,17 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
             ink,
         );
     }
-    if let Some(image) = &ui.state.avatar {
-        ui.p.image(state::image_key("avatar"), image, avatar, side / 2.0);
-    } else {
-        ui.p.rect(avatar, side / 2.0, pal.primary_container);
-        ui.p.icon(
-            icons::ACCOUNT_CIRCLE,
-            avatar.center().0,
-            cy,
-            side * 0.8,
-            1.0,
-            pal.on_primary_container,
-        );
-    }
-    ui.p.text(
-        &ui.state.user_name,
-        Rect::new(
-            avatar.right() + 10.0 * m.d,
-            rect.y,
-            (account.w - side - 16.0 * m.d).max(0.0),
-            rect.h,
-        ),
-        TextStyle::new(t.font.smaller).weight(600.0),
-        profile_ink,
-    );
     draw_tools(ui, rect.right() - total, cy, side, gap, m);
 }
 
 fn draw_tools(ui: &mut Ui, mut x: f32, cy: f32, side: f32, gap: f32, m: &Metrics) {
     let pal = *ui.pal;
     for (k, (glyph, action)) in tools().into_iter().enumerate() {
+        if (glyph == icons::MOOD && !ui.config.launcher.show_emoji)
+            || (glyph == icons::LOGOUT && !ui.config.launcher.show_return_to_windows)
+        {
+            continue;
+        }
         // A thin divider between the tools and the system buttons.
         if k == 3 {
             ui.p.rect(
@@ -2628,6 +2703,82 @@ mod tests {
     }
 
     #[test]
+    fn list_columns_follow_search_scope_and_scroll_in_complete_rows() {
+        let apps: Vec<_> = (0..35)
+            .map(|i| App {
+                id: format!("app-{i}"),
+                name: format!("App {i}"),
+                search: format!("app {i}"),
+            })
+            .collect();
+        let mut config = Config::default();
+        config.launcher.pins = apps.iter().map(|app| app.id.clone()).collect();
+        config.launcher.columns = 3;
+        for design in [LauncherDesign::Typebar, LauncherDesign::Spotlight] {
+            config.launcher.design = design;
+            config.launcher.columns_pinned_only = true;
+            let mut launcher = LauncherState {
+                usage_loaded: true,
+                ..Default::default()
+            };
+            launcher.fit.set(5);
+            launcher.refresh(&apps, &config);
+            assert_eq!(launcher.dimensions(), (3, 5));
+            launcher.page(1);
+            assert_eq!((launcher.selected, launcher.first), (15, 3));
+            launcher.scroll_pins(1.);
+            assert_eq!(launcher.first, 21);
+            launcher.type_text("app");
+            launcher.refresh(&apps, &config);
+            assert_eq!(launcher.dimensions(), (1, 5));
+            config.launcher.columns_pinned_only = false;
+            launcher.refresh(&apps, &config);
+            assert_eq!(launcher.dimensions(), (3, 5));
+            launcher.scroll(1);
+            assert_eq!(launcher.first, 3);
+        }
+    }
+
+    #[test]
+    fn list_presets_fill_the_available_height_on_home_and_search() {
+        use norbanner_config::LauncherItemSize::{Large, Small, Standard};
+        let state = state::SystemState::default();
+        let mut config = Config::default();
+        for design in [LauncherDesign::Typebar, LauncherDesign::Spotlight] {
+            config.launcher.design = design;
+            for home in [true, false] {
+                for scale in [0.72, 1.] {
+                    let t = crate::tokens::Tokens::with_density(&config, scale);
+                    let launcher = LauncherState {
+                        home,
+                        ..Default::default()
+                    };
+                    let mut previous = 0.;
+                    for preset in [Small, Standard, Large] {
+                        config.launcher.item_size = preset;
+                        let ctx = Ctx {
+                            t: &t,
+                            config: &config,
+                            state: &state,
+                        };
+                        let (w, h) = size(&ctx, &launcher);
+                        let m = metrics(&ctx, &launcher, Some(Rect::new(0., 0., w, h)));
+                        let heading = if design == LauncherDesign::Spotlight {
+                            2. * m.gap
+                        } else {
+                            8. * m.d + if home { m.title } else { 0. }
+                        };
+                        let rows = (h - 2. * m.pad - m.strip - m.search - heading) / m.row;
+                        assert!((rows - rows.round()).abs() < 0.001);
+                        assert!(m.row > previous);
+                        previous = m.row;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn list_launchers_keep_typebar_dimensions_and_fit_the_requested_pins() {
         let mut config = Config::default();
         let state = state::SystemState::default();
@@ -2644,7 +2795,10 @@ mod tests {
                     config: &config,
                     state: &state,
                 };
-                let launcher = LauncherState::default();
+                let launcher = LauncherState {
+                    home: true,
+                    ..Default::default()
+                };
                 let (w, h) = size(&ctx, &launcher);
                 assert_eq!(w, 640. * (t.bar_inner / 44.));
                 assert_eq!(h, (216. + 44. * rows) * (t.bar_inner / 44.));

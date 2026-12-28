@@ -176,6 +176,16 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     design: LauncherDesign;
     showGreeting?: boolean;
+    menuSize?: "small" | "standard";
+    itemSize?: "small" | "standard" | "large" | "custom";
+    customItemScale?: number;
+    columns?: number;
+    columnsPinnedOnly?: boolean;
+    dashboardWidth?: number;
+    showEmoji?: boolean;
+    showReturnToWindows?: boolean;
+    showCommands?: boolean;
+    showProfile?: boolean;
     showAppCategory?: boolean;
     greeting?: string;
     maxShown: number;

@@ -2019,15 +2019,10 @@ fn tray(ui: &mut Ui, rect: Rect) {
 }
 
 /// The bell of the notification centre, with how many notices are unread.
-fn bell(ui: &mut Ui, rect: Rect) {
+fn bell(ui: &mut Ui, rect: Rect, colour: Color) {
     let pal = *ui.pal;
     let side = rect.w.min(rect.h);
     let unread = ui.state.inbox.unread() + ui.state.notifications.unread();
-    let (colour, fill) = if unread > 0 {
-        (accents(ui).0, 1.0)
-    } else {
-        (pal.on_surface_variant, 0.0)
-    };
     ui.icon_button(
         rect,
         if ui.state.notifications.quiet() {
@@ -2036,7 +2031,7 @@ fn bell(ui: &mut Ui, rect: Rect) {
             icons::NOTIFICATIONS
         },
         ui.t.icon.small,
-        fill,
+        1.0,
         None,
         colour,
         Action::ToggleNotifications,
@@ -2583,7 +2578,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along, key
             }
             Status::Notifications => {
                 state.notifications = Some(cell);
-                bell(ui, cell);
+                bell(ui, cell, a);
             }
         }
         pos += len;

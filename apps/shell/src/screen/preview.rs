@@ -164,6 +164,9 @@ fn preview() -> Result<()> {
             "own-list-typebar",
             "own-list-wide-spotlight",
             "own-list-wide-typebar",
+            "own-list-compact-spotlight",
+            "own-list-compact-typebar",
+            "own-compact-grid",
             "own-launcher-live",
             "own-dashboard-live",
             "own-commands",
@@ -249,6 +252,16 @@ fn preview() -> Result<()> {
                     norbanner_config::LauncherDesign::Typebar
                 };
                 config.launcher.max_shown = 10;
+                if view.starts_with("own-list-compact-") {
+                    config.bar.thickness = 75.;
+                    config.launcher.menu_size = norbanner_config::LauncherSize::Small;
+                    config.launcher.columns = 3;
+                    config.launcher.dashboard_width = 3;
+                    config.launcher.show_commands = false;
+                    config.launcher.show_profile = false;
+                    config.launcher.show_emoji = false;
+                    config.launcher.show_return_to_windows = false;
+                }
                 let tonal = view.starts_with("own-list-tonal-");
                 if tonal {
                     config.launcher.icon_theme.enabled = true;
@@ -271,8 +284,14 @@ fn preview() -> Result<()> {
                         .collect();
                 }
             }
+            if view == "own-compact-grid" {
+                config.launcher.design = norbanner_config::LauncherDesign::Windows;
+                config.launcher.menu_size = norbanner_config::LauncherSize::Small;
+                config.launcher.show_commands = false;
+                config.launcher.show_profile = false;
+            }
             launcher.query = match view {
-                "own-list-search-spotlight" => "a".into(),
+                "own-list-search-spotlight" | "own-list-compact-typebar" => "a".into(),
                 "own-list-commands-spotlight" => config.launcher.action_prefix.clone(),
                 "own-commands" => ">".into(),
                 "own-gallery" => ">wallpaper ".into(),
@@ -362,7 +381,7 @@ fn preview() -> Result<()> {
                         .select(crate::modules::dashboard::Page::Media, 0.0, now);
                     screen.dashboard.set(true, 0.0, now);
                 }
-                "launcher" | "commands" | "gallery" | "beside" => {
+                "launcher" | "commands" | "gallery" | "beside" | "compact-grid" => {
                     screen.launcher.set(true, 0.0, now)
                 }
                 name if name.starts_with("list-") => screen.launcher.set(true, 0.0, now),
@@ -413,7 +432,11 @@ fn preview() -> Result<()> {
                         ) && hit.rect.h > 0.
                     })
                     .count();
-                assert_eq!(rows, launcher.items.len().min(10), "{view}");
+                let (columns, visible) = launcher.dimensions();
+                if launcher.home {
+                    assert_eq!(visible, 10, "{view}");
+                }
+                assert_eq!(rows, launcher.items.len().min(visible * columns), "{view}");
             }
             let image = screen.surface.pixels(&gpu)?;
             let name = format!("{view}-{}.bgra", if dark { "dark" } else { "light" });

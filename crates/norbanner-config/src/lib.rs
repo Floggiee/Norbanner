@@ -209,6 +209,24 @@ pub enum LauncherDesign {
     Spotlight,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LauncherSize {
+    Small,
+    #[default]
+    Standard,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LauncherItemSize {
+    Small,
+    #[default]
+    Standard,
+    Large,
+    Custom,
+}
+
 impl LauncherDesign {
     #[must_use]
     pub fn is_list(self) -> bool {
@@ -685,6 +703,16 @@ section!(
         icon_theme: IconTheme = IconTheme::default(),
         show_greeting: bool = true,
         show_app_category: bool = true,
+        menu_size: LauncherSize = LauncherSize::Standard,
+        item_size: LauncherItemSize = LauncherItemSize::Standard,
+        custom_item_scale: u32 = 100,
+        columns: u32 = 1,
+        columns_pinned_only: bool = false,
+        dashboard_width: u32 = 1,
+        show_profile: bool = true,
+        show_commands: bool = true,
+        show_emoji: bool = true,
+        show_return_to_windows: bool = true,
         greeting: String = String::new(),
         max_shown: u32 = 7,
         action_prefix: String = ">".into(),
@@ -1721,6 +1749,9 @@ impl Config {
                 ),
             }
         }
+        self.launcher.columns = self.launcher.columns.clamp(1, 3);
+        self.launcher.dashboard_width = self.launcher.dashboard_width.clamp(1, 3);
+        self.launcher.custom_item_scale = self.launcher.custom_item_scale.clamp(60, 180);
         self.launcher.max_shown = self.launcher.max_shown.clamp(3, 12);
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
