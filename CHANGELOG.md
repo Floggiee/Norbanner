@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.42]
+
+### English
+
+- **A mascot for your desktop**: a little shark girl who lives there as a widget. Right-click the desktop and choose *Add widget → Mascot*. She looks at the pointer, dozes off when left alone, and has 45 poses of her own.
+- **Play with her**: stroke her head, click her, or pick her up and take her somewhere else. Pet her too much and she gets annoyed.
+- **Feed her files**: drop a file, a folder or a picture on her and she eats it. It is kept on the dashboard's shelf, and the original stays where it was.
+- **She follows what goes on**: she listens, dances and sings while music plays, and notices low battery, rain, cold and the night.
+- **Her own menu**: right-click her to ask her to dance, sing, wave, take a walk or sleep, and to change her clothes, what she wears in her hair and her sticker edge.
+- Fixed: a faint line could be left around the widgets that move, with Windows' scale at 125%, 150% or 175%.
+
+### Español
+
+- **Una mascota para tu escritorio**: una pequeña chica tiburón que vive ahí como widget. Haz clic derecho en el escritorio y elige *Añadir widget → Mascota*. Mira el puntero, se duerme si nadie le hace caso y tiene 45 poses propias.
+- **Juega con ella**: acaríciale la cabeza, haz clic en ella o agárrala y llévala a otro sitio. Si la acaricias demasiado, se molesta.
+- **Dale archivos**: suelta sobre ella un archivo, una carpeta o una imagen y se lo come. Queda guardado en la estantería del panel, y el original se queda donde estaba.
+- **Sigue lo que pasa**: escucha, baila y canta cuando suena música, y nota la batería baja, la lluvia, el frío y la noche.
+- **Su propio menú**: haz clic derecho sobre ella para pedirle que baile, cante, salude, dé un paseo o se duerma, y para cambiarle la ropa, el accesorio del pelo y el borde de pegatina.
+- Arreglado: podía quedar una línea tenue alrededor de los widgets que se mueven, con la escala de Windows al 125 %, 150 % o 175 %.
+
 ## [0.2.41]
 
 ### English
