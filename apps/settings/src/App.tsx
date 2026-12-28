@@ -607,6 +607,7 @@ export function App() {
     { section: "desktop", label: t.hoverEffect, target: "desktop", keywords: "hover effect efecto pasar raton" },
     { section: "desktop", label: t.claudeQuota, hint: t.claudeQuotaHint, target: "claude-quota", keywords: "claude code limits quota status line limites cuota plan" },
     { section: "look", label: t.border, target: "border", keywords: "border frame marco borde ventana" },
+    { section: "look", label: t.borderShadow, target: "border", keywords: "border frame drop shadow size strength opacity sombra" },
     { section: "look", label: t.borderThickness, target: "border", keywords: "border thickness grosor marco" },
     { section: "look", label: t.borderRounding, target: "border", keywords: "border rounding redondeo marco" },
     { section: "look", label: t.borderSmoothing, target: "border", keywords: "border smoothing suavizado marco" },
@@ -858,6 +859,25 @@ export function App() {
           <Slider label={t.borderRounding} min={0} max={60} value={config.border.rounding}
             onChange={(rounding) => change({ border: { rounding } })} />
         </Row>
+        <Row label={t.borderShadow} stacked>
+          <Segmented label={t.borderShadow} value={config.border.shadow ?? "medium"}
+            options={[
+              { value: "off", label: t.borderShadowOff },
+              { value: "small", label: t.iconSizeSmall },
+              { value: "medium", label: t.iconSizeMedium },
+              { value: "large", label: t.iconSizeLarge },
+              { value: "custom", label: t.iconSizeCustom },
+            ]}
+            onChange={(shadow) => change({ border: { shadow } })} />
+        </Row>
+        <SubRow open={config.border.shadow === "custom"} label={t.borderShadowSize}>
+          <Slider label={t.borderShadowSize} unit="px" min={1} max={60} value={config.border.shadowSize ?? 14}
+            onChange={(shadowSize) => change({ border: { shadowSize } })} />
+        </SubRow>
+        <SubRow open={config.border.shadow === "custom"} label={t.borderShadowStrength}>
+          <Slider label={t.borderShadowStrength} unit="%" min={0} max={100} value={config.border.shadowStrength ?? 55}
+            onChange={(shadowStrength) => change({ border: { shadowStrength } })} />
+        </SubRow>
         <Row label={t.borderHighlight} hint={t.borderHighlightHint}>
           <Toggle label={t.borderHighlight} checked={config.border.highlight ?? true}
             onChange={(highlight) => change({ border: { highlight } })} />

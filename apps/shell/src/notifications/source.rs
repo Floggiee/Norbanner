@@ -130,6 +130,17 @@ fn read(path: &Path) -> Option<Vec<Row>> {
 fn parse(row: &Row, options: &XmlLoadSettings) -> windows::core::Result<Option<Notification>> {
     let doc = XmlDocument::new()?;
     doc.LoadXmlWithSettings(&HSTRING::from(&row.xml), options)?;
+    // Only the toast body was clicked. Ignore action buttons and reply fields.
+    let attribute = |name: &str| {
+        doc.SelectSingleNode(&HSTRING::from(format!("/toast/@{name}")))
+            .ok()?
+            .InnerText()
+            .ok()
+            .map(|value| value.to_string())
+    };
+    let activation = attribute("launch").and_then(|launch| {
+        super::Activation::new(&row.app, attribute("activationType").as_deref(), launch)
+    });
     let nodes = doc.SelectNodes(&HSTRING::from("/toast/visual/binding/text"))?;
     let mut text = nodes.into_iter().filter_map(|node| {
         let value = node.InnerText().ok()?.to_string();
@@ -157,6 +168,7 @@ fn parse(row: &Row, options: &XmlLoadSettings) -> windows::core::Result<Option<N
         .filter(|title| !title.is_empty())
         .map(|title| Notification {
             key: row.key,
+            activation,
             app: row.app.clone(),
             title,
             body: text.take(4).collect::<Vec<_>>().join("\n"),
@@ -227,7 +239,7 @@ mod tests {
             parse(&Row {
                 key: Key::default(),
                 app: "Example.App".into(),
-                xml: r#"<toast><visual><binding template="ToastGeneric">
+                xml: r#"<toast launch="page=7&amp;item=2"><visual><binding template="ToastGeneric">
                     <text>Tea &amp; coffee</text><text>First line</text><text>Second line</text>
                     </binding></visual><actions><action content="Reply" arguments="open"/></actions></toast>"#.into(),
             }, &options)
@@ -235,6 +247,10 @@ mod tests {
         // SAFETY: Balances the call above after all WinRT objects drop.
         unsafe { CoUninitialize() };
         let notification = result?.ok_or_else(|| anyhow::anyhow!("expected a toast"))?;
+        assert_eq!(
+            notification.activation,
+            super::super::Activation::new("Example.App", None, "page=7&item=2".into())
+        );
         assert_eq!(
             (notification.title.as_str(), notification.body.as_str()),
             ("Tea & coffee", "First line\nSecond line")

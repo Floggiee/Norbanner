@@ -89,7 +89,7 @@ pub(crate) fn edge_px(depth: f32, scale: f32) -> i32 {
 const NOTCH_DEPTH: f32 = 8.0;
 
 fn banner_strip_top(scene: &BlobScene, bottom: i32) -> i32 {
-    let reach = scene.shadow_size.max(scene.neon_reach * 5.5) + scene.outline_width + 1.0;
+    let reach = scene.card_shadow[0].max(scene.neon_reach * 5.5) + scene.outline_width + 1.0;
     scene.floating.iter().fold(bottom, |top, card| {
         top.min((card.rect.y - reach).floor() as i32)
     })
@@ -1756,13 +1756,15 @@ impl Screen {
                 now,
             )
         };
+        let (shadow_size, shadow_alpha) = config.border.shadow_style();
         let blob_scene = BlobScene {
             scene: physical,
             floating: banners.iter().map(|card| card.shape(s)).collect(),
             color: surface,
             shadow: palette.shadow,
-            shadow_size: 14.0 * s,
-            shadow_alpha: 0.55 * (1.0 - fs),
+            shadow_size: shadow_size * s,
+            shadow_alpha: shadow_alpha * (1.0 - fs),
+            card_shadow: [14.0 * s, 0.55 * (1.0 - fs)],
             // Frosted glass: the blurred wallpaper under the theme's surface.
             glass: if config.appearance.glass() {
                 state.backdrop.clone()
@@ -2563,7 +2565,7 @@ mod tests {
     #[test]
     fn notice_redraw_covers_its_slide_and_shadow_without_repainting_the_screen() {
         let mut scene = BlobScene {
-            shadow_size: 14.0,
+            card_shadow: [14.0, 0.55],
             outline_width: 1.5,
             ..Default::default()
         };

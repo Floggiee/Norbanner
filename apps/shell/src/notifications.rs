@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{actions::Action, icons, render::paint::TextStyle, state::SystemState, ui::Ui};
 
+mod activation;
+pub(crate) use activation::Activation;
 pub(crate) mod banners;
 mod native;
 mod panel;
@@ -40,6 +42,7 @@ pub(crate) struct Notification {
     app: String,
     title: String,
     body: String,
+    activation: Option<Activation>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -78,6 +81,7 @@ pub(crate) fn sample(when: u64) -> Notification {
         app: "Calendar".into(),
         title: "Design review".into(),
         body: "Starts in 10 minutes".into(),
+        activation: None,
     }
 }
 
@@ -219,7 +223,11 @@ impl Center {
         self.banners.retain(|banner| banner.entry.key != key);
     }
 
-    pub fn sender_id(&self, key: Key, apps: &[norbanner_shell::apps::App]) -> Option<String> {
+    pub fn click_target(
+        &self,
+        key: Key,
+        apps: &[norbanner_shell::apps::App],
+    ) -> Option<(String, Option<Activation>)> {
         // A popup can outlive its entry in the latest Windows snapshot.
         let entry = self
             .entries
@@ -227,7 +235,7 @@ impl Center {
             .chain(self.banners.iter().map(|b| &b.entry))
             .find(|entry| entry.key == key)?;
         let id = app_id(&entry.app, apps);
-        (!id.is_empty()).then(|| id.into_owned())
+        (!id.is_empty()).then(|| (id.into_owned(), entry.activation.clone()))
     }
 
     pub fn quiet(&self) -> bool {

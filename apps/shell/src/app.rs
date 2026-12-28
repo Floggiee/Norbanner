@@ -194,6 +194,7 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 
 /// Results from background workers.
 enum Work {
+    NotificationFallback(u32, String),
     Notifications(u64, Option<Vec<crate::notifications::Notification>>),
     Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
@@ -1489,6 +1490,7 @@ pub struct App {
     music_tick: Instant,
     notifications_watch: Option<Sender<()>>,
     notifications_generation: u64,
+    notification_click: u32,
 }
 
 impl App {
@@ -1685,6 +1687,7 @@ impl App {
             music_tick: Instant::now(),
             notifications_watch: None,
             notifications_generation: 0,
+            notification_click: 0,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -7713,6 +7716,11 @@ impl App {
             // These handlers already invalidate just the affected screens.
             redraw_all |= !matches!(work, Work::Corners(_) | Work::Brightness(..));
             match work {
+                Work::NotificationFallback(click, id) => {
+                    if self.notification_click == click && self.config.notifications.enabled {
+                        self.open_sender(id);
+                    }
+                }
                 Work::Theme(generation, source) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;

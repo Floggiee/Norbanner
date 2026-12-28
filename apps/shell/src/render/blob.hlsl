@@ -21,7 +21,7 @@ cbuffer Scene : register(b0)
     float4 liquidFrame;  // x: how much the theme's colour fills the frame (0-1), y: the frame blurs what is behind (0/1), z: a window fills the hole (0/1), w: the veil of a panel that shows live what is behind it (0: none does)
     float4 corners[4];   // the colour beside each corner of the hole, as it shows on the screen: straight rgb, a: known (0/1); top left, top right, bottom left, bottom right
     float4 blobs[24];    // x, y, w, h
-    float4 blobRadii[24];// radius in x
+    float4 blobRadii[24];// radius, card opacity, card shadow size and alpha
 };
 
 Texture2D wallpaper : register(t0);
@@ -358,7 +358,7 @@ float4 liquidGlass(float2 p, float d, int card)
     return float4(result.rgb * (1.0 - shade), result.a + shade * (1.0 - result.a));
 }
 
-float4 shadeSurface(float2 p, float d, int card)
+float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
 {
     float inside = saturate(0.5 - d);
     [branch]
@@ -368,8 +368,8 @@ float4 shadeSurface(float2 p, float d, int card)
         [branch]
         if (d < 0.5)
             pane = liquidGlass(p, d, card);
-        float away = saturate(d / max(params.z, 1.0));
-        float cast = params.w * (1.0 - away) * (1.0 - away) * step(0.0, d)
+        float away = saturate(d / max(dropShadow.x, 1.0));
+        float cast = dropShadow.y * (1.0 - away) * (1.0 - away) * step(0.0, d)
             * (1.0 - max(liquidHas.w, liquidFrame.y * (1.0 - drawn(p, d))) * (1.0 - liquidTint.w));
         float4 glassy = pane * inside + float4(shadowColor.rgb * cast, cast) * (1.0 - inside);
         if (neonColor.a > 0.0)
@@ -398,8 +398,8 @@ float4 shadeSurface(float2 p, float d, int card)
     // drawers stand out from dark windows and wallpapers.
     float ring = saturate(d + counts.y + 0.5) * outlineColor.a;
     surface = float4(outlineColor.rgb * ring, ring) + surface * (1.0 - ring);
-    float fall = saturate(d / max(params.z, 1.0));
-    float shadow = params.w * (1.0 - fall) * (1.0 - fall) * step(0.0, d);
+    float fall = saturate(d / max(dropShadow.x, 1.0));
+    float shadow = dropShadow.y * (1.0 - fall) * (1.0 - fall) * step(0.0, d);
     float4 result = surface * inside + float4(shadowColor.rgb * shadow, shadow) * (1.0 - inside);
     // The neon frame: a lit tube along the whole edge (the frame and every
     // bubble merged with it), its glow falling off into the windows' area.
@@ -419,7 +419,7 @@ float4 ps(VsOut i) : SV_Target
     float2 p = i.pos.xy;
     int count = (int)counts.x;
     int attached = (int)counts.w;
-    float4 frame = shadeSurface(p, field(p, -1), -1);
+    float4 frame = shadeSurface(p, field(p, -1), -1, params.zw);
     if (count == attached)
     {
         return frame;
@@ -439,6 +439,6 @@ float4 ps(VsOut i) : SV_Target
             closest = f;
         }
     }
-    float4 card = shadeSurface(p, nearest, closest) * blobRadii[closest].y;
+    float4 card = shadeSurface(p, nearest, closest, blobRadii[closest].zw) * blobRadii[closest].y;
     return card + frame * (1.0 - card.a);
 }

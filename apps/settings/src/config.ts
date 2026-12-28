@@ -103,6 +103,9 @@ export interface Config {
   };
   border: {
     thickness: number;
+    shadow?: "off" | "small" | "medium" | "large" | "custom";
+    shadowSize?: number;
+    shadowStrength?: number;
     rounding: number;
     smoothing: number;
     highlight?: boolean;

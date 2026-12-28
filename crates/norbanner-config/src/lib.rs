@@ -348,6 +348,10 @@ section!(
     /// The frame drawn around every screen.
     Border {
         thickness: f32 = 10.0,
+        /// Shadow of the frame and attached drawers. Custom values survive preset changes.
+        shadow: String = "medium".into(),
+        shadow_size: u32 = 14,
+        shadow_strength: u32 = 55,
         rounding: f32 = 25.0,
         /// How softly drawers melt into the frame.
         smoothing: f32 = 20.0,
@@ -357,6 +361,20 @@ section!(
         hover_notches: bool = false,
     }
 );
+
+impl Border {
+    /// Logical pixels and opacity before fullscreen fading.
+    #[must_use]
+    pub fn shadow_style(&self) -> (f32, f32) {
+        match self.shadow.as_str() {
+            "off" => (0.0, 0.0),
+            "small" => (7.0, 0.35),
+            "large" => (24.0, 0.70),
+            "custom" => (self.shadow_size as f32, self.shadow_strength as f32 / 100.0),
+            _ => (14.0, 0.55),
+        }
+    }
+}
 
 section!(Workspaces {
     shown: u32 = 3,
@@ -1635,6 +1653,14 @@ impl Config {
         b.thickness = b.thickness.clamp(0.0, 60.0);
         b.rounding = b.rounding.clamp(0.0, 80.0);
         b.smoothing = b.smoothing.clamp(0.0, 80.0);
+        if !matches!(
+            b.shadow.as_str(),
+            "off" | "small" | "medium" | "large" | "custom"
+        ) {
+            b.shadow = "medium".into();
+        }
+        b.shadow_size = b.shadow_size.clamp(1, 60);
+        b.shadow_strength = b.shadow_strength.min(100);
         let a = &mut self.appearance;
         a.anim_scale = a.anim_scale.clamp(0.0, 5.0);
         if parse_hex(&a.neon_color).is_none() {
@@ -2502,6 +2528,26 @@ mod tests {
         let config = config.sanitized();
         assert!(!config.bar.logo_covers());
         assert_eq!(config.bar.logo_rounding, 0.5);
+    }
+
+    #[test]
+    fn frame_shadow_presets_preserve_custom_settings() {
+        let mut config = Config::default();
+        assert_eq!(config.border.shadow_style(), (14.0, 0.55));
+        config.border.shadow_size = 75;
+        config.border.shadow_strength = 120;
+        for (preset, style) in [
+            ("small", (7.0, 0.35)),
+            ("large", (24.0, 0.70)),
+            ("off", (0.0, 0.0)),
+            ("custom", (60.0, 1.0)),
+            ("unknown", (14.0, 0.55)),
+        ] {
+            config.border.shadow = preset.into();
+            config = config.sanitized();
+            assert_eq!(config.border.shadow_style(), style);
+        }
+        assert_eq!(config.border.shadow, "medium");
     }
 
     #[test]

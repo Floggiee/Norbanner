@@ -50,6 +50,8 @@ pub struct BlobScene {
     pub shadow: Color,
     pub shadow_size: f32,
     pub shadow_alpha: f32,
+    /// Floating cards retain their own shadow radius and opacity.
+    pub card_shadow: [f32; 2],
     /// The blurred wallpaper to show through the surface (frosted glass),
     /// with its generation, and how much of `color` lies over it.
     pub glass: Option<(u32, Arc<IconImage>)>,
@@ -432,7 +434,12 @@ impl Pipeline {
         constants.counts[3] = count as f32;
         for blob in scene.floating.iter().take(MAX_BLOBS - count) {
             constants.blobs[count] = [blob.rect.x, blob.rect.y, blob.rect.w, blob.rect.h];
-            constants.radii[count] = [blob.radius, blob.opacity, 0.0, 0.0];
+            constants.radii[count] = [
+                blob.radius,
+                blob.opacity,
+                scene.card_shadow[0],
+                scene.card_shadow[1],
+            ];
             count += 1;
         }
         constants.counts[0] = count as f32;

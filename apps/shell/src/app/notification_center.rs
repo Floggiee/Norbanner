@@ -37,12 +37,38 @@ impl App {
     }
 
     fn open_notification(&mut self, key: notifications::Key) {
-        let sender = self.state.notifications.sender_id(key, &self.state.apps);
+        let sender = self.state.notifications.click_target(key, &self.state.apps);
         self.state.notifications.dismiss_banner(key);
-        let Some(id) = sender else {
+        self.notification_click = self.notification_click.wrapping_add(1);
+        let Some((id, activation)) = sender else {
             self.open_windows_notifications();
             return;
         };
+        if let Some(action) = activation {
+            let tx = self.work_tx.clone();
+            let control = self.control.0 as isize;
+            let click = self.notification_click;
+            let fallback = id.clone();
+            // The sender's COM server can take time to start.
+            if thread::Builder::new()
+                .name("toast-click".into())
+                .spawn(move || {
+                    if !action.invoke()
+                        && tx.send(Work::NotificationFallback(click, fallback)).is_ok()
+                    {
+                        wake(control);
+                    }
+                })
+                .is_ok()
+            {
+                self.close_drawers(Instant::now());
+                return;
+            }
+        }
+        self.open_sender(id);
+    }
+
+    pub(super) fn open_sender(&mut self, id: String) {
         // Only launch a known app or pin. Never execute a path or arguments
         // supplied by the toast. Resolve shortcuts only on an actual click.
         let pin = self

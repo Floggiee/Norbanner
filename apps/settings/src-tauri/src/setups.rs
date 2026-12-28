@@ -87,7 +87,17 @@ const LOOKS: &[(&str, &[&str])] = &[
             "transparency",
         ],
     ),
-    ("border", &["thickness", "rounding", "smoothing"]),
+    (
+        "border",
+        &[
+            "thickness",
+            "rounding",
+            "smoothing",
+            "shadow",
+            "shadowSize",
+            "shadowStrength",
+        ],
+    ),
     (
         "bar",
         &[
