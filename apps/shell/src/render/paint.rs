@@ -7,6 +7,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+use norbanner_config::IconTint;
 use norbanner_core::geom::Rect;
 use norbanner_shell::icons::IconImage;
 use norbanner_theme::Color;
@@ -458,6 +459,70 @@ fn tonal_pixels(pixels: &[u8], accent: [u8; 3], strength: u8) -> Vec<u8> {
         }
     }
     result
+}
+
+/// Stellaria's sRGB SVG filter: desaturate, blend the primary color over
+/// the gray image in Color mode, then mask by the original alpha.
+fn color_blend_pixels(pixels: &[u8], accent: [u8; 3], strength: u8) -> Vec<u8> {
+    let accent = accent.map(|v| f32::from(v) / 255.);
+    // The blend-mode Lum weights differ from SVG's desaturation matrix.
+    let lum = 0.11 * accent[0] + 0.59 * accent[1] + 0.30 * accent[2];
+    let chroma = accent.map(|v| v - lum);
+    let low = chroma.into_iter().fold(0_f32, f32::min);
+    let high = chroma.into_iter().fold(0_f32, f32::max);
+    let mix = f32::from(strength.min(100)) / 100.;
+    let mut result = pixels.to_vec();
+    for pixel in result.chunks_exact_mut(4) {
+        let alpha = f32::from(pixel[3]);
+        if alpha == 0. {
+            continue;
+        }
+        let gray = (0.072 * f32::from(pixel[0])
+            + 0.715 * f32::from(pixel[1])
+            + 0.213 * f32::from(pixel[2]))
+        .min(alpha);
+        // SetLum and ClipColor in premultiplied BGRA. Reduce all three
+        // offsets together so clipping preserves hue and luminosity.
+        let scale = if gray + low * alpha < 0. {
+            gray / -low
+        } else if gray + high * alpha > alpha {
+            (alpha - gray) / high
+        } else {
+            alpha
+        };
+        let coverage = alpha / 255.;
+        for i in 0..3 {
+            let blended = gray + chroma[i] * scale;
+            let tinted = blended * coverage + accent[i] * alpha * (1. - coverage);
+            let original = f32::from(pixel[i]);
+            pixel[i] = (original + mix * (tinted - original)).round() as u8;
+        }
+    }
+    result
+}
+
+#[test]
+fn color_blend_preserves_shading_and_masks_the_flood_at_edges() {
+    let src = [
+        0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255, 0, 0, 0, 128, 0, 0, 0, 0,
+    ];
+    let red = [0, 0, 255];
+    let full = color_blend_pixels(&src, red, 100);
+    assert_eq!(
+        full,
+        [
+            0, 0, 0, 255, 74, 74, 255, 255, 255, 255, 255, 255, 0, 0, 64, 128, 0, 0, 0, 0
+        ]
+    );
+    assert_eq!(color_blend_pixels(&src, red, 0), src);
+    assert_eq!(
+        &color_blend_pixels(&src, red, 50)[4..8],
+        &[101, 101, 192, 255]
+    );
+    assert_eq!(
+        color_blend_pixels(&[0, 0, 255, 255], [120; 3], 100),
+        [54, 54, 54, 255]
+    );
 }
 
 #[test]
@@ -1203,7 +1268,7 @@ impl<'a> Painter<'a> {
         &self,
         key: u64,
         image: &IconImage,
-        tone: Option<([u8; 3], u8)>,
+        tone: Option<([u8; 3], u8, IconTint)>,
     ) -> Option<ID2D1Bitmap1> {
         let key = tone.map_or(key, |tone| hashed(("tonal_icon", key, tone)));
         with_cache(|cache| {
@@ -1213,7 +1278,10 @@ impl<'a> Painter<'a> {
             if image.width == 0 || image.height == 0 {
                 return None;
             }
-            let mapped = tone.map(|(accent, strength)| tonal_pixels(&image.bgra, accent, strength));
+            let mapped = tone.map(|(accent, strength, tint)| match tint {
+                IconTint::Tonal => tonal_pixels(&image.bgra, accent, strength),
+                IconTint::ColorBlend => color_blend_pixels(&image.bgra, accent, strength),
+            });
             let pixels = mapped.as_deref().unwrap_or(&image.bgra);
             // SAFETY: Both forms hold width*height*4 premultiplied bytes.
             let bitmap = unsafe {
@@ -1456,12 +1524,13 @@ impl<'a> Painter<'a> {
         key: u64,
         image: &IconImage,
         rect: Rect,
-        tone: Option<(Color, u8)>,
+        tone: Option<(Color, u8, IconTint)>,
     ) {
-        let tone = tone.map(|(accent, strength)| {
+        let tone = tone.map(|(accent, strength, tint)| {
             (
                 [accent.b, accent.g, accent.r].map(|v| (v * 255.).round() as u8),
                 strength,
+                tint,
             )
         });
         let Some(bitmap) = self.bitmap_with_tone(key, image, tone) else {

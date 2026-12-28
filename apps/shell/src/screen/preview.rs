@@ -158,6 +158,7 @@ fn preview() -> Result<()> {
             "own-launcher",
             "own-list-spotlight",
             "own-list-tonal-spotlight",
+            "own-list-blend-spotlight",
             "own-list-tonal-half-spotlight",
             "own-list-search-spotlight",
             "own-list-commands-spotlight",
@@ -262,8 +263,14 @@ fn preview() -> Result<()> {
                     config.launcher.show_emoji = false;
                     config.launcher.show_return_to_windows = false;
                 }
-                let tonal = view.starts_with("own-list-tonal-");
-                if tonal {
+                let tinted =
+                    view.starts_with("own-list-tonal-") || view.starts_with("own-list-blend-");
+                if tinted {
+                    config.launcher.icon_theme.tint = if view.contains("-blend-") {
+                        norbanner_config::IconTint::ColorBlend
+                    } else {
+                        norbanner_config::IconTint::Tonal
+                    };
                     config.launcher.icon_theme.enabled = true;
                     config.launcher.icon_theme.strength =
                         if view.contains("-half-") { 50 } else { 100 };
@@ -275,7 +282,7 @@ fn preview() -> Result<()> {
                     config.launcher.show_greeting = false;
                     config.launcher.show_app_category = false;
                 }
-                if !tonal || config.launcher.pins.is_empty() {
+                if !tinted || config.launcher.pins.is_empty() {
                     config.launcher.pins = state
                         .apps
                         .iter()

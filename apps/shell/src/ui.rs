@@ -201,8 +201,11 @@ impl Ui<'_, '_> {
     ) -> bool {
         let icons = &self.state.icons;
         let artwork = theme.override_for(id);
-        let tone = (theme.enabled && theme.strength > 0 && artwork.is_none())
-            .then_some((self.pal.primary, theme.strength));
+        let tone = (theme.enabled && theme.strength > 0 && artwork.is_none()).then_some((
+            self.pal.primary,
+            theme.strength,
+            theme.tint,
+        ));
         let custom = artwork
             .filter(|path| !path.is_empty())
             .and_then(|path| icons.artwork(path));

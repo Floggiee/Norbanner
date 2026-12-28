@@ -23,6 +23,7 @@ export interface Entry { id: string; enabled: boolean }
 export interface BarPin { id: string; name: string }
 export interface IconTheme {
   enabled: boolean;
+  tint?: "tonal" | "colorBlend";
   strength: number;
   overrides: { id: string; artwork: string }[];
 }

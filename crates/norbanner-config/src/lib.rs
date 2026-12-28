@@ -486,9 +486,18 @@ impl BarMonitors {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IconTint {
+    #[default]
+    Tonal,
+    ColorBlend,
+}
+
 section!(IconTheme {
     enabled: bool = false,
-    /// Percentage of the three-tone mapping blended into the original.
+    tint: IconTint = IconTint::Tonal,
+    /// Percentage of the tinted pixels blended into the original.
     strength: u8 = 100,
     overrides: Vec<IconOverride> = Vec::new(),
 });
@@ -2395,6 +2404,7 @@ mod tests {
         )?;
         let config = config.sanitized();
         let bar = &config.bar.icon_theme;
+        assert_eq!(bar.tint, IconTint::Tonal);
         assert_eq!(bar.strength, 100);
         assert_eq!(bar.override_for("d:/games/one/launcher.exe"), Some(""));
         assert_eq!(
@@ -2405,6 +2415,10 @@ mod tests {
         assert!(!config.launcher.icon_theme.enabled);
         let mut saved: IconTheme = serde_json::from_value(serde_json::to_value(bar)?)?;
         assert_eq!(&saved, bar);
+        saved.tint = IconTint::ColorBlend;
+        let json = serde_json::to_value(&saved)?;
+        assert_eq!(json["tint"], "colorBlend");
+        assert_eq!(serde_json::from_value::<IconTheme>(json)?, saved);
         saved.enabled = false;
         assert_eq!(saved.override_for("D:/Games/Two/Launcher.exe"), None);
         Ok(())

@@ -55,6 +55,13 @@ export function IconThemeControls({ t, pins, label, theme, onChange }: Props) {
     <Row label={t.enabled} hint={t.iconThemeHint}>
       <Toggle label={label} checked={theme.enabled} onChange={enabled => onChange({ enabled })} />
     </Row>
+    <SubRow open={theme.enabled} label={t.iconTint}>
+      <Segmented label={t.iconTint} value={theme.tint ?? "tonal"} onChange={tint => onChange({ tint })}
+        options={[
+          { value: "tonal", label: t.iconTonal },
+          { value: "colorBlend", label: t.iconColorBlend },
+        ]} />
+    </SubRow>
     <SubRow open={theme.enabled} label={t.iconStrength}>
       <Slider label={t.iconStrength} unit="%" min={0} max={100} value={theme.strength}
         onChange={strength => onChange({ strength })} />
