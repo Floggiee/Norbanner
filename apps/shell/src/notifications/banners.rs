@@ -255,7 +255,7 @@ pub(crate) fn draw(ui: &mut Ui, cards: &[Card<'_>]) {
                     rect.inset(t.padding.extra_small),
                     card.radius,
                     pal.on_surface,
-                    Action::ToggleNotifications,
+                    Action::OpenNotification(entry.key),
                 );
                 card_contents(ui, rect, entry);
                 close_button(ui, rect, Action::DismissBanner(entry.key));

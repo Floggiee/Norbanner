@@ -243,9 +243,19 @@ fn row(ui: &mut Ui, at: Rect, item: Item, now: u64) {
     if fresh {
         ui.p.rect(at, radius, ink.with_alpha(0.1));
     }
-    if matches!(item, Item::Local(entry) if entry.kind == Kind::Update) && ui.state.update.is_some()
-    {
-        ui.button(at, radius, pal.on_surface, Action::InstallUpdate);
+    match item {
+        Item::Windows(entry) => {
+            ui.button(
+                at,
+                radius,
+                pal.on_surface,
+                Action::OpenNotification(entry.key),
+            );
+        }
+        Item::Local(entry) if entry.kind == Kind::Update && ui.state.update.is_some() => {
+            ui.button(at, radius, pal.on_surface, Action::InstallUpdate);
+        }
+        Item::Local(_) => {}
     }
     let pad = t.spacing.medium;
     let dot = t.font.normal * 2.3;

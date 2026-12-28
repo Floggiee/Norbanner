@@ -3,8 +3,75 @@ use crate::{
     modules::dashboard::{self, Page},
     notifications::{self, Notification, View},
 };
+use norbanner_shell::pins::Pin;
+
+fn sender_window(state: &SystemState, id: &str, pin: Option<&Pin>) -> Option<isize> {
+    state
+        .desktop_apps
+        .iter()
+        .enumerate()
+        .flat_map(|(desktop, apps)| {
+            apps.iter().filter_map(move |app| {
+                let exact = app.app_id.eq_ignore_ascii_case(id);
+                if !exact && !pin.is_some_and(|p| p.owns(&app.app_id)) {
+                    return None;
+                }
+                let hwnd = app.windows.first().copied()?;
+                Some((exact, desktop == state.desktops.current, hwnd))
+            })
+        })
+        .max_by_key(|&(exact, here, _)| (exact, here))
+        .map(|(_, _, hwnd)| hwnd)
+}
 
 impl App {
+    fn open_windows_notifications(&mut self) {
+        if let Some(i) = self.pointer_screen()
+            && self.screens[i].dashboard.wanted
+            && self.screens[i].dash_state.page == Page::Notifications
+        {
+            self.toggle_dashboard();
+        }
+        self.close_keyboard_drawers();
+        shell_launcher::open_notifications();
+    }
+
+    fn open_notification(&mut self, key: notifications::Key) {
+        let sender = self.state.notifications.sender_id(key, &self.state.apps);
+        self.state.notifications.dismiss_banner(key);
+        let Some(id) = sender else {
+            self.open_windows_notifications();
+            return;
+        };
+        // Only launch a known app or pin. Never execute a path or arguments
+        // supplied by the toast. Resolve shortcuts only on an actual click.
+        let pin = self
+            .pins
+            .iter()
+            .find(|pin| pin.owns(&id))
+            .cloned()
+            .or_else(|| {
+                self.state
+                    .apps
+                    .iter()
+                    .find(|app| app.id.eq_ignore_ascii_case(&id))
+                    .map(|app| Pin::new(&app.id))
+            });
+        let window = sender_window(&self.state, &id, pin.as_ref()).or_else(|| {
+            self.refresh_desktop_apps();
+            sender_window(&self.state, &id, pin.as_ref())
+        });
+        if let Some(hwnd) = window {
+            self.close_drawers(Instant::now());
+            self.perform(Action::FocusWindow(hwnd));
+        } else if let Some(pin) = pin {
+            self.close_drawers(Instant::now());
+            shell_launcher::open_detached(&pin.id);
+        } else {
+            self.open_windows_notifications();
+        }
+    }
+
     pub(super) fn configure_notifications(&mut self) {
         hotkeys::set_notifications_key(self.config.notifications.enabled);
         if self.config.notifications.enabled == self.notifications_watch.is_some() {
@@ -83,6 +150,7 @@ impl App {
         }
         match action {
             Action::NotificationPanel => return,
+            Action::OpenNotification(key) => self.open_notification(key),
             Action::ToggleNotificationQuiet => self.state.notifications.toggle_quiet(),
             Action::ClearNotifications => {
                 self.state.notifications.clear();
@@ -125,18 +193,30 @@ impl App {
                 };
                 *offset = notifications::scroll(&self.state, *offset, step, rows);
             }
-            Action::OpenWindowsNotifications => {
-                if let Some(i) = self.pointer_screen()
-                    && self.screens[i].dashboard.wanted
-                    && self.screens[i].dash_state.page == Page::Notifications
-                {
-                    self.toggle_dashboard();
-                }
-                self.close_keyboard_drawers();
-                shell_launcher::open_notifications();
-            }
+            Action::OpenWindowsNotifications => self.open_windows_notifications(),
             _ => return,
         }
         self.mark_all_dirty();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sender_prefers_local_windows_and_can_follow_an_app_to_another_desktop() {
+        let app = |id: &str, hwnd| DesktopApp {
+            app_id: id.into(),
+            windows: vec![hwnd],
+            ..Default::default()
+        };
+        let mut state = SystemState::default();
+        let id = r"shell:AppsFolder\Example!App";
+        state.desktop_apps = vec![vec![app("unrelated", 1), app(id, 2)], vec![app(id, 3)]];
+        assert_eq!(sender_window(&state, &id.to_lowercase(), None), Some(2));
+        state.desktop_apps[0].pop();
+        assert_eq!(sender_window(&state, id, None), Some(3));
+        assert_eq!(sender_window(&state, "Example", None), None);
     }
 }

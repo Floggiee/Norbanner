@@ -5431,6 +5431,7 @@ impl App {
             Action::NotificationPanel
             | Action::ToggleNotificationQuiet
             | Action::ScrollNotifications(_, _)
+            | Action::OpenNotification(_)
             | Action::DismissNotification(_)
             | Action::DismissBanner(_)
             | Action::InboxRemove(_)

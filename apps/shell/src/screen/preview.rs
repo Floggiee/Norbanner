@@ -2090,20 +2090,21 @@ fn notification_centre() -> Result<()> {
         ("empty", "float", Side::Bottom, true),
         ("many", "glass", Side::Right, true),
         ("unread", "islands", Side::Bottom, true),
+        ("popup", "frame", Side::Left, true),
     ] {
         let mut state = SystemState {
             clock: Clock::now(),
             ..Default::default()
         };
+        let popup = name == "popup";
+        let notification = crate::notifications::sample(if popup { now() } else { now() - 30 });
+        let key = notification.key;
+        state.notifications.receive(Some(Vec::new()), None, false);
         if name != "empty" {
             few(&mut state.inbox);
-            state.notifications.receive(
-                Some(vec![crate::notifications::sample(now() - 30)]),
-                None,
-                false,
-            );
-        } else {
-            state.notifications.receive(Some(Vec::new()), None, false);
+            state
+                .notifications
+                .receive(Some(vec![notification]), popup.then_some(1), false);
         }
         if name == "many" {
             for n in 0..9 {
@@ -2112,7 +2113,7 @@ fn notification_centre() -> Result<()> {
                     .push(Kind::Info, &format!("Aviso {n}"), "", now());
             }
         }
-        let open = name != "unread";
+        let open = !popup && name != "unread";
         if open {
             state.view_notifications();
         }
@@ -2150,6 +2151,23 @@ fn notification_centre() -> Result<()> {
             )),
             "{name}"
         );
+        if matches!(name, "frame-left" | "popup") {
+            use crate::{actions::Action, ui::HitKind};
+            let dismiss = if popup {
+                Action::DismissBanner(key)
+            } else {
+                Action::DismissNotification(key)
+            };
+            for action in [Action::OpenNotification(key), dismiss] {
+                let expected = HitKind::Click(action);
+                let target = screen.hits.iter().find(|hit| hit.kind == expected);
+                assert_eq!(
+                    target.and_then(|hit| click(hit.rect.center())),
+                    Some(expected),
+                    "{name}"
+                );
+            }
+        }
         let image = screen.surface.pixels(&gpu)?;
         std::fs::write(folder.join(format!("bar-inbox-{name}.bgra")), &image.bgra)?;
     }

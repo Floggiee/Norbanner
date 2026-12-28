@@ -219,6 +219,17 @@ impl Center {
         self.banners.retain(|banner| banner.entry.key != key);
     }
 
+    pub fn sender_id(&self, key: Key, apps: &[norbanner_shell::apps::App]) -> Option<String> {
+        // A popup can outlive its entry in the latest Windows snapshot.
+        let entry = self
+            .entries
+            .iter()
+            .chain(self.banners.iter().map(|b| &b.entry))
+            .find(|entry| entry.key == key)?;
+        let id = app_id(&entry.app, apps);
+        (!id.is_empty()).then(|| id.into_owned())
+    }
+
     pub fn quiet(&self) -> bool {
         self.preferences.quiet
     }

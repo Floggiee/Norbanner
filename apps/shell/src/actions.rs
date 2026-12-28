@@ -22,6 +22,7 @@ pub enum Action {
     NotificationPanel,
     ToggleNotificationQuiet,
     ScrollNotifications(crate::notifications::View, i32),
+    OpenNotification(crate::notifications::Key),
     DismissNotification(crate::notifications::Key),
     DismissBanner(crate::notifications::Key),
     ClearNotifications,
