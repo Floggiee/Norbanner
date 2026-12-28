@@ -14,6 +14,7 @@ pub enum Kind {
     /// Nothing is wrong, but the user should know.
     Info,
     Failed,
+    LowBattery,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,7 +30,7 @@ impl Notice {
     /// How long it stays: long enough to be read.
     pub fn shown(&self) -> Duration {
         match (self.kind, self.body.is_empty()) {
-            (Kind::Failed, _) => Duration::from_millis(7000),
+            (Kind::Failed | Kind::LowBattery, _) => Duration::from_millis(7000),
             (_, false) => Duration::from_millis(5000),
             _ => Duration::from_millis(2800),
         }
@@ -59,6 +60,7 @@ pub fn draw(ui: &mut Ui, area: Rect, lift: f32, now: Instant) {
         Kind::Done => (icons::CHECK, pal.primary),
         Kind::Info => (icons::WALLPAPER, pal.tertiary),
         Kind::Failed => (icons::ERROR, pal.error),
+        Kind::LowBattery => (icons::BATTERY_ALERT, pal.error),
     };
     let title_style = TextStyle::new(t.font.normal).weight(650.0);
     let body_style = TextStyle::new(t.font.small).wrap();

@@ -35,6 +35,13 @@ Caelestia's design, not its code.
   to remove it when space runs out or **Reserve space** to prioritize the name.
   Choose a custom logo to adjust its size and corner rounding. At full rounding,
   the launcher crops the image to a circle.
+  Choose **Islands**, **Glass**, **Floating** or **Dock** under **Settings →
+  Bar → Bar style** to hide the frame. To keep the continuous bar without
+  the screen border, choose **With frame** and set the border thickness to 0px.
+- **Notification centre** combines Windows notifications with Norbanner alerts
+  for the battery, charger, timer, updates and errors. Enable it in Settings
+  under Panels, then use the bell, dashboard or Win+N to open it. Clearing
+  the list leaves your Windows notification history intact.
 - **Dashboard** (hover the top edge): everything in one view — you and your
   uptime, the weather now (its summary opens the full forecast with a click),
   a large clock, the month, CPU/memory/disk meters, what is playing with

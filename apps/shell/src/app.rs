@@ -156,6 +156,10 @@ const TIMER_LANGUAGE: usize = 42;
 const TIMER_START: usize = 43;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
+/// A bar that hides may have to go: the pointer left it a moment ago.
+const TIMER_BAR: usize = 70;
+/// How long a bar that hides waits for the pointer to come back.
+const BAR_LEFT: Duration = Duration::from_millis(350);
 /// The visualizer's eye is about to blink.
 pub(crate) const TIMER_BLINK: usize = 45;
 /// Start reaches the front a little before Windows says it is open.
@@ -677,13 +681,15 @@ fn start_menu_open() -> bool {
     }
 }
 
-fn click_outside(
+/// Whether a click is away from an open panel, and not on the button that
+/// closes it by itself (`own`).
+fn clicked_outside(
     content: norbanner_core::geom::Rect,
     point: (f32, f32),
     action: Option<&Action>,
-    toggle: &Action,
+    own: &Action,
 ) -> bool {
-    !content.contains(point.0, point.1) && action != Some(toggle)
+    !content.contains(point.0, point.1) && action != Some(own)
 }
 
 /// Menu ids from here on put an app in an app folder (or take it out).
@@ -1078,6 +1084,13 @@ fn status_target(
         return None;
     }
     over.or(previous.filter(|_| reached))
+}
+
+/// How near its edge the pointer brings out a bar that hides, with a frame
+/// `frame` deep. Another monitor past the edge does not stop the pointer
+/// there, so it needs more room to be seen on its way.
+fn hidden_bar_reach(frame: f32, shared: bool) -> f32 {
+    frame.max(if shared { 14.0 } else { 6.0 })
 }
 
 /// Whether the pointer is on `bubble` (hanging off `edge`) or on the way
@@ -1567,6 +1580,7 @@ impl App {
             desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
+                inbox: crate::inbox::Inbox::load(crate::inbox::path()),
                 ..Default::default()
             },
             launcher: LauncherState::default(),
@@ -2152,6 +2166,7 @@ impl App {
             screen.right_shared = rects.iter().any(|o| o.left == r.right && overlaps_v(o));
             screen.left_shared = rects.iter().any(|o| o.right == r.left && overlaps_v(o));
             screen.top_shared = rects.iter().any(|o| o.bottom == r.top && overlaps_h(o));
+            screen.bottom_shared = rects.iter().any(|o| o.top == r.bottom && overlaps_h(o));
         }
         self.state.monitors = numbered(self.screens.iter().map(|s| s.monitor));
         self.apply_bar_monitors();
@@ -2250,7 +2265,7 @@ impl App {
     /// releases them when `general.reserveSpace` is off.
     fn reserve_space_with(&mut self, force: bool) {
         let enabled = self.config.general.reserve_space;
-        let border = self.config.border.thickness;
+        let border = self.config.frame_depth();
         for screen in &mut self.screens {
             let bar = if screen.show_bar && self.config.bar.persistent {
                 bar::width_for(&self.config, screen.scale)
@@ -2258,6 +2273,11 @@ impl App {
                 border
             };
             let s = screen.scale;
+            // A bar that hides keeps at least a line of its edge: a maximized
+            // window over all of the screen passes for a full-screen app, and
+            // the bar would never come out over it.
+            let hides = screen.show_bar && !self.config.bar.persistent;
+            let bar = if hides { bar.max(1.0 / s) } else { bar };
             let px = |v: f32| screen::edge_px(v, s);
             let reserve = enabled.then(|| Reserve {
                 left: px(match self.config.bar.side {
@@ -2739,7 +2759,7 @@ impl App {
         let holes: Vec<(isize, [i32; 4])> = self
             .screens
             .iter()
-            .filter(|s| s.filled && s.scene.inner.w > 0.0)
+            .filter(|s| s.filled && s.scene.inner.w > 0.0 && !self.config.bar.frameless())
             .map(|s| {
                 let hole = s.scene.inner.scale(s.scale);
                 let (x, y) = (s.rect.left as f32, s.rect.top as f32);
@@ -4476,7 +4496,7 @@ impl App {
                 screen.dashboard.set(false, scale, now);
                 screen.dashboard_pinned = false;
                 screen.notification_offset = 0;
-                self.state.notifications.viewed();
+                self.state.view_notifications();
             }
         }
         self.pin_status(i, panel);
@@ -4767,6 +4787,20 @@ impl App {
         }
     }
 
+    /// Keeps what the user was told, for the notification centre.
+    fn remember(&mut self, kind: crate::inbox::Kind, title: &str, body: &str) {
+        if !self.config.notifications.enabled {
+            return;
+        }
+        let now = crate::inbox::now();
+        self.state.inbox.push(kind, title, body, now);
+        // Already in front of the user.
+        if self.viewing_notifications() {
+            self.state.inbox.see();
+        }
+        self.mark_all_dirty();
+    }
+
     /// Runs `job` (a Bluetooth change), then a quick look at the paired
     /// devices, and with `search` a search nearby; off the UI thread.
     fn bluetooth_work(
@@ -4972,8 +5006,14 @@ impl App {
         if let Some(timer) = self.state.timer {
             if now >= timer.ends {
                 self.state.timer = None;
-                self.state.timer_done = Some((now, timer.total.as_secs().div_ceil(60)));
+                let minutes = timer.total.as_secs().div_ceil(60);
+                self.state.timer_done = Some((now, minutes));
                 norbanner_shell::sound::alarm();
+                self.remember(
+                    crate::inbox::Kind::Timer,
+                    strings::word("timer_done"),
+                    &format!("{minutes} min"),
+                );
                 self.mark_all_dirty();
             }
             for screen in &mut self.screens {
@@ -5033,7 +5073,7 @@ impl App {
                 crate::modules::dashboard::Page::Dashboard => {
                     self.state.usage = self.sampler.sample()
                 }
-                crate::modules::dashboard::Page::Notifications => self.state.notifications.viewed(),
+                crate::modules::dashboard::Page::Notifications => self.state.view_notifications(),
                 _ => {}
             }
             // Keep the launcher's focus until the dashboard closes. Giving
@@ -5179,6 +5219,11 @@ impl App {
             self.update_check
                 .save(&update_check_path(&self.config_path));
             if pending == current {
+                self.remember(
+                    crate::inbox::Kind::Update,
+                    &format!("Norbanner {pending}"),
+                    strings::word("inbox_updated"),
+                );
                 self.state.update = Some(pending);
                 self.state.update_status = crate::modules::update::UpdateStatus::Done;
                 self.update_done = Some(Instant::now());
@@ -5202,6 +5247,13 @@ impl App {
             || !newer(&pending, env!("CARGO_PKG_VERSION"))
         {
             return;
+        }
+        if self.state.update.as_ref() != Some(&pending) {
+            self.remember(
+                crate::inbox::Kind::Update,
+                &format!("Norbanner {pending}"),
+                strings::word("inbox_update"),
+            );
         }
         self.state.update = Some(pending);
         self.state.update_status = crate::modules::update::UpdateStatus::Offered;
@@ -5390,6 +5442,7 @@ impl App {
             | Action::ScrollNotifications(_, _)
             | Action::DismissNotification(_)
             | Action::DismissBanner(_)
+            | Action::InboxRemove(_)
             | Action::ClearNotifications
             | Action::OpenWindowsNotifications => self.notification_action(action),
             Action::ToggleLauncher => self.toggle_launcher(),
@@ -5404,7 +5457,7 @@ impl App {
                     if !self.config.notifications.enabled {
                         return;
                     }
-                    self.state.notifications.viewed();
+                    self.state.view_notifications();
                 }
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
@@ -6466,6 +6519,7 @@ impl App {
                     "wifi" => self.screens.iter().any(|s| s.wifi.wanted),
                     "bluetooth" => self.screens.iter().any(|s| s.bluetooth.wanted),
                     "battery" => self.screens.iter().any(|s| s.battery.wanted),
+                    "notifications" => self.screens.iter().any(|s| s.notifications.wanted),
                     _ => false,
                 };
                 let want = match *verb {
@@ -6481,6 +6535,7 @@ impl App {
                         "wifi" => self.toggle_status(StatusPanel::Wifi),
                         "bluetooth" => self.toggle_status(StatusPanel::Bluetooth),
                         "battery" => self.toggle_status(StatusPanel::Battery),
+                        "notifications" => self.toggle_status(StatusPanel::Notifications),
                         _ => {}
                     }
                 }
@@ -6489,7 +6544,6 @@ impl App {
             ["reload"] => self.reload_config(),
             ["apps", "reload"] => self.reload_apps(),
             ["osd", "show"] => self.show_osd(),
-            ["notifications", "toggle"] => self.perform(Action::ToggleNotifications),
             ["osd", "mixer"] => {
                 self.show_osd();
                 if !self
@@ -6830,7 +6884,7 @@ impl App {
                     });
                 let battery_outside = !was_dragging
                     && screen.battery.wanted
-                    && click_outside(
+                    && clicked_outside(
                         screen.placements.battery.content,
                         (lx, ly),
                         released.as_ref(),
@@ -6839,7 +6893,7 @@ impl App {
                 let mixer_outside = !was_dragging
                     && screen.mixer.wanted
                     && screen.mixer_pinned
-                    && click_outside(
+                    && clicked_outside(
                         screen.placements.mixer.content,
                         (lx, ly),
                         released.as_ref(),
@@ -6847,7 +6901,7 @@ impl App {
                     );
                 let notifications_outside = !was_dragging
                     && screen.notifications_pinned
-                    && click_outside(
+                    && clicked_outside(
                         screen.placements.notifications.clip,
                         (lx, ly),
                         released.as_ref(),
@@ -7033,6 +7087,13 @@ impl App {
                 }
                 self.poll_pointer();
             }
+            Event::Timer(TIMER_BAR) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_BAR);
+                }
+                self.poll_pointer();
+            }
             Event::Timer(TIMER_POINTER) => {
                 // SAFETY: One-shot: stop it.
                 unsafe {
@@ -7085,7 +7146,7 @@ impl App {
                                 crate::modules::dashboard::Page::Dashboard
                             )
                     });
-                    let neon = self.config.appearance.neon();
+                    let neon = self.neon_shows();
                     let bar_music = self.bar_music();
                     // The frame and the bar follow the music at a calmer
                     // rate than the pointer poll: each redraw covers whole
@@ -7235,7 +7296,7 @@ impl App {
                     // SAFETY: Retimes our own window's timer.
                     unsafe { SetTimer(Some(self.control), TIMER_LOGO, next, None) };
                 }
-                let border = self.config.border.thickness;
+                let border = self.config.frame_depth();
                 for screen in &mut self.screens {
                     screen.tick |= shows_logo(screen, border);
                 }
@@ -7995,6 +8056,14 @@ impl App {
                 .any(|e| e.enabled && e.id == "music")
     }
 
+    /// Whether the neon light is on and has an edge to be on: without a
+    /// frame only the panels that are out have one.
+    fn neon_shows(&self) -> bool {
+        self.config.appearance.neon()
+            && (!self.config.bar.frameless()
+                || self.screens.iter().any(|s| !s.scene.blobs.is_empty()))
+    }
+
     /// Starts the sound's analysis while a song plays and an audio
     /// visualizer, the neon frame, or a visible Dashboard music panel needs
     /// it; stops it otherwise.
@@ -8007,7 +8076,7 @@ impl App {
                     crate::modules::dashboard::Page::Dashboard
                 )
         });
-        let shown = self.config.appearance.neon()
+        let shown = self.neon_shows()
             || (self.bar_music() && self.config.appearance.glass())
             || dashboard_music
             || self.screens.iter().any(|s| s.session.wanted)
@@ -8143,12 +8212,28 @@ impl App {
         self.desk_second(minute_changed);
         let battery = system::battery();
         if battery != self.state.battery {
-            if let (Some(before), Some(after)) = (self.state.battery, battery)
-                && before.charging != after.charging
-            {
-                self.state.plug = Some((after.charging, Instant::now()));
-            }
+            let before = self.state.battery;
             self.state.battery = battery;
+            if let (Some(before), Some(after)) = (before, battery) {
+                let percent = format!("{} %", after.percent);
+                if before.charging != after.charging {
+                    self.state.plug = Some((after.charging, Instant::now()));
+                    let word = if after.charging {
+                        "battery_charging"
+                    } else {
+                        "plug_unplugged"
+                    };
+                    self.remember(crate::inbox::Kind::Charger, strings::word(word), &percent);
+                }
+                if !after.charging && crate::inbox::went_low(before.percent, after.percent) {
+                    self.tell_as(
+                        crate::modules::notice::Kind::LowBattery,
+                        crate::inbox::Kind::LowBattery,
+                        &format!("{} · {percent}", strings::word("battery_low")),
+                        strings::word("battery_low_body"),
+                    );
+                }
+            }
             self.mark_all_dirty();
         }
         let resources_visible = self.screens.iter().any(|screen| {
@@ -8296,6 +8381,7 @@ impl App {
         let mut next_dwell = None;
         let mut wanted_keyboard = false;
         let mut dashboard_closed = false;
+        let mut wanted_bar_left = false;
         // While something is carried over the bar only the folders open, to
         // take it.
         let carrying = self.desk_icon_drag.as_ref().is_some_and(|d| d.moved);
@@ -8304,6 +8390,8 @@ impl App {
             let pointer = screen.pointer;
             let bar_edge = Edge::from(config.bar.side);
             let p = screen.placements;
+            // The buttons of a bar that is away are not there to rest on.
+            let on_bar = pointer.filter(|_| config.bar.persistent || screen.bar_hovered);
             if screen.is_fullscreen {
                 screen.dashboard_dwell = None;
                 screen.osd_dwell = None;
@@ -8400,7 +8488,7 @@ impl App {
                     if inside {
                         if screen.dash_state.page == crate::modules::dashboard::Page::Notifications
                         {
-                            self.state.notifications.viewed();
+                            self.state.view_notifications();
                         }
                     } else {
                         dashboard_closed = true;
@@ -8480,7 +8568,7 @@ impl App {
             // The bar's own thing under the pointer. An open bubble reaches
             // back over the bar, for the pointer to cross to it; resting on
             // something else there means that thing's bubble instead.
-            let spot = pointer.and_then(|(x, y)| {
+            let spot = on_bar.and_then(|(x, y)| {
                 let on =
                     |r: Option<norbanner_core::geom::Rect>| r.is_some_and(|r| r.contains(x, y));
                 let bar = &screen.bar_state;
@@ -8596,7 +8684,7 @@ impl App {
                         StatusPanel::Bluetooth => refresh_bluetooth = true,
                         StatusPanel::Notifications => {
                             screen.notification_offset = 0;
-                            self.state.notifications.viewed();
+                            self.state.view_notifications();
                         }
                         StatusPanel::Keyboard => screen.keyboard_until = None,
                         StatusPanel::Battery => {}
@@ -8608,7 +8696,7 @@ impl App {
                 let button = screen.bar_state.tray;
                 let bubble = p.tray.content;
                 let over_button =
-                    button.is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+                    button.is_some_and(|r| on_bar.is_some_and(|(x, y)| r.contains(x, y)));
                 let over_bubble = screen.tray.wanted
                     && free_for(BarSpot::Tray)
                     && bubble_reached(pointer, bubble, button, bar_edge);
@@ -8650,7 +8738,7 @@ impl App {
                 let over_button = screen
                     .bar_state
                     .power
-                    .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+                    .is_some_and(|r| on_bar.is_some_and(|(x, y)| r.contains(x, y)));
                 let over_bubble = screen.session.wanted
                     && free_for(BarSpot::Power)
                     && bubble_reached(pointer, bubble, screen.bar_state.power, bar_edge);
@@ -8699,7 +8787,7 @@ impl App {
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {
-                let mut tile = pointer.and_then(|(x, y)| {
+                let mut tile = on_bar.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .app_tiles
@@ -8766,7 +8854,7 @@ impl App {
             // App folder bubble: over a folder's tile (which one follows the
             // pointer), or over the bubble itself.
             {
-                let tile = pointer.and_then(|(x, y)| {
+                let tile = on_bar.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .folder_tiles
@@ -8850,9 +8938,15 @@ impl App {
                 let reach = if screen.bar_hovered {
                     full_bar
                 } else {
-                    config.border.thickness.max(3.0)
+                    let shared = match config.bar.side {
+                        Side::Left => screen.left_shared,
+                        Side::Right => screen.right_shared,
+                        Side::Top => screen.top_shared,
+                        Side::Bottom => screen.bottom_shared,
+                    };
+                    hidden_bar_reach(config.frame_depth(), shared)
                 };
-                let hovered = pointer.is_some_and(|(x, y)| {
+                let over = pointer.is_some_and(|(x, y)| {
                     let (w, h) = screen.logical_size();
                     match config.bar.side {
                         Side::Left => x < reach,
@@ -8861,8 +8955,35 @@ impl App {
                         Side::Bottom => y > h - reach,
                     }
                 });
+                // It stays with a bubble of its own out, or something held.
+                let busy = screen.bar_hovered
+                    && (screen.tray.wanted
+                        || screen.session.wanted && screen.bar_state.power.is_some()
+                        || screen.wifi.wanted
+                        || screen.bluetooth.wanted
+                        || screen.battery.wanted
+                        || screen.notifications.wanted
+                        || screen.keyboard.wanted
+                        || screen.windows.wanted
+                        || screen.folder.wanted
+                        || screen.drag.is_some()
+                        || screen.pressed.is_some());
+                let hovered = if over || busy {
+                    screen.bar_left = None;
+                    true
+                } else if screen.bar_hovered {
+                    // Slipping off it for a moment does not send it away.
+                    let since = *screen.bar_left.get_or_insert_with(|| {
+                        wanted_bar_left = true;
+                        now
+                    });
+                    now.duration_since(since) < BAR_LEFT
+                } else {
+                    false
+                };
                 if hovered != screen.bar_hovered {
                     screen.bar_hovered = hovered;
+                    screen.bar_left = None;
                     screen.dirty = true;
                 }
             } else if screen.bar_hovered {
@@ -8878,6 +8999,17 @@ impl App {
         }
         if wanted_keyboard {
             self.keyboard_timer(KEYBOARD_LEFT);
+        }
+        if wanted_bar_left {
+            // SAFETY: One-shot timer on our window.
+            unsafe {
+                SetTimer(
+                    Some(self.control),
+                    TIMER_BAR,
+                    BAR_LEFT.as_millis() as u32 + 20,
+                    None,
+                );
+            }
         }
         if let Some(remaining) = next_dwell {
             // SAFETY: One-shot timer on our window.
@@ -9162,7 +9294,7 @@ impl App {
                 .iter()
                 .any(|s| s.drag.is_some() || s.pressed.is_some())
             || self.desks.iter().any(|d| d.drag.is_some());
-        let border = self.config.border.thickness;
+        let border = self.config.frame_depth();
         let logo = self
             .state
             .logo
@@ -9468,6 +9600,14 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_bar_has_more_room_to_be_found_beside_another_monitor() {
+        assert_eq!(hidden_bar_reach(0.0, false), 6.0);
+        assert_eq!(hidden_bar_reach(0.0, true), 14.0);
+        // The whole frame brings it out.
+        assert_eq!(hidden_bar_reach(25.0, false), 25.0);
+    }
+
+    #[test]
     fn a_kept_shortcut_takes_its_place_once() {
         let kept = [("desk/a.lnk".to_string(), "pins/a.lnk".to_string())];
         let mut ids = ["x", "desk/a.lnk", "y", "PINS/a.lnk"]
@@ -9592,25 +9732,25 @@ mod tests {
     #[test]
     fn popout_clicks_only_close_outside_the_popout() {
         let content = norbanner_core::geom::Rect::new(100.0, 100.0, 200.0, 200.0);
-        assert!(!click_outside(
+        assert!(!clicked_outside(
             content,
             (150.0, 150.0),
             None,
             &Action::ToggleBattery
         ));
-        assert!(click_outside(
+        assert!(clicked_outside(
             content,
             (50.0, 50.0),
             None,
             &Action::ToggleBattery
         ));
-        assert!(!click_outside(
+        assert!(!clicked_outside(
             content,
             (50.0, 50.0),
             Some(&Action::ToggleBattery),
             &Action::ToggleBattery
         ));
-        assert!(!click_outside(
+        assert!(!clicked_outside(
             content,
             (50.0, 50.0),
             Some(&Action::ToggleBarMixer),

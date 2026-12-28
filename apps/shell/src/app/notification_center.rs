@@ -50,6 +50,14 @@ impl App {
         });
     }
 
+    pub(super) fn viewing_notifications(&self) -> bool {
+        self.screens.iter().any(|screen| {
+            !screen.is_fullscreen
+                && (screen.notifications.wanted
+                    || (screen.dashboard.wanted && screen.dash_state.page == Page::Notifications))
+        })
+    }
+
     pub(super) fn notifications_arrived(
         &mut self,
         generation: u64,
@@ -64,11 +72,7 @@ impl App {
         } else {
             self.pointer_screen().map(|i| self.screens[i].monitor)
         };
-        let viewing = self.screens.iter().any(|screen| {
-            !screen.is_fullscreen
-                && (screen.notifications.wanted
-                    || (screen.dashboard.wanted && screen.dash_state.page == Page::Notifications))
-        });
+        let viewing = self.viewing_notifications();
         self.state.notifications.receive(history, monitor, viewing);
         self.mark_all_dirty();
     }
@@ -80,7 +84,11 @@ impl App {
         match action {
             Action::NotificationPanel => return,
             Action::ToggleNotificationQuiet => self.state.notifications.toggle_quiet(),
-            Action::ClearNotifications => self.state.notifications.clear(),
+            Action::ClearNotifications => {
+                self.state.notifications.clear();
+                self.state.inbox.clear();
+            }
+            Action::InboxRemove(id) => self.state.inbox.remove(id),
             Action::DismissNotification(key) => self.state.notifications.dismiss(key),
             Action::DismissBanner(key) => self.state.notifications.dismiss_banner(key),
             Action::ScrollNotifications(view, step) => {
@@ -115,7 +123,7 @@ impl App {
                         )
                     }
                 };
-                *offset = self.state.notifications.scroll(*offset, step, rows);
+                *offset = notifications::scroll(&self.state, *offset, step, rows);
             }
             Action::OpenWindowsNotifications => {
                 if let Some(i) = self.pointer_screen()

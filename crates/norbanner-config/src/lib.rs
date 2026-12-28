@@ -504,8 +504,13 @@ section!(
         thickness: f32 = 44.0,
         /// Shared size of app tiles in the hidden-icons tray and folder drawers.
         drawer_icon_scale: f32 = 1.0,
+        /// How it looks: `frame` (the default) is one with the frame around
+        /// the screen; `islands`, `glass`, `float` and `dock` have no frame
+        /// at all, only pieces of their own over the desktop.
+        style: String = "frame".into(),
         /// Its items gathered in the middle on a soft glass island (as a
-        /// dock) instead of spread along the edge.
+        /// dock) instead of spread along the edge. Without a frame, the
+        /// logo and the apps in the middle instead of at the bar's start.
         centered: bool = false,
         /// Always shown and reserved; otherwise it slides out on hover.
         persistent: bool = true,
@@ -598,6 +603,15 @@ impl Bar {
             HoverDelay::Normal => 400,
             HoverDelay::Custom => u64::from(self.custom_hover_delay_ms),
         })
+    }
+
+    /// The looks with no frame around the screen.
+    pub const FRAMELESS: [&str; 4] = ["islands", "glass", "float", "dock"];
+
+    /// Whether the bar's look goes without the frame around the screen.
+    #[must_use]
+    pub fn frameless(&self) -> bool {
+        Self::FRAMELESS.contains(&self.style.as_str())
     }
 
     /// Whether the logo's image fills its square (else it shows whole).
@@ -1550,6 +1564,17 @@ impl Config {
             .any(|e| e.id == "kbLayout" && e.enabled)
     }
 
+    /// How deep the frame around the screen is, on the edges without the
+    /// bar: none with a bar that goes without it.
+    #[must_use]
+    pub fn frame_depth(&self) -> f32 {
+        if self.bar.frameless() {
+            0.0
+        } else {
+            self.border.thickness
+        }
+    }
+
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -1582,6 +1607,17 @@ impl Config {
         self.launcher.icon_theme.strength = self.launcher.icon_theme.strength.min(100);
         self.bar.drawer_icon_scale = self.bar.drawer_icon_scale.clamp(0.75, 1.5);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        // Upstream layouts saved the bell as a standalone bar item. Keep
+        // one bell in the status group with the other hoverable panels.
+        let legacy_bell = self
+            .bar
+            .entries
+            .iter()
+            .find(|e| e.id == "notifications")
+            .map(|e| e.enabled);
+        if legacy_bell.is_some() {
+            self.bar.entries.retain(|e| e.id != "notifications");
+        }
         if !self
             .bar
             .status_icons
@@ -1590,7 +1626,7 @@ impl Config {
         {
             self.bar.status_icons.push(Entry {
                 id: "notifications".into(),
-                enabled: true,
+                enabled: legacy_bell.unwrap_or(true),
             });
         }
         self.bar.logo_size = self.bar.logo_size.clamp(0.4, 1.0);
@@ -1615,6 +1651,9 @@ impl Config {
         }
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         self.bar.custom_hover_delay_ms = self.bar.custom_hover_delay_ms.clamp(10, 2000);
+        if !self.bar.frameless() {
+            self.bar.style = "frame".into();
+        }
         // The desktop title is trimmed; left blank, it goes back to Norbanner.
         let title = self.bar.default_title.trim().to_string();
         self.bar.default_title = if title.is_empty() {
@@ -2355,6 +2394,41 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn a_standalone_bell_moves_into_status_icons_once() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"entries":[{"id":"notifications","enabled":false}],"statusIcons":[]}}"#,
+        )?;
+        let config = config.sanitized().sanitized();
+        assert!(!config.bar.entries.iter().any(|e| e.id == "notifications"));
+        let bells: Vec<_> = config
+            .bar
+            .status_icons
+            .iter()
+            .filter(|e| e.id == "notifications")
+            .map(|e| e.enabled)
+            .collect();
+        assert_eq!(bells, [false]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_frame_goes_with_the_looks_that_have_none() {
+        let depth = |style: &str| {
+            let mut config = Config::default();
+            config.bar.style = style.into();
+            let config = config.sanitized();
+            // What the user set stays for when the frame is back.
+            assert_eq!(config.border.thickness, 10.0);
+            (config.bar.style.clone(), config.frame_depth())
+        };
+        assert_eq!(depth("frame"), ("frame".into(), 10.0));
+        assert_eq!(depth("?"), ("frame".into(), 10.0));
+        for style in Bar::FRAMELESS {
+            assert_eq!(depth(style), (style.into(), 0.0));
+        }
     }
 
     #[test]

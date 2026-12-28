@@ -481,24 +481,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
-        "notification_quiet_on",
-        [
-            "Banners paused",
-            "Avisos en pausa",
-            "Bannières en pause",
-            "Banners pausados",
-        ],
-    ),
-    (
-        "notification_quiet_off",
-        [
-            "Banners on",
-            "Avisos activos",
-            "Bannières actives",
-            "Banners ativos",
-        ],
-    ),
-    (
         "notification_empty",
         [
             "No notifications",
@@ -1939,6 +1921,52 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Ahorro de energía",
             "Économiseur d’énergie",
             "Economia de energia",
+        ],
+    ),
+    (
+        "inbox_windows",
+        [
+            "Windows notifications",
+            "Notificaciones de Windows",
+            "Notifications de Windows",
+            "Notificações do Windows",
+        ],
+    ),
+    ("inbox_now", ["now", "ahora", "maintenant", "agora"]),
+    (
+        "inbox_update",
+        [
+            "A new version is ready to install",
+            "Hay una versión nueva para instalar",
+            "Une nouvelle version est prête à installer",
+            "Há uma nova versão para instalar",
+        ],
+    ),
+    (
+        "inbox_updated",
+        [
+            "Norbanner was updated",
+            "Norbanner se actualizó",
+            "Norbanner a été mis à jour",
+            "O Norbanner foi atualizado",
+        ],
+    ),
+    (
+        "battery_low",
+        [
+            "Low battery",
+            "Batería baja",
+            "Batterie faible",
+            "Bateria fraca",
+        ],
+    ),
+    (
+        "battery_low_body",
+        [
+            "Plug in the charger soon.",
+            "Conecta pronto el cargador.",
+            "Branchez bientôt le chargeur.",
+            "Conecte o carregador em breve.",
         ],
     ),
     (

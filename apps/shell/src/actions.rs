@@ -141,6 +141,8 @@ pub enum Action {
     ToggleBluetooth,
     /// Opens or closes the battery panel beside the bar's battery icon.
     ToggleBattery,
+    /// Dismiss a Norbanner notice from the shared feed.
+    InboxRemove(u64),
     /// Opens or closes the keyboard languages beside the bar's indicator.
     ToggleKeyboard,
     /// Types with the installed layout that has this handle.

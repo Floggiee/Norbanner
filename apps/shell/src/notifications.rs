@@ -9,12 +9,12 @@ use std::{
 use norbanner_core::geom::Rect;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    actions::Action, icons, render::paint::TextStyle, strings::word, tokens::Tokens, ui::Ui,
-};
+use crate::{actions::Action, icons, render::paint::TextStyle, state::SystemState, ui::Ui};
 
 pub(crate) mod banners;
 mod native;
+mod panel;
+pub(crate) use panel::{draw_panel, drawer_size, rows, scroll};
 mod source;
 pub(crate) use native::{hide_if_toast, set_replacing_banners};
 pub(crate) use source::watch;
@@ -64,7 +64,21 @@ pub(crate) struct Center {
     entries: Vec<Notification>,
     banners: Vec<Banner>,
     newest: Option<Key>,
+    fresh_after: Key,
     pub ready: bool,
+}
+
+#[cfg(test)]
+pub(crate) fn sample(when: u64) -> Notification {
+    Notification {
+        key: Key {
+            arrival: FILETIME_EPOCH + when as i64 * 10_000_000,
+            id: 1,
+        },
+        app: "Calendar".into(),
+        title: "Design review".into(),
+        body: "Starts in 10 minutes".into(),
+    }
 }
 
 impl Center {
@@ -82,6 +96,9 @@ impl Center {
     }
 
     fn save(&self) {
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
         let write = || -> anyhow::Result<()> {
             if let Some(parent) = self.path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -154,7 +171,8 @@ impl Center {
         }
     }
 
-    pub fn viewed(&mut self) {
+    fn viewed(&mut self) {
+        self.fresh_after = self.preferences.read_through;
         self.banners.clear();
         self.mark_read();
     }
@@ -201,12 +219,15 @@ impl Center {
         self.banners.retain(|banner| banner.entry.key != key);
     }
 
-    pub fn scroll(&self, offset: usize, step: i32, visible_rows: usize) -> usize {
-        let last = self.entries.len().saturating_sub(visible_rows);
-        offset
-            .min(last)
-            .saturating_add_signed(step as isize)
-            .min(last)
+    pub fn quiet(&self) -> bool {
+        self.preferences.quiet
+    }
+
+    pub fn unread(&self) -> usize {
+        self.entries
+            .iter()
+            .take_while(|entry| entry.key > self.preferences.read_through)
+            .count()
     }
 
     pub fn tick(&mut self, now: Instant) -> bool {
@@ -229,232 +250,11 @@ impl Center {
     }
 }
 
-pub(crate) fn bell(ui: &mut Ui, cell: Rect) {
-    let center = &ui.state.notifications;
-    let (x, y) = cell.center();
-    let quiet = center.preferences.quiet;
-    let unread = center
-        .entries
-        .iter()
-        .any(|entry| entry.key > center.preferences.read_through);
-    let size = ui.t.icon.small;
-    ui.button(cell, ui.t.full, ui.pal.primary, Action::ToggleNotifications);
-    ui.p.icon(
-        if quiet {
-            icons::NOTIFICATIONS_OFF
-        } else {
-            icons::NOTIFICATIONS
-        },
-        x,
-        y,
-        size,
-        1.0,
-        ui.pal.primary,
-    );
-    if unread {
-        let (bx, by) = (x + size * 0.38, y - size * 0.32);
-        ui.p.circle(bx, by, size * 0.24, ui.layer);
-        ui.p.circle(bx, by, size * 0.18, ui.pal.error);
+impl SystemState {
+    pub(crate) fn view_notifications(&mut self) {
+        self.notifications.viewed();
+        self.inbox.open();
     }
-}
-
-/// A compact history drawer leaves room for the rest of the screen even
-/// when opening from a narrow bar or when dashboard text is scaled up.
-pub(crate) fn drawer_size(t: &Tokens, available: Rect, center: &Center) -> (f32, f32) {
-    let width = (t.font.normal * 27.0).min(available.w * 0.9);
-    let room = available.h * 0.9;
-    let count = rows(t, room).min(center.entries.len().max(1));
-    (
-        width,
-        (list_chrome(t) + count as f32 * row_pitch(t)).min(room),
-    )
-}
-
-fn row_pitch(t: &Tokens) -> f32 {
-    t.font.normal * 6.7 + t.spacing.small
-}
-
-fn list_chrome(t: &Tokens) -> f32 {
-    t.padding.medium * 2.0 + t.font.normal * 5.6 + t.spacing.small * 2.0
-}
-
-pub(crate) fn rows(t: &Tokens, height: f32) -> usize {
-    ((height - list_chrome(t)) / row_pitch(t)).floor().max(1.0) as usize
-}
-
-/// The same history controls and cards fit inside both the drawer and its
-/// dashboard page. Each caller supplies its own scroll position.
-pub(crate) fn draw_panel(ui: &mut Ui, rect: Rect, view: View, scroll: usize) {
-    let center = &ui.state.notifications;
-    let t = *ui.t;
-    let pal = *ui.pal;
-    let area = rect.inset(t.padding.medium);
-    let header = t.font.normal * 3.2;
-    let button = t.font.normal * 2.4;
-    let gap = t.spacing.small;
-    if area.w < button * 5.0 || area.h < header + button + gap * 2.0 {
-        return;
-    }
-    let footer_y = area.bottom() - button;
-
-    ui.click(rect, Action::NotificationPanel);
-    ui.scroll(rect, Action::ScrollNotifications(view, 0));
-    let mark = Rect::new(area.x, area.y, header, header);
-    ui.p.rect(
-        mark,
-        t.rounding.large.min(header / 2.0),
-        pal.primary_container,
-    );
-    let (mx, my) = mark.center();
-    ui.p.icon(
-        icons::NOTIFICATIONS,
-        mx,
-        my,
-        t.icon.medium,
-        1.0,
-        pal.on_primary_container,
-    );
-    let close_width = if view == View::Drawer {
-        button + gap
-    } else {
-        0.0
-    };
-    let quiet_button = Rect::new(
-        area.right() - close_width - button,
-        area.y + (header - button) / 2.0,
-        button,
-        button,
-    );
-    let label_x = mark.right() + t.spacing.medium;
-    let label_w = (quiet_button.x - label_x - gap).max(0.0);
-    ui.p.text(
-        word("notification_center"),
-        Rect::new(label_x, area.y, label_w, header * 0.56),
-        TextStyle::new(t.font.large).weight(650.0),
-        pal.on_surface,
-    );
-    let subtitle = word(if center.preferences.quiet {
-        "notification_quiet_on"
-    } else {
-        "notification_quiet_off"
-    });
-    ui.p.text(
-        subtitle,
-        Rect::new(label_x, area.y + header * 0.56, label_w, header * 0.44),
-        TextStyle::new(t.font.small),
-        pal.on_surface_variant,
-    );
-    ui.icon_button(
-        quiet_button,
-        icons::NOTIFICATIONS_OFF,
-        t.icon.small,
-        1.0,
-        center.preferences.quiet.then_some(pal.secondary_container),
-        if center.preferences.quiet {
-            pal.on_secondary_container
-        } else {
-            pal.on_surface_variant
-        },
-        Action::ToggleNotificationQuiet,
-    );
-    if view == View::Drawer {
-        let close = Rect::new(area.right() - button, quiet_button.y, button, button);
-        ui.icon_button(
-            close,
-            icons::CLOSE,
-            t.icon.small,
-            1.0,
-            None,
-            pal.on_surface_variant,
-            Action::ToggleNotifications,
-        );
-    }
-
-    let count = rows(&t, rect.h);
-    let offset = center.scroll(scroll, 0, count);
-    let list_y = area.y + header + gap;
-    let mut card = Rect::new(
-        area.x,
-        list_y,
-        area.w,
-        (row_pitch(&t) - gap).min(footer_y - gap - list_y),
-    );
-    if card.h > t.font.normal * 2.0 {
-        if center.entries.is_empty() {
-            let status = word(if center.ready {
-                "notification_empty"
-            } else {
-                "notification_waiting"
-            });
-            ui.card(card, t.rounding.large);
-            ui.p.text(
-                status,
-                card.inset(t.padding.medium),
-                TextStyle::new(t.font.normal).center(),
-                pal.on_surface_variant,
-            );
-        }
-        for entry in center.entries.iter().skip(offset).take(count) {
-            ui.card(card, t.rounding.large);
-            card_contents(ui, card, entry, false);
-            close_button(ui, card, Action::DismissNotification(entry.key));
-            card.y += row_pitch(&t);
-        }
-    }
-
-    let label_w = (t.font.normal * 5.6).min((area.w - button * 2.0 - gap * 3.0) / 2.0);
-    label_button(
-        ui,
-        Rect::new(area.x, footer_y, label_w, button),
-        "Windows",
-        Action::OpenWindowsNotifications,
-    );
-    if !center.entries.is_empty() {
-        label_button(
-            ui,
-            Rect::new(area.right() - label_w, footer_y, label_w, button),
-            word("notification_clear"),
-            Action::ClearNotifications,
-        );
-    }
-    let center_x = area.center().0;
-    for (enabled, x, glyph, step) in [
-        (
-            offset > 0,
-            center_x - button - gap * 0.5,
-            icons::CHEVRON_LEFT,
-            -1,
-        ),
-        (
-            offset + count < center.entries.len(),
-            center_x + gap * 0.5,
-            icons::CHEVRON_RIGHT,
-            1,
-        ),
-    ] {
-        if enabled {
-            ui.icon_button(
-                Rect::new(x, footer_y, button, button),
-                glyph,
-                t.icon.small,
-                1.0,
-                None,
-                pal.on_surface,
-                Action::ScrollNotifications(view, step),
-            );
-        }
-    }
-}
-
-fn label_button(ui: &mut Ui, rect: Rect, label: &str, action: Action) {
-    ui.p.rect(rect, rect.h / 2.0, ui.pal.secondary_container);
-    ui.button(rect, rect.h / 2.0, ui.pal.on_secondary_container, action);
-    ui.p.text(
-        label,
-        rect,
-        TextStyle::new(ui.t.font.small).weight(600.0).center(),
-        ui.pal.on_secondary_container,
-    );
 }
 
 fn close_button(ui: &mut Ui, rect: Rect, action: Action) {
@@ -512,19 +312,19 @@ fn app_id<'a>(
     Cow::Owned(format!("{APPS_FOLDER}{id}"))
 }
 
-fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    let id = app_id(&entry.app, &ui.state.apps);
-    let name = ui
-        .state
+fn sender_name<'a>(
+    state: &'a SystemState,
+    entry: &'a Notification,
+    id: &str,
+) -> std::borrow::Cow<'a, str> {
+    state
         .apps
         .iter()
         .find(|app| app.id == id)
         .map(|app| std::borrow::Cow::Borrowed(app.name.as_str()))
         .or_else(|| {
             (!id.is_empty())
-                .then(|| ui.state.icons.name(&id))
+                .then(|| state.icons.name(id))
                 .flatten()
                 .map(std::borrow::Cow::Owned)
         })
@@ -532,7 +332,14 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             let sender = entry.app.rsplit('\\').next().unwrap_or(&entry.app);
             let family = sender.split_once('!').map_or(sender, |(family, _)| family);
             std::borrow::Cow::Borrowed(family.split_once('_').map_or(family, |(label, _)| label))
-        });
+        })
+}
+
+fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let id = app_id(&entry.app, &ui.state.apps);
+    let name = sender_name(ui.state, entry, &id);
     let side = t.icon.large + t.padding.small * 2.0;
     let mark = Rect::new(
         rect.x + t.padding.medium,
@@ -583,7 +390,7 @@ fn card_contents(ui: &mut Ui, rect: Rect, entry: &Notification, banner: bool) {
             (rect.right() - x - t.padding.medium).max(0.0),
             (rect.bottom() - y - t.padding.small).max(0.0),
         ),
-        if banner { style } else { style.wrap() },
+        style,
         pal.on_surface_variant,
     );
 }

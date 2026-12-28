@@ -257,7 +257,7 @@ pub(crate) fn draw(ui: &mut Ui, cards: &[Card<'_>]) {
                     pal.on_surface,
                     Action::ToggleNotifications,
                 );
-                card_contents(ui, rect, entry, true);
+                card_contents(ui, rect, entry);
                 close_button(ui, rect, Action::DismissBanner(entry.key));
             }
         }

@@ -31,6 +31,13 @@ código.
   batería y Bloq Mayús, y botón de apagado. La batería abre un panel con carga,
   estado de carga y ahorro de energía. Desplaza la rueda sobre la barra para
   cambiar de escritorio, el volumen (mitad superior) o el brillo (mitad inferior).
+  En **Configuración → Barra → Estilo de la barra** puedes elegir entre cuatro
+  estilos sin marco (islas, cristal, flotante y dock). Para mantener la barra
+  continua sin borde, elige el estilo con marco y ajusta el grosor a 0 px.
+- **Centro de notificaciones**. Consulta los avisos de Windows y Norbanner en
+  un mismo lugar. Actívalo en Configuración → Paneles y accede desde la campana,
+  el panel superior o con Win+N. Al borrar la lista se conserva el historial
+  de notificaciones de Windows.
 - **Panel** (pasa el puntero por el borde superior): todo en una sola vista —
   tu usuario y tiempo encendido, el tiempo actual (el resumen abre el
   pronóstico completo al hacer clic), un reloj grande, el mes, medidores de
