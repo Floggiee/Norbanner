@@ -87,6 +87,7 @@ use crate::{
 mod depth;
 mod desk;
 mod desk_icons;
+mod desk_mascot;
 mod screen_walls;
 mod wallpaper;
 
@@ -6616,6 +6617,7 @@ impl App {
             Event::FilesDropped(taken) => {
                 self.keep_on_shelf(taken);
             }
+            Event::MascotFed(taken) => self.feed_mascot(taken),
             Event::DeskDragged { hwnd, at } => self.desk_dragged(hwnd, at),
             Event::DeskDropped { hwnd, at, files } => self.desk_dropped(hwnd, at, &files),
             Event::PointerMoved => {

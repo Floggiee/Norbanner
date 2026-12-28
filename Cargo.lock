@@ -2251,6 +2251,7 @@ dependencies = [
  "anyhow",
  "norbanner-config",
  "norbanner-core",
+ "norbanner-mascot",
  "norbanner-shell",
  "norbanner-theme",
  "serde",
@@ -2274,6 +2275,13 @@ dependencies = [
 [[package]]
 name = "norbanner-core"
 version = "0.2.41"
+
+[[package]]
+name = "norbanner-mascot"
+version = "0.2.41"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "norbanner-settings"

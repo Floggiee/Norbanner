@@ -111,6 +111,10 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
   Music: cada palabra se llena de luz al cantarla, las líneas de alrededor se
   desenfocan y tres puntos respiran en las pausas. También en la isla, y seis
   estilos más (karaoke, pop, onda, neón, máquina de escribir, líneas).
+- **Una mascota.** Una pequeña chica tiburón que mira el puntero, se deja
+  acariciar, baila cuando suena música, se duerme si nadie le hace caso y
+  guarda en la estantería los archivos que le das (los originales no se
+  mueven).
 - **Un editor.** Pulsa *Editar escritorio* y cada widget tiene un inspector:
   estilo, color (los del tema o los tuyos), fondo (vidrio, vidrio líquido,
   sólido o ninguno), inclinación 3D en vivo, fuente (elegida entre todas las
