@@ -63,12 +63,13 @@ at what is in them. Her settings are in
 ## Install
 
 In Norbanner: *Settings → Plugins → Norbanner Mascot → Install*. To have her
-always there, leave *Open with Norbanner* on.
+always there, leave *Open with Norbanner* on. She never needs administrator
+rights.
 
 She also works without Norbanner: download `norbanner-mascot.exe` from the
 [releases](https://github.com/NobodyNot543/Norbanner/releases) and open it. She
-needs Windows 10 or 11, 64-bit. The program is not signed, so Windows may ask
-the first time.
+needs Windows 10 or 11, 64-bit. The program is not signed, so Windows may warn
+about it the first time when you download it yourself.
 
 To send her away, right-click her and choose *Say goodbye*.
 

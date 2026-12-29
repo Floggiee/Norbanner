@@ -65,12 +65,13 @@ ellas. Sus ajustes están en `%APPDATA%\Norbanner\plugins\mascot.json`.
 ## Instalar
 
 En Norbanner: *Configuración → Plugins → Norbanner Mascot → Instalar*. Para
-tenerla siempre, deja activado *Abrir con Norbanner*.
+tenerla siempre, deja activado *Abrir con Norbanner*. Nunca necesita permisos de
+administrador.
 
 También funciona sin Norbanner: descarga `norbanner-mascot.exe` de las
 [versiones publicadas](https://github.com/NobodyNot543/Norbanner/releases) y
 ábrelo. Necesita Windows 10 u 11 de 64 bits. El programa no está firmado, así
-que Windows puede preguntar la primera vez.
+que Windows puede avisar la primera vez si lo descargas por tu cuenta.
 
 Para despedirla, haz clic derecho sobre ella y elige *Despedirse*.
 

@@ -32,6 +32,9 @@ use crate::google_fonts::get;
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
 const MAX_PROGRAM: usize = 512 * 1024 * 1024;
 
+/// Norbanner's own repository.
+const OURS: &str = "NobodyNot543/Norbanner";
+
 /// One plugin, as `plugins.json` keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -373,6 +376,15 @@ pub fn add_program(path: &Path) -> Result<Plugin, String> {
     })
 }
 
+/// Whether a program is one of Norbanner's own, and the digest GitHub gives
+/// proves it arrived whole. Those come from where Norbanner itself does, so
+/// they open as its updates do, without Windows asking about them.
+fn is_ours(source: &Source, asset: &Asset) -> bool {
+    source.repository.eq_ignore_ascii_case(OURS)
+        && source.folder.is_some()
+        && asset.sha256.is_some()
+}
+
 /// Where the program of a plugin from GitHub is kept.
 fn home(source: &Source) -> PathBuf {
     folder().join(source.id().replace('/', "~"))
@@ -417,12 +429,14 @@ pub fn install(id: &str) -> Result<Plugin, String> {
         let _ = fs::remove_file(&temporary);
         return Err("in_use".into());
     }
-    // Marked as downloaded, as a browser does, so Windows checks it
-    // (SmartScreen) the first time it opens.
-    let _ = fs::write(
-        format!("{}:Zone.Identifier", target.display()),
-        format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", asset.url),
-    );
+    if !is_ours(&source, &asset) {
+        // Marked as downloaded, as a browser does, so Windows checks it
+        // (SmartScreen) the first time it opens.
+        let _ = fs::write(
+            format!("{}:Zone.Identifier", target.display()),
+            format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", asset.url),
+        );
+    }
     let new = target.display().to_string();
     let installed = edit(|plugins| {
         let Some(plugin) = plugins.iter_mut().find(|p| p.id == id) else {
@@ -696,6 +710,37 @@ mod tests {
             add_repository("NobodyNot543/Nobody-Templates-Emails"),
             Err("no_release".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn windows_asks_about_every_program_but_ours() -> Result<(), String> {
+        let asset = |sha256: Option<&str>| Asset {
+            name: "a.exe".into(),
+            url: String::new(),
+            size: 1,
+            sha256: sha256.map(str::to_owned),
+        };
+        let ours = |id: &str, sha256| -> Result<bool, String> {
+            Ok(is_ours(&Source::parse(id).ok_or("id")?, &asset(sha256)))
+        };
+        assert!(ours("NobodyNot543/Norbanner/plugins/mascot", Some("00"))?);
+        assert!(!ours("NobodyNot543/Norbanner/plugins/mascot", None)?);
+        assert!(!ours("Someone/Norbanner/plugins/mascot", Some("00"))?);
+        assert!(!ours("NobodyNot543/Norbanner-more/plugins/a", Some("00"))?);
+        Ok(())
+    }
+
+    /// Installs the real mascot (point `LOCALAPPDATA` at an empty folder).
+    #[test]
+    #[ignore = "needs the network; writes to LOCALAPPDATA"]
+    fn installs_the_mascot_without_the_mark() -> Result<(), String> {
+        let added = add_repository("NobodyNot543/Norbanner/plugins/mascot")?;
+        let installed = install(&added.id)?;
+        assert!(Path::new(&installed.path).is_file());
+        assert!(fs::read(format!("{}:Zone.Identifier", installed.path)).is_err());
+        let other = install(&add_repository("NobodyNot543/WinRaptor")?.id)?;
+        assert!(fs::read(format!("{}:Zone.Identifier", other.path)).is_ok());
         Ok(())
     }
 
