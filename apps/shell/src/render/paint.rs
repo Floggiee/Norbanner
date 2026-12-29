@@ -1338,6 +1338,16 @@ impl<'a> Painter<'a> {
         let Some(bitmap) = self.bitmap(key, image) else {
             return;
         };
+        self.rounded_bitmap(&bitmap, image, rect, radius);
+    }
+
+    fn rounded_bitmap(
+        &mut self,
+        bitmap: &ID2D1Bitmap1,
+        image: &IconImage,
+        rect: Rect,
+        radius: f32,
+    ) {
         let (iw, ih) = (image.width as f32, image.height as f32);
         let scale = (rect.w / iw).max(rect.h / ih);
         let (dw, dh) = (iw * scale, ih * scale);
@@ -1346,7 +1356,7 @@ impl<'a> Painter<'a> {
         // SAFETY: Brush and bitmap belong to this device context.
         unsafe {
             let Ok(brush): windows::core::Result<ID2D1BitmapBrush1> =
-                self.gpu.dc.CreateBitmapBrush(&bitmap, None, None)
+                self.gpu.dc.CreateBitmapBrush(bitmap, None, None)
             else {
                 return;
             };
@@ -1516,7 +1526,7 @@ impl<'a> Painter<'a> {
 
     /// Draws `image` fitted inside `rect` without cropping (app icons).
     pub fn image_fit(&mut self, key: u64, image: &IconImage, rect: Rect) {
-        self.image_fit_toned(key, image, rect, None);
+        self.image_fit_toned(key, image, rect, None, false);
     }
 
     pub fn image_fit_toned(
@@ -1525,6 +1535,7 @@ impl<'a> Painter<'a> {
         image: &IconImage,
         rect: Rect,
         tone: Option<(Color, u8, IconTint)>,
+        round: bool,
     ) {
         let tone = tone.map(|(accent, strength, tint)| {
             (
@@ -1536,6 +1547,10 @@ impl<'a> Painter<'a> {
         let Some(bitmap) = self.bitmap_with_tone(key, image, tone) else {
             return;
         };
+        if round {
+            self.rounded_bitmap(&bitmap, image, rect, rect.w.min(rect.h) / 2.);
+            return;
+        }
         let (iw, ih) = (image.width as f32, image.height as f32);
         let scale = (rect.w / iw).min(rect.h / ih);
         let (dw, dh) = (iw * scale, ih * scale);

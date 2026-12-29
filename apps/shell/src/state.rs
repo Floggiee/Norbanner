@@ -151,7 +151,7 @@ impl DesktopApp {
             &self.windows
         };
         if windows.is_empty() {
-            crate::actions::Action::Launch(self.app_id.clone())
+            crate::actions::Action::LaunchPin(desktop, self.app_id.clone())
         } else {
             crate::actions::Action::ActivateApp {
                 desktop,
@@ -263,6 +263,13 @@ pub struct Countdown {
     pub total: Duration,
 }
 
+/// Focus can trail a confirmed switch, even when no app was clicked.
+#[derive(Clone, Copy, Debug)]
+pub struct DesktopTransition {
+    pub target: Option<isize>,
+    pub until: Instant,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -285,6 +292,8 @@ pub struct SystemState {
     /// The keyboard layouts installed, and the one in use.
     pub keyboard: KeyboardView,
     pub desktops: Desktops,
+    /// Listed on desktop one, but focusable from every desktop.
+    pub shared_windows: HashSet<isize>,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
     /// Pinned apps stay in this order rather than moving between desktops.
@@ -300,7 +309,7 @@ pub struct SystemState {
     pub active: Option<ActiveWindow>,
     /// Temporary bar destination while Windows hands focus to a window
     /// on a newly confirmed desktop. Other UI still uses the real foreground.
-    pub switching_app: Option<(isize, Instant)>,
+    pub desktop_transition: Option<DesktopTransition>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.
     pub tray: Vec<TrayEntry>,
@@ -654,10 +663,12 @@ pub fn image_key(text: &str) -> u64 {
 }
 
 impl SystemState {
+    pub fn transition(&self, now: Instant) -> Option<DesktopTransition> {
+        self.desktop_transition.filter(|slide| now < slide.until)
+    }
+
     pub fn switch_target(&self, now: Instant) -> Option<isize> {
-        self.switching_app
-            .filter(|&(_, until)| now < until)
-            .map(|(hwnd, _)| hwnd)
+        self.transition(now)?.target
     }
 
     pub fn bar_foreground(&self, now: Instant) -> Option<isize> {
@@ -668,8 +679,8 @@ impl SystemState {
     /// Explorer can briefly report a window from a different desktop while
     /// focus catches up. Don't fold the bar for a game on that desktop.
     pub fn transient_foreground(&self, hwnd: isize, now: Instant) -> bool {
-        self.switch_target(now).is_some_and(|target| {
-            hwnd != target
+        self.transition(now).is_some_and(|slide| {
+            Some(hwnd) != slide.target
                 && self
                     .window_workspace(hwnd)
                     .is_some_and(|i| i != self.desktops.current)
@@ -683,13 +694,45 @@ impl SystemState {
         config: &norbanner_config::Config,
         monitor: isize,
     ) -> Vec<Vec<DesktopApp>> {
-        if !self.bars_differ(config) {
-            return self.desktop_apps.clone();
+        let mut lists: Vec<Vec<DesktopApp>> = if self.bars_differ(config) {
+            self.desktop_apps
+                .iter()
+                .map(|apps| on_monitor(apps, &self.window_monitors, monitor))
+                .collect()
+        } else {
+            self.desktop_apps.clone()
+        };
+        // The current-only layout still needs every window visible here.
+        // Leave the canonical list used by the notch and pills untouched.
+        let current = self.desktops.current;
+        if config.bar.workspaces.app_display == norbanner_config::WorkspaceAppDisplay::Current
+            && current > 0
+            && current < lists.len()
+            && !self.shared_windows.is_empty()
+        {
+            let (before, here) = lists.split_at_mut(current);
+            for app in before[0].iter().filter(|a| !a.pinned) {
+                let shared: Vec<_> = app
+                    .windows
+                    .iter()
+                    .copied()
+                    .filter(|h| self.shared_windows.contains(h))
+                    .collect();
+                if shared.is_empty() {
+                    continue;
+                }
+                if let Some(local) = here[0].iter_mut().find(|a| a.app_id == app.app_id) {
+                    local.windows.extend(shared);
+                } else {
+                    here[0].push(DesktopApp {
+                        app_id: app.app_id.clone(),
+                        windows: shared,
+                        ..Default::default()
+                    });
+                }
+            }
         }
-        self.desktop_apps
-            .iter()
-            .map(|apps| on_monitor(apps, &self.window_monitors, monitor))
-            .collect()
+        lists
     }
 
     /// Keep every pin in place, even when its windows are on another monitor.
@@ -738,7 +781,15 @@ impl SystemState {
         })
     }
 
+    /// Only windows exclusive to one desktop need a switch or move destination.
     pub fn window_workspace(&self, hwnd: isize) -> Option<usize> {
+        if self.shared_windows.contains(&hwnd) {
+            return None;
+        }
+        self.display_workspace(hwnd)
+    }
+
+    pub fn display_workspace(&self, hwnd: isize) -> Option<usize> {
         self.desktop_apps
             .iter()
             .position(|apps| apps.iter().any(|app| app.windows.contains(&hwnd)))
@@ -785,6 +836,29 @@ mod tests {
         );
         state.desktop_apps[1].clear();
         assert_eq!(state.preview_app(&config, 10, &previous, &shown), None);
+    }
+
+    #[test]
+    fn shared_window_has_one_display_slot_but_never_requires_a_switch() {
+        let mut state = SystemState::default();
+        state.shared_windows.insert(7);
+        state.desktop_apps = vec![
+            vec![DesktopApp {
+                app_id: "editor".into(),
+                windows: vec![7, 8],
+                ..Default::default()
+            }],
+            vec![],
+        ];
+        state.desktops.current = 1;
+        assert_eq!(state.display_workspace(7), Some(0));
+        assert_eq!(state.window_workspace(7), None);
+        assert_eq!(state.window_workspace(8), Some(0));
+        let mut config = norbanner_config::Config::default();
+        config.bar.workspaces.app_display = norbanner_config::WorkspaceAppDisplay::Current;
+        assert_eq!(state.bar_apps(&config, 0)[1][0].windows, vec![7]);
+        config.bar.workspaces.app_display = norbanner_config::WorkspaceAppDisplay::Pills;
+        assert!(state.bar_apps(&config, 0)[1].is_empty());
     }
 
     #[test]

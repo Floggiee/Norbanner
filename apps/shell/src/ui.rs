@@ -199,6 +199,17 @@ impl Ui<'_, '_> {
         theme: &norbanner_config::IconTheme,
         opacity: f32,
     ) -> bool {
+        self.shaped_app_icon(id, rect, theme, opacity, false)
+    }
+
+    pub fn shaped_app_icon(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        theme: &norbanner_config::IconTheme,
+        opacity: f32,
+        round: bool,
+    ) -> bool {
         let icons = &self.state.icons;
         let artwork = theme.override_for(id);
         let tone = (theme.enabled && theme.strength > 0 && artwork.is_none()).then_some((
@@ -216,8 +227,9 @@ impl Ui<'_, '_> {
         }) else {
             return false;
         };
-        self.p
-            .faded(opacity, |p| p.image_fit_toned(key, &image, rect, tone));
+        self.p.faded(opacity, |p| {
+            p.image_fit_toned(key, &image, rect, tone, round)
+        });
         true
     }
 

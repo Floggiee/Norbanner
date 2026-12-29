@@ -236,7 +236,7 @@ enum Work {
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
-    Pinned(norbanner_shell::pins::Pin),
+    Pinned(norbanner_shell::pins::Pin, Option<String>),
     /// Shortcuts in the bar and what takes their place (see
     /// `keep_shortcuts`).
     Kept(Vec<(String, String)>),
@@ -1349,6 +1349,7 @@ pub struct App {
     desktops_watch: Option<RegistryWatch>,
     desktop_switch: Option<workspaces::Pending>,
     desktop_frame: Option<workspaces::SwitchTiming>,
+    desktop_trace: Option<workspaces::SlideTrace>,
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
     wallpaper_watch: Option<RegistryWatch>,
@@ -1601,6 +1602,7 @@ impl App {
             lyrics_offsets: std::collections::HashMap::new(),
             desktop_switch: None,
             desktop_frame: None,
+            desktop_trace: None,
             app_key_launch: None,
             preview_counter: 0,
             island_timer: None,
@@ -2380,6 +2382,7 @@ impl App {
     fn refresh_desktop_apps(&mut self) {
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
+        self.state.shared_windows.clear();
         for window in self.tracker.list_with_workspaces(true) {
             if tracker::is_empty_frame(window.hwnd)
                 && self
@@ -2393,7 +2396,14 @@ impl App {
                 .window_desktops
                 .as_ref()
                 .and_then(|d| d.desktop_of(window.hwnd))
-                .and_then(|id| self.state.desktops.list.iter().position(|d| d.id == id))
+                .and_then(|id| {
+                    if desktops::is_shared(id) {
+                        self.state.shared_windows.insert(window.hwnd);
+                        Some(0)
+                    } else {
+                        self.state.desktops.list.iter().position(|d| d.id == id)
+                    }
+                })
                 .unwrap_or(self.state.desktops.current);
             let Some(list) = apps.get_mut(index) else {
                 continue;
@@ -2413,7 +2423,6 @@ impl App {
         let mut alive_windows = std::collections::HashSet::new();
         for list in &mut apps {
             for app in list.iter_mut() {
-                app.pinned = self.pins.iter().any(|pin| pin.owns(&app.app_id));
                 alive_apps.insert(app.app_id.clone());
                 for &hwnd in &app.windows {
                     alive_windows.insert(hwnd);
@@ -2457,24 +2466,48 @@ impl App {
     }
 
     fn refresh_pinned_apps(&mut self) {
-        let apps = &self.state.desktop_apps;
-        let current = self.state.desktops.current;
-        self.state.pinned_apps = self
+        let pills = self.config.bar.workspaces.pills();
+        let homes: Vec<_> = self
             .pins
             .iter()
             .map(|pin| {
-                let on_current = apps
-                    .get(current)
-                    .and_then(|list| list.iter().find(|app| pin.owns(&app.app_id)));
-                let elsewhere = apps.iter().enumerate().find_map(|(desktop, list)| {
-                    list.iter()
+                if pills {
+                    self.pin_home(pin)
+                } else {
+                    self.state.desktops.current
+                }
+            })
+            .collect();
+        for (index, apps) in self.state.desktop_apps.iter_mut().enumerate() {
+            for app in apps {
+                app.pinned = self
+                    .pins
+                    .iter()
+                    .zip(&homes)
+                    .any(|(pin, home)| (!pills || *home == index) && pin.owns(&app.app_id));
+            }
+        }
+        let apps = &self.state.desktop_apps;
+        self.state.pinned_apps = self
+            .pins
+            .iter()
+            .zip(homes)
+            .map(|(pin, home)| {
+                let windows_on = |desktop: usize| {
+                    apps.get(desktop)?
+                        .iter()
                         .find(|app| pin.owns(&app.app_id))
-                        .map(|app| (desktop, app))
-                });
-                let (desktop, windows) = on_current
-                    .map(|app| (current, app.windows.clone()))
-                    .or_else(|| elsewhere.map(|(desktop, app)| (desktop, app.windows.clone())))
-                    .unwrap_or((current, Vec::new()));
+                        .map(|app| (desktop, app.windows.clone()))
+                };
+                let (desktop, windows) = windows_on(home)
+                    .or_else(|| {
+                        if pills {
+                            None
+                        } else {
+                            (0..apps.len()).find_map(windows_on)
+                        }
+                    })
+                    .unwrap_or((home, Vec::new()));
                 crate::state::PinnedApp {
                     id: pin.id.clone(),
                     desktop,
@@ -2671,7 +2704,7 @@ impl App {
             self.see_maximized(foreground);
         } else if self.desktop_switch.is_none()
             && self.desktop_frame.is_none()
-            && self.state.switch_target(now).is_none()
+            && self.state.transition(now).is_none()
         {
             // A second foreground change during a slide can be the last
             // event. Recheck maximized windows once the bar has settled.
@@ -2744,6 +2777,13 @@ impl App {
             .into_iter()
             .flatten()
             .flat_map(|app| app.windows.iter().copied())
+            .chain(
+                self.state
+                    .shared_windows
+                    .iter()
+                    .copied()
+                    .filter(|_| self.state.desktops.current != 0),
+            )
             .filter(|&hwnd| hwnd != foreground)
             .chain(std::iter::once(foreground))
             .map(|hwnd| HWND(hwnd as *mut _))
@@ -2869,6 +2909,7 @@ impl App {
         let musical = !self.config.desktop.music_wallpaper && config.desktop.music_wallpaper;
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
+        self.refresh_pinned_apps();
         self.configure_notifications();
         hotkeys::set_instant_workspaces(
             !self.config.bar.workspaces.windows_switch_animation && desktops::can_switch_directly(),
@@ -3025,6 +3066,7 @@ impl App {
                 .lyrics_source
                 .clone_from(&config.dashboard.lyrics_source);
             saved.bar.pins.clone_from(&config.bar.pins);
+            saved.bar.pin_desktops.clone_from(&config.bar.pin_desktops);
             saved.bar.folders.clone_from(&config.bar.folders);
             // The bar's menu swaps the app icons and the app's name.
             saved.bar.entries.clone_from(&config.bar.entries);
@@ -3112,6 +3154,7 @@ impl App {
                 self.config.theme = saved.theme;
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
                 self.config.bar.pins = saved.bar.pins;
+                self.config.bar.pin_desktops = saved.bar.pin_desktops;
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
@@ -3124,6 +3167,7 @@ impl App {
                 self.config.theme = config.theme;
                 self.config.dashboard.lyrics = config.dashboard.lyrics;
                 self.config.bar.pins = config.bar.pins;
+                self.config.bar.pin_desktops = config.bar.pin_desktops;
                 self.config.bar.folders = config.bar.folders;
                 self.config.bar.entries = config.bar.entries;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
@@ -3189,6 +3233,7 @@ impl App {
                     lx >= tile.x && lx <= tile.right()
                 }
             })
+            .filter(|(_, app)| app.pinned)
             .and_then(|(_, app)| self.pins.iter().position(|p| p.owns(&app.app_id)));
         let moved = match target {
             Some(to) if to != drag.index && drag.index < self.pins.len() => {
@@ -3210,7 +3255,10 @@ impl App {
     /// Saves `pins` as the bar's own list.
     fn store_pins(&mut self, pins: &[norbanner_shell::pins::Pin]) {
         let ids: Vec<String> = pins.iter().map(|p| p.id.clone()).collect();
-        self.save_config(|c| c.bar.pins = Some(ids));
+        self.save_config(|c| {
+            c.bar.pin_desktops.retain(|id, _| ids.contains(id));
+            c.bar.pins = Some(ids);
+        });
     }
 
     /// Rebuilds the pins for `bar.pins` off the UI thread (they resolve
@@ -3234,18 +3282,68 @@ impl App {
     /// Pins the app `app_id` (an app's id or a window's) to the bar, or
     /// unpins it. The first change starts the bar's own list from the pins
     /// it showed, which were the Windows taskbar's.
+    fn pin_home(&self, pin: &norbanner_shell::pins::Pin) -> usize {
+        // A shared instance replaces the shortcut in the first group.
+        // Leave the saved home intact for when the window closes or unshares.
+        if !self.state.shared_windows.is_empty()
+            && self.state.desktop_apps.first().is_some_and(|apps| {
+                apps.iter().any(|app| {
+                    app.windows
+                        .iter()
+                        .any(|hwnd| self.state.shared_windows.contains(hwnd))
+                        && pin.owns(&app.app_id)
+                })
+            })
+        {
+            return 0;
+        }
+        workspaces::pin_home(
+            &self.state.desktops,
+            self.config
+                .bar
+                .pin_desktops
+                .get(&pin.id)
+                .map(String::as_str),
+        )
+    }
+
+    fn pin_destination(&self, desktop: usize) -> Option<String> {
+        self.state
+            .desktops
+            .list
+            .get(desktop)
+            .filter(|_| self.config.bar.workspaces.pills())
+            .map(|d| format!("{:?}", d.id))
+    }
+
     fn toggle_pin(&mut self, app_id: &str) {
+        self.toggle_pin_at(app_id, self.state.desktops.current);
+    }
+
+    fn toggle_pin_at(&mut self, app_id: &str, desktop: usize) {
         if let Some(i) = self
             .pins
             .iter()
             .position(|p| p.id.eq_ignore_ascii_case(app_id) || p.owns(app_id))
         {
+            if let Some(home) = self.pin_destination(desktop)
+                && self.pin_home(&self.pins[i]) != desktop
+            {
+                let id = self.pins[i].id.clone();
+                self.save_config(|c| {
+                    c.bar.pin_desktops.insert(id, home);
+                });
+                self.refresh_pinned_apps();
+                self.mark_screens_dirty();
+                return;
+            }
             let mut pins = self.pins.clone();
             pins.remove(i);
             self.store_pins(&pins);
             self.set_pins(pins);
             return;
         }
+        let home = self.pin_destination(desktop);
         let tx = self.work_tx.clone();
         let apps = Arc::clone(&self.state.apps);
         let app_id = app_id.to_string();
@@ -3254,7 +3352,7 @@ impl App {
             // SAFETY: COM for this worker thread only.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             let id = norbanner_shell::pins::app_for_window(&apps, &app_id);
-            let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&id)));
+            let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&id), home));
             wake(control);
         });
     }
@@ -3279,10 +3377,11 @@ impl App {
 
     /// Pins an app by its id (a launcher entry), unless it already is.
     fn pin_app(&mut self, app_id: &str) {
-        let pinned = self
-            .pins
-            .iter()
-            .any(|p| p.id.eq_ignore_ascii_case(app_id) || p.owns(app_id));
+        let pinned = self.pins.iter().any(|p| {
+            (p.id.eq_ignore_ascii_case(app_id) || p.owns(app_id))
+                && (!self.config.bar.workspaces.pills()
+                    || self.pin_home(p) == self.state.desktops.current)
+        });
         if !pinned {
             self.toggle_pin(app_id);
         }
@@ -3376,6 +3475,11 @@ impl App {
         self.save_config(|c| {
             if let Some(pins) = &mut c.bar.pins {
                 replace_ids(pins, kept);
+                for (old, new) in kept {
+                    if let Some(home) = c.bar.pin_desktops.remove(old) {
+                        c.bar.pin_desktops.insert(new.clone(), home);
+                    }
+                }
             }
             for folder in &mut c.bar.folders {
                 replace_ids(&mut folder.apps, kept);
@@ -3602,13 +3706,14 @@ impl App {
         {
             return;
         }
+        let home = self.pin_destination(self.state.desktops.current);
         let tx = self.work_tx.clone();
         let path = path.to_string();
         let control = self.control.0 as isize;
         let _ = thread::Builder::new().name("pin".into()).spawn(move || {
             // SAFETY: COM for this worker thread only.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&path)));
+            let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&path), home));
             wake(control);
         });
     }
@@ -3673,7 +3778,7 @@ impl App {
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
                     }
-                    Some(Action::Launch(id)) => (id, Vec::new()),
+                    Some(Action::Launch(id) | Action::LaunchPin(_, id)) => (id, Vec::new()),
                     Some(Action::LauncherApp(id)) => {
                         from_launcher = true;
                         (id, Vec::new())
@@ -3742,10 +3847,22 @@ impl App {
                 }
             }
         };
-        let pinned = self
+        let pin = self
             .pins
             .iter()
-            .any(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id));
+            .find(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id));
+        let pills = self.config.bar.workspaces.pills();
+        let desktop = if pills && !from_launcher {
+            windows
+                .first()
+                .or_else(|| elsewhere.first())
+                .and_then(|&hwnd| self.state.display_workspace(hwnd))
+                .or_else(|| pin.map(|p| self.pin_home(p)))
+                .unwrap_or(self.state.desktops.current)
+        } else {
+            self.state.desktops.current
+        };
+        let pinned = pin.is_some_and(|p| !pills || self.pin_home(p) == desktop);
         let start_pinned = self
             .config
             .launcher
@@ -3906,7 +4023,7 @@ impl App {
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
         let chosen = crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items);
         match chosen {
-            Some(PIN) => self.perform(Action::TogglePin(app_id)),
+            Some(PIN) => self.toggle_pin_at(&app_id, desktop),
             Some(n) if n >= workspace_start => {
                 if let Some((target, _)) = workspaces.get((n - workspace_start) as usize) {
                     self.perform(Action::MoveToDesktop {
@@ -5497,7 +5614,15 @@ impl App {
                 }
                 self.close_drawers(now);
             }
-            Action::Launch(id) | Action::LauncherApp(id) => {
+            Action::LaunchPin(index, id)
+                if self.config.bar.workspaces.pills() && index != self.state.desktops.current =>
+            {
+                self.close_keyboard_drawers();
+                let target =
+                    desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
+                self.track_switch(target, Vec::new(), now, Some(id));
+            }
+            Action::LaunchPin(_, id) | Action::Launch(id) | Action::LauncherApp(id) => {
                 self.launcher.record(&id);
                 self.close_keyboard_drawers();
                 shell_launcher::open_detached(&id);
@@ -5665,7 +5790,7 @@ impl App {
             Action::StepDesktop(delta) => {
                 let target =
                     desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
-                self.track_switch(target, Vec::new(), now);
+                self.track_switch(target, Vec::new(), now, None);
                 return;
             }
             Action::GoToDesktop(index) => {
@@ -6355,7 +6480,9 @@ impl App {
         self.close_drawers(Instant::now());
         match found {
             Some((desktop, hwnd)) => {
-                if desktop == self.state.desktops.current {
+                if desktop == self.state.desktops.current
+                    || self.state.shared_windows.contains(&hwnd)
+                {
                     shell_launcher::activate(&[hwnd]);
                 } else {
                     self.go_to_desktop(desktop, vec![hwnd]);
@@ -6405,12 +6532,12 @@ impl App {
         // and the hook kept this key from everybody.
         shell_launcher::claim_input();
         if new {
-            self.perform(Action::Launch(app.app_id));
+            self.perform(Action::LaunchPin(desktop, app.app_id));
         } else if windows.is_empty() {
             let now = Instant::now();
             if !starting(self.app_key_launch.as_ref(), &app.app_id, now) {
                 self.app_key_launch = Some((app.app_id.clone(), now));
-                self.perform(Action::Launch(app.app_id));
+                self.perform(Action::LaunchPin(desktop, app.app_id));
             }
         } else {
             self.activate_app(desktop, windows);
@@ -6430,16 +6557,27 @@ impl App {
     }
 
     fn activate_app(&mut self, desktop: usize, windows: &[isize]) {
-        self.state.switching_app = None;
+        self.state.desktop_transition = None;
         if windows.is_empty() {
             return;
         }
-        if desktop != self.state.desktops.current {
-            // Activating a window on another desktop does not always switch
-            // there: switch first, then activate when the switch lands.
-            self.go_to_desktop(desktop, windows.to_vec());
-            return;
-        }
+        // A tile can combine shared and local windows of the same app.
+        // From another desktop, cycle only through the ones visible here.
+        let shared;
+        let windows = if desktop != self.state.desktops.current {
+            shared = windows
+                .iter()
+                .copied()
+                .filter(|h| self.state.shared_windows.contains(h))
+                .collect::<Vec<_>>();
+            if shared.is_empty() {
+                self.go_to_desktop(desktop, windows.to_vec());
+                return;
+            }
+            shared.as_slice()
+        } else {
+            windows
+        };
         // Just minimized, with nothing else to go to, Windows still calls it
         // the one in front: it has to come back then, not go away again.
         let front = Some(tracker::foreground_window()).filter(|&hwnd| {
@@ -6747,6 +6885,7 @@ impl App {
                     .app_tiles
                     .iter()
                     .find(|(tile, _)| tile.contains(lx, ly))
+                    .filter(|(_, app)| app.pinned)
                     .and_then(|(_, app)| self.pins.iter().position(|p| p.owns(&app.app_id)))
                     .map(|index| crate::screen::PinDrag {
                         index,
@@ -7365,7 +7504,7 @@ impl App {
                 if let Some(target) =
                     desktops::hop(index, self.config.bar.workspaces.windows_switch_animation)
                 {
-                    self.track_switch(Some(target), Vec::new(), started);
+                    self.track_switch(Some(target), Vec::new(), started, None);
                 }
             }
             Event::Workspace(index) => self.perform(Action::GoToDesktop(index)),
@@ -7417,7 +7556,7 @@ impl App {
                 }
             }
             // Keep the scan scheduled after the slide even during window bursts.
-            Event::WindowsChanged if self.state.switch_target(Instant::now()).is_some() => {}
+            Event::WindowsChanged if self.state.transition(Instant::now()).is_some() => {}
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
                 // SAFETY: Timer on our own window.
@@ -7815,9 +7954,12 @@ impl App {
                         }
                     }
                 }
-                Work::Pinned(pin) => {
+                Work::Pinned(pin, home) => {
                     if !self.pins.iter().any(|p| p.id.eq_ignore_ascii_case(&pin.id)) {
                         let mut pins = self.pins.clone();
+                        if let Some(home) = home {
+                            self.config.bar.pin_desktops.insert(pin.id.clone(), home);
+                        }
                         pins.push(pin);
                         self.store_pins(&pins);
                         self.set_pins(pins);
@@ -9184,7 +9326,7 @@ impl App {
             screen.tick |= lyrics_moving;
             animating |= moving || screen.animating(now);
         }
-        self.desktop_frame_drawn();
+        self.desktop_frame_drawn(now);
         self.follow_panels();
         if lost {
             self.check_gpu();

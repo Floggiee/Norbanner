@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type Language = "system" | "en" | "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn";
 export type Mode = "dark" | "light" | "system";
 export type SchemeSource = "wallpaper" | "accent" | "custom";
-export type WorkspaceAppDisplay = "grouped" | "current" | "all";
+export type WorkspaceAppDisplay = "grouped" | "current" | "all" | "pills";
 export type WorkspaceIndicatorScope = "current" | "all";
 export type OpenIndicatorStyle = "corner" | "edge";
 export type LauncherDesign = "windows" | "typebar" | "spotlight";
@@ -154,6 +154,7 @@ export interface Config {
       shown: number; activeIndicator: boolean; showWindows: boolean; maxWindowIcons: number; perMonitor: boolean; showWorkspaceButtons: boolean;
       appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
       windowsSwitchAnimation: boolean;
+      roundAppIcons?: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;
       openIndicatorStyle: OpenIndicatorStyle; themeActiveIndicator: boolean; themeOpenIndicators: boolean;
     };

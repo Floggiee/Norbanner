@@ -195,6 +195,14 @@ fn from_ids(ids: Vec<GUID>, current: Option<GUID>) -> (Desktops, bool) {
     )
 }
 
+/// Explorer returns these special IDs for "show on all desktops".
+/// They are not real desktops. Keep failed lookups distinct from both.
+pub fn is_shared(id: GUID) -> bool {
+    const APP: GUID = GUID::from_u128(0xbb64d5b7_4de3_4ab2_a87c_db7601aea7dc);
+    const WINDOW: GUID = GUID::from_u128(0xc2ddea68_66f2_4cf9_8264_1bfd00fbbbac);
+    id == APP || id == WINDOW
+}
+
 /// Asks which desktop windows are on. Create once per UI thread (COM must
 /// be initialized there).
 pub struct WindowDesktops(IVirtualDesktopManager);
@@ -208,8 +216,7 @@ impl WindowDesktops {
             .map(Self)
     }
 
-    /// The desktop `window` belongs to; `None` for windows on every desktop
-    /// or that Windows does not place on one.
+    /// A desktop ID, a shared ID, or None when no ID is available.
     #[must_use]
     pub fn desktop_of(&self, window: isize) -> Option<GUID> {
         // SAFETY: Read-only query for a window handle.

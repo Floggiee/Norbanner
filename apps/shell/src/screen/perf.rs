@@ -194,6 +194,185 @@ fn selector_frames() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "renders workspace pills on an offscreen GPU surface"]
+fn workspace_pill_targets() -> Result<()> {
+    use crate::{
+        actions::Action,
+        state::{DesktopApp, PinnedApp},
+    };
+    let _drawing = DrawingTest::start()?;
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20000,
+        top: 0,
+        right: -19000,
+        bottom: 800,
+    };
+    let palette = Theme::from_source(0x003080e0, true, Variant::Fidelity).palette;
+    let mut config = Config::default();
+    config.bar.persistent = true;
+    config.bar.workspaces.app_display = norbanner_config::WorkspaceAppDisplay::Pills;
+    config
+        .bar
+        .entries
+        .retain(|e| e.id == "workspaces" || e.id == "desktops");
+    for e in &mut config.bar.entries {
+        e.enabled = true;
+    }
+    config.bar.icon_theme.enabled = true;
+    let mut state = SystemState::default();
+    state.desktops.list = (1..=4)
+        .map(|id| norbanner_shell::desktops::Desktop {
+            id: windows::core::GUID::from_u128(id),
+            name: None,
+        })
+        .collect();
+    state.desktop_apps = vec![
+        vec![DesktopApp {
+            app_id: r"C:\Windows\explorer.exe".into(),
+            windows: vec![1],
+            ..Default::default()
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ];
+    state.active = Some(ActiveWindow {
+        hwnd: 1,
+        ..Default::default()
+    });
+    state.pinned_apps = vec![PinnedApp {
+        id: r"C:\Windows\System32\notepad.exe".into(),
+        desktop: 2,
+        ..Default::default()
+    }];
+    state.icons.start(HWND::default());
+    let mut screen = Screen::new(&gpu, 1, rect, 1.)?;
+    for side in [Side::Left, Side::Top, Side::Right, Side::Bottom] {
+        config.bar.side = side;
+        let tokens = Tokens::for_scale(&config, 1.);
+        for _ in 0..3 {
+            state.icons.receive();
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now(),
+            )?;
+        }
+        let click = |rect: Rect| {
+            let (x, y) = rect.center();
+            screen
+                .hit_at(x, y, |hit| matches!(hit, HitKind::Click(_)))
+                .map(|hit| &hit.kind)
+        };
+        let tiles = &screen.bar_state.app_tiles;
+        assert_eq!(tiles.len(), 2);
+        assert!(matches!(
+            click(tiles[0].0),
+            Some(HitKind::Click(Action::ActivateApp { desktop: 0, .. }))
+        ));
+        assert!(matches!(
+            click(tiles[1].0),
+            Some(HitKind::Click(Action::LaunchPin(2, _)))
+        ));
+        for index in [1, 3] {
+            let dot = screen
+                .hits
+                .iter()
+                .find(
+                    |hit| matches!(hit.kind, HitKind::Click(Action::GoToDesktop(i)) if i == index),
+                )
+                .expect("dot");
+            assert!(
+                matches!(click(dot.rect), Some(HitKind::Click(Action::GoToDesktop(i))) if *i == index)
+            );
+        }
+    }
+    // Rounding is purely visual in each layout.
+    use norbanner_config::WorkspaceAppDisplay::{All, Current, Grouped, Pills};
+    config.appearance.anim_scale = 0.;
+    for mode in [Grouped, Current, All, Pills] {
+        config.bar.workspaces.app_display = mode;
+        let mut render = |round| -> Result<_> {
+            config.bar.workspaces.round_app_icons = round;
+            let tokens = Tokens::for_scale(&config, 1.);
+            for _ in 0..2 {
+                screen.dirty = true;
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &LauncherState::default(),
+                    &SessionState::default(),
+                    Instant::now(),
+                )?;
+            }
+            Ok((
+                screen.bar_state.app_tiles.clone(),
+                screen.surface.pixels(&gpu)?.bgra,
+            ))
+        };
+        let (original, before) = render(false)?;
+        let (rounded, after) = render(true)?;
+        assert_eq!(original, rounded);
+        assert!(before != after);
+    }
+
+    // The GNOME switcher and app highlight should advance together even
+    // after a delayed frame. Check partial renders against full ones.
+    let base = Instant::now();
+    for (mode, offset) in [(Pills, 0), (Grouped, 1000)] {
+        config.bar.workspaces.app_display = mode;
+        config.bar.workspaces.round_app_icons = true;
+        config.appearance.anim_scale = 1.;
+        config.appearance.performance = "max".into();
+        state.pinned_apps[0].windows = vec![2];
+        state.desktops.current = if mode == Pills { 2 } else { 0 };
+        state.active.as_mut().unwrap().hwnd = if mode == Pills { 2 } else { 1 };
+        let tokens = Tokens::for_scale(&config, 1.);
+        let start = base + Duration::from_millis(offset);
+        let draw = |screen: &mut Screen, ms| {
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                start + Duration::from_millis(ms),
+            )
+        };
+        screen.dirty = true;
+        for ms in [0, 75, 80, 96, 96] {
+            draw(&mut screen, ms)?;
+            assert!(screen.tick, "lost the workspace slide at {ms}ms");
+        }
+        let sliding = screen.surface.pixels(&gpu)?;
+        for _ in 0..2 {
+            screen.dirty = true;
+            draw(&mut screen, 96)?;
+        }
+        assert!(sliding.bgra == screen.surface.pixels(&gpu)?.bgra);
+        for _ in 0..2 {
+            draw(&mut screen, 300)?;
+        }
+        assert!(!screen.tick);
+        assert!(sliding.bgra != screen.surface.pixels(&gpu)?.bgra);
+    }
+    Ok(())
+}
+
 fn stage() -> Result<Stage> {
     // SAFETY: COM for this test thread.
     let _ = unsafe {

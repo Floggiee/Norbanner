@@ -35,12 +35,14 @@ use crate::{
 pub struct BarState {
     /// Where the active app's selector sits, relative to the workspace
     /// island; it slides between tiles.
-    selector: Anim,
-    selector_shown: bool,
+    selector: Option<Anim>,
+    /// Independent weights so skipping a workspace never lights it up.
+    pill_tints: Vec<Anim>,
     /// Active desktop index animation for the GNOME-style desktop switcher.
     desktop_pill: Anim,
     desktop_pill_init: bool,
     last_desktop: Option<usize>,
+    last_frame: Option<Instant>,
     /// All visible app tiles last frame, including those on other workspaces.
     pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
@@ -84,11 +86,12 @@ type Apps = [Vec<(usize, DesktopApp)>];
 impl Default for BarState {
     fn default() -> Self {
         Self {
-            selector: Anim::new(0.0),
-            selector_shown: false,
+            selector: None,
+            pill_tints: Vec::new(),
             desktop_pill: Anim::new(0.0),
             desktop_pill_init: false,
             last_desktop: None,
+            last_frame: None,
             app_tiles: Vec::new(),
             tray: None,
             audio: None,
@@ -109,8 +112,74 @@ impl Default for BarState {
 }
 
 impl BarState {
+    fn begin_frame(&mut self, now: Instant) {
+        // Explorer and the compositor can hold a frame during a switch.
+        // Advance the three highlights together, at most 1/40 s in one draw.
+        const STEP: std::time::Duration = std::time::Duration::from_millis(25);
+        if let Some(previous) = self.last_frame.replace(now)
+            && now.saturating_duration_since(previous) > STEP
+        {
+            self.desktop_pill.limit_step(previous, now, STEP);
+            for anim in self.selector.iter_mut().chain(&mut self.pill_tints) {
+                anim.limit_step(previous, now, STEP);
+            }
+        }
+    }
+
     pub fn animating(&self, now: Instant) -> bool {
-        self.selector.animating(now) || self.desktop_pill.animating(now)
+        self.selector.is_some_and(|s| s.animating(now))
+            || self.desktop_pill.animating(now)
+            || self.pill_tints.iter().any(|tint| tint.animating(now))
+    }
+
+    fn update_pills(&mut self, count: usize, current: usize, scale: f32, now: Instant) {
+        let reset = self.pill_tints.len() != count || scale == 0.;
+        self.pill_tints.resize_with(count, || Anim::new(0.));
+        for (index, tint) in self.pill_tints.iter_mut().enumerate() {
+            let target = if index == current { 1. } else { 0. };
+            if reset {
+                tint.snap(target);
+            } else {
+                tint.set(target, Curve::WorkspaceSlide, scale, now);
+            }
+        }
+    }
+
+    fn selector_position(
+        &mut self,
+        target: Option<f32>,
+        settings: &Workspaces,
+        desktop_switched: bool,
+        scale: f32,
+        now: Instant,
+    ) -> Option<f32> {
+        let Some(at) = target else {
+            // Explorer may briefly report no foreground during a switch.
+            // Keep the slide origin through that gap, without drawing a
+            // stale selection on an empty desktop.
+            if (desktop_switched && settings.switch_animation)
+                || self.pill_tints.iter().any(|tint| tint.animating(now))
+            {
+                if let Some(selector) = &mut self.selector {
+                    selector.snap(selector.value(now));
+                }
+            } else {
+                self.selector = None;
+            }
+            return None;
+        };
+        let selector = self.selector.get_or_insert_with(|| Anim::new(at));
+        if scale == 0. || (desktop_switched && !settings.switch_animation) {
+            selector.snap(at);
+        } else {
+            let curve = if settings.pills() || desktop_switched {
+                Curve::WorkspaceSlide
+            } else {
+                Curve::ExpressiveFastSpatial
+            };
+            selector.set(at, curve, scale, now);
+        }
+        Some(selector.value(now))
     }
 
     fn desktop_position(&mut self, current: usize, scale: f32, now: Instant) -> f32 {
@@ -173,6 +242,16 @@ enum Entry {
     StatusIcons,
     Power,
     Music,
+}
+
+fn visible_entries(config: &Config) -> Vec<Entry> {
+    config
+        .bar
+        .entries
+        .iter()
+        .filter(|e| e.enabled)
+        .filter_map(|e| entry(&e.id))
+        .collect()
 }
 
 fn entry(id: &str) -> Option<Entry> {
@@ -391,6 +470,7 @@ fn halves(bar: Rect, along: Along) -> (Rect, Rect) {
 }
 
 pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
+    state.begin_frame(ui.now);
     state.app_tiles.clear();
     state.folder_tiles.clear();
     state.hidden.clear();
@@ -414,14 +494,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     let along = Along::of(bar);
     let (cross_start, cross_len) = along.cross(bar);
     let cross = cross_start + (cross_len - inner) / 2.0;
-    let entries: Vec<Entry> = ui
-        .config
-        .bar
-        .entries
-        .iter()
-        .filter(|e| e.enabled)
-        .filter_map(|e| entry(&e.id))
-        .collect();
+    let entries = visible_entries(ui.config);
 
     // Heights of fixed entries. The active window takes what its name
     // needs (up to what is left); spacers share the rest. Entries with
@@ -680,14 +753,7 @@ fn draw_pieces(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize, sty
     let cross = cross_start + margin;
     // The panes are the items' background: no other inside them.
     ui.layer = ui.layer.with_alpha(0.0);
-    let entries: Vec<Entry> = ui
-        .config
-        .bar
-        .entries
-        .iter()
-        .filter(|e| e.enabled)
-        .filter_map(|e| entry(&e.id))
-        .collect();
+    let entries = visible_entries(ui.config);
     let sizes = Sizes::of(ui, &entries, along, monitor);
     let gap = t.spacing.small;
     let cells = cells(ui);
@@ -1211,6 +1277,20 @@ fn taskbar_sections_from(
             .collect::<Vec<_>>()
     };
     match mode {
+        norbanner_config::WorkspaceAppDisplay::Pills => {
+            let count = desktop_apps.len().max(1);
+            let mut groups = vec![Vec::new(); count];
+            for group in sections {
+                for (desktop, pin) in group {
+                    let home = if desktop < count { desktop } else { 0 };
+                    groups[home].push((home, pin));
+                }
+            }
+            for (desktop, group) in groups.iter_mut().enumerate() {
+                group.extend(running_apps(desktop));
+            }
+            return groups;
+        }
         norbanner_config::WorkspaceAppDisplay::Grouped => {
             for (index, desktop) in desktop_apps.iter().enumerate() {
                 if !desktop.iter().any(|app| !app.pinned) {
@@ -1253,9 +1333,48 @@ fn apps_hidden(apps: &Apps, fit: Fit) -> Vec<(usize, DesktopApp)> {
         .collect()
 }
 
+// Use the same slot lengths for measuring and painting, including a
+// clickable dot when a desktop is empty or all its apps overflow.
+fn pill_length(cells: Cells, count: usize, fit: Fit) -> f32 {
+    let Cells { side, gap, pad } = cells;
+    let visible = count.min(fit.max_tiles);
+    if visible == 0 {
+        return if fit.max_tiles == 0 {
+            side * 0.45
+        } else {
+            side
+        };
+    }
+    visible as f32 * (side + gap) - gap + pad
+}
+
+fn pill_add(bar: &norbanner_config::Bar, count: usize) -> bool {
+    // The standalone switcher owns the add button when both are shown.
+    bar.workspaces.pills()
+        && bar.show_add_desktop
+        && count < 20
+        && !bar.entries.iter().any(|e| e.enabled && e.id == "desktops")
+}
+
 fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
     let t = ui.t;
     let Cells { side, gap, pad } = cells(ui);
+    if ui.config.bar.workspaces.pills() {
+        let more = apps.iter().any(|g| g.len() > fit.max_tiles);
+        let folders = folder_slots(&ui.config.bar) + usize::from(more);
+        let add = usize::from(pill_add(&ui.config.bar, apps.len()));
+        let length: f32 = apps
+            .iter()
+            .map(|g| pill_length(cells(ui), g.len(), fit))
+            .sum();
+        return length
+            + (apps.len() + add + usize::from(folders > 0)).saturating_sub(1) as f32
+                * group_gap(t)
+            + side * add as f32
+            + folders as f32 * side
+            + folders.saturating_sub(1) as f32 * gap
+            + pad * 2.;
+    }
     let mut groups: Vec<f32> = apps
         .iter()
         .map(|apps| (apps.len().min(fit.max_tiles) as f32 * (side + gap) - gap).max(0.0))
@@ -1504,8 +1623,16 @@ fn workspaces(
     let pal = *ui.pal;
     let (a, b) = accents(ui);
     let scale = ui.config.appearance.anim();
-    // Squarer than a pill, so the tiles inside read as tiles.
-    ui.p.rect(rect, group_radius(&t, rect), ui.layer);
+    let pills = ui.config.bar.workspaces.pills();
+    let rounded = ui.config.bar.workspaces.round_app_icons;
+    if !pills {
+        let radius = if rounded {
+            t.full
+        } else {
+            group_radius(&t, rect)
+        };
+        ui.p.rect(rect, radius, ui.layer);
+    }
     if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
     }
@@ -1513,14 +1640,17 @@ fn workspaces(
     let desktop_switched = state
         .last_desktop
         .replace(current)
-        .is_some_and(|last| last != current);
+        .is_some_and(|last| last != current)
+        || ui.state.transition(ui.now).is_some();
     let front = ui.state.bar_foreground(ui.now);
     let style = Pieces::of(ui.config);
     let Cells { side, gap, pad } = cells(ui);
     // On an island of its own every cell is a pane, and the icon in it as
     // large as anywhere else.
     let islands = style == Some(Pieces::Islands);
-    let round = if islands {
+    let round = if rounded {
+        side / 2.
+    } else if islands {
         t.rounding.medium.min(side / 2.0)
     } else {
         side * 0.24
@@ -1532,7 +1662,61 @@ fn workspaces(
     let mut tiles: Vec<(usize, Rect, DesktopApp)> = Vec::new();
     let mut pos = start + pad;
     let mut first = true;
-    for group in apps {
+    if pills {
+        let speed = if ui.config.bar.workspaces.switch_animation {
+            scale
+        } else {
+            0.
+        };
+        state.update_pills(apps.len(), current, speed, ui.now);
+    } else {
+        state.pill_tints.clear();
+    }
+    let (cross, width) = along.cross(rect);
+    let mid = cross + width / 2.;
+    for (index, group) in apps.iter().enumerate() {
+        if pills {
+            if !first {
+                pos += group_gap(&t);
+            }
+            first = false;
+            let length = pill_length(cells(ui), group.len(), fit);
+            let depth = (side + pad).min(width);
+            let pill = along.rect((pos, length), (mid - depth / 2., depth));
+            let hit = along.rect((pos, length), (cross, width));
+            ui.click(hit, Action::GoToDesktop(index));
+            let active = state.pill_tints[index].value(ui.now).clamp(0., 1.);
+            let hover = if ui.hovered(hit) { 0.12 } else { 0. };
+            let base = ui.layer.mix(pal.on_surface, hover);
+            let count = group.len().min(fit.max_tiles);
+            if count == 0 {
+                let (x, y) = hit.center();
+                let radius = side.min(length) * (0.13 + 0.12 * active + hover * 0.5);
+                ui.p.circle(
+                    x,
+                    y,
+                    radius,
+                    pal.on_surface.with_alpha(0.42 + hover).mix(a, active),
+                );
+            } else {
+                let radius = if rounded {
+                    t.full
+                } else {
+                    group_radius(&t, pill)
+                };
+                ui.p.rect(pill, radius, base.mix(a, active * 0.36));
+                for (n, (desktop, app)) in group.iter().take(count).enumerate() {
+                    let at = pos + pad / 2. + n as f32 * (side + gap);
+                    tiles.push((
+                        *desktop,
+                        along.rect((at, side), (mid - side / 2., side)),
+                        app.clone(),
+                    ));
+                }
+            }
+            pos += length;
+            continue;
+        }
         if fit.max_tiles == 0 {
             break;
         }
@@ -1546,7 +1730,7 @@ fn workspaces(
                     Rect::new(pos + apart / 2.0 - 0.75, cy - side * 0.3, 1.5, side * 0.6)
                 }
             };
-            if !islands {
+            if !islands && !pills {
                 ui.p.rect(divider, 0.75, pal.outline_variant);
             }
             pos += apart;
@@ -1561,6 +1745,22 @@ fn workspaces(
             pos += side + gap;
         }
         pos -= gap;
+    }
+    if pill_add(&ui.config.bar, apps.len()) {
+        if !first {
+            pos += group_gap(&t);
+        }
+        let tile = along.rect((pos, side), (mid - side / 2., side));
+        ui.button(
+            tile,
+            t.full,
+            pal.on_surface,
+            Action::GoToDesktop(apps.len()),
+        );
+        let (x, y) = tile.center();
+        ui.p.icon(icons::ADD, x, y, side * 0.46, 1., pal.on_surface_variant);
+        first = false;
+        pos += side;
     }
     state.hidden = apps_hidden(apps, fit);
     let more = (!state.hidden.is_empty()).then_some(MORE);
@@ -1578,7 +1778,7 @@ fn workspaces(
                     Rect::new(pos + apart / 2.0 - 0.75, cy - side * 0.3, 1.5, side * 0.6)
                 }
             };
-            if !islands {
+            if !islands && !pills {
                 ui.p.rect(divider, 0.75, pal.outline_variant);
             }
             pos += apart;
@@ -1606,6 +1806,7 @@ fn workspaces(
         neutral
     };
     match style {
+        _ if pills => {}
         Some(style @ Pieces::Islands) => {
             for tile in tiles
                 .iter()
@@ -1640,26 +1841,22 @@ fn workspaces(
             Along::Vertical => tile.y - rect.y,
             Along::Horizontal => tile.x - rect.x,
         });
-    match target {
-        Some(at) if !state.selector_shown => {
-            state.selector.snap(at);
-            state.selector_shown = true;
-        }
-        Some(at) if desktop_switched && !ui.config.bar.workspaces.switch_animation => {
-            state.selector.snap(at);
-        }
-        Some(at) => state
-            .selector
-            .set(at, Curve::ExpressiveFastSpatial, scale, ui.now),
-        None => state.selector_shown = false,
-    }
-    if state.selector_shown {
-        let at = start + state.selector.value(ui.now);
+    if let Some(offset) = state.selector_position(target, settings, desktop_switched, scale, ui.now)
+    {
+        let at = start + offset;
         let square = match along {
             Along::Vertical => Rect::new(cx - side / 2.0, at, side, side),
             Along::Horizontal => Rect::new(at, cy - side / 2.0, side, side),
         };
-        ui.p.rect(square, round, bar_start.with_alpha(0.22));
+        ui.p.rect(
+            square,
+            round,
+            if pills {
+                pal.surface
+            } else {
+                bar_start.with_alpha(0.22)
+            },
+        );
         let long = if islands { side * 0.36 } else { side * 0.5 };
         let accent = mark(ui.config, rect, along, at + side / 2.0, long);
         ui.p.rect_gradient(accent, APP_MARKER_THICKNESS / 2., bar_start, bar_end);
@@ -1675,7 +1872,7 @@ fn workspaces(
         let action = app.action(i);
         let open = !app.windows.is_empty();
         // An open app stands on a tile of its own; a pinned one does not.
-        if open && !is_front && here && style.is_none() {
+        if open && !is_front && here && style.is_none() && !pills {
             ui.p.rect(tile, round, pal.on_surface.with_alpha(0.07));
         }
         let hovered = ui.button(tile, round, pal.on_surface, action);
@@ -1690,7 +1887,13 @@ fn workspaces(
             is_front,
             here,
         );
-        if !ui.app_icon(&app.app_id, icon, &ui.config.bar.icon_theme, opacity) {
+        if !ui.shaped_app_icon(
+            &app.app_id,
+            icon,
+            &ui.config.bar.icon_theme,
+            opacity,
+            rounded,
+        ) {
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
@@ -1728,6 +1931,15 @@ fn workspaces(
                 number = number.max(ui.state.pinned_apps.len());
             }
             number += 1;
+            let number = if pills && app.pinned {
+                ui.state
+                    .pinned_apps
+                    .iter()
+                    .position(|pin| pin.id == app.app_id)
+                    .map_or(number, |i| i + 1)
+            } else {
+                number
+            };
             if numbers && number <= 9 {
                 let ink = (pal.inverse_surface, pal.inverse_on_surface);
                 corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
@@ -1807,12 +2019,19 @@ fn corner_badge(
 
 /// The button of the apps there is no room for: an arrow to where their
 /// bubble comes out, and how many they are.
-fn more_button(ui: &mut Ui, tile: Rect, side: f32, hidden: usize, along: Along) {
+fn more_button(
+    ui: &mut Ui,
+    tile: Rect,
+    side: f32,
+    hidden: usize,
+    along: Along,
+    radius: impl Fn(f32) -> f32,
+) {
     let pal = *ui.pal;
-    ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(MORE));
+    ui.button(tile, radius(0.24), pal.on_surface, Action::OpenFolder(MORE));
     ui.p.rect(
         tile.inset(side * 0.1),
-        side * 0.22,
+        radius(0.22),
         pal.surface_container_highest.fade(0.85),
     );
     // Down is the arrow up turned: the font has only that one.
@@ -1840,15 +2059,18 @@ fn folders(
     along: Along,
 ) {
     let pal = *ui.pal;
+    let rounded = ui.config.bar.workspaces.round_app_icons;
+    let full = ui.t.full;
+    let radius = |fraction| if rounded { full } else { side * fraction };
     let count = ui.config.bar.folders.len();
     for &(k, tile) in tiles {
         if k == count {
             state.add_folder = Some(tile);
-            ui.button(tile, side * 0.24, pal.on_surface, Action::NewFolder);
+            ui.button(tile, radius(0.24), pal.on_surface, Action::NewFolder);
             let (x, y) = tile.center();
             ui.p.outline(
                 tile.inset(side * 0.14),
-                side * 0.2,
+                radius(0.2),
                 1.2,
                 pal.outline.with_alpha(0.6),
             );
@@ -1864,15 +2086,15 @@ fn folders(
         }
         state.folder_tiles.push((tile, k));
         if k == MORE {
-            more_button(ui, tile, side, state.hidden.len(), along);
+            more_button(ui, tile, side, state.hidden.len(), along, radius);
             continue;
         }
         let open = state.folder_open == Some(k) && ui.hovered(tile);
-        ui.button(tile, side * 0.24, pal.on_surface, Action::OpenFolder(k));
+        ui.button(tile, radius(0.24), pal.on_surface, Action::OpenFolder(k));
         let square = tile.inset(side * 0.1);
         ui.p.rect(
             square,
-            side * 0.22,
+            radius(0.22),
             if open {
                 a.with_alpha(0.24)
             } else {
@@ -1905,10 +2127,14 @@ fn folders(
                 } else {
                     (pal.on_surface, 0.1)
                 };
-                ui.p.rect(at.inset(1.0), mini * 0.28, colour.with_alpha(alpha));
+                ui.p.rect(
+                    at.inset(1.0),
+                    if rounded { mini / 2. } else { mini * 0.28 },
+                    colour.with_alpha(alpha),
+                );
                 continue;
             };
-            if !ui.app_icon(id, at, &ui.config.bar.icon_theme, 1.) {
+            if !ui.shaped_app_icon(id, at, &ui.config.bar.icon_theme, 1., rounded) {
                 let (x, y) = at.center();
                 ui.p.circle(x, y, mini / 3.0, pal.outline);
             }
@@ -2714,6 +2940,118 @@ mod tests {
     }
 
     #[test]
+    fn a_missed_switch_frame_does_not_skip_the_grouped_selector_or_gnome_pill() {
+        let settings = Workspaces::default();
+        let mut state = BarState::default();
+        let start = Instant::now();
+        state.begin_frame(start);
+        state.desktop_position(0, 0.6, start);
+        state.selector_position(Some(0.), &settings, false, 0.6, start);
+        state.desktop_position(3, 0.6, start);
+        assert_eq!(
+            state.selector_position(None, &settings, true, 0.6, start),
+            None
+        );
+        assert_eq!(
+            state.selector_position(Some(400.), &settings, true, 0.6, start),
+            Some(0.)
+        );
+
+        let after_stall = start + std::time::Duration::from_millis(75);
+        state.begin_frame(after_stall);
+        let app = state
+            .selector_position(Some(400.), &settings, true, 0.6, after_stall)
+            .unwrap();
+        let desktop = state.desktop_position(3, 0.6, after_stall);
+        assert!(app > 0. && app < 100.);
+        assert!(desktop > 0. && desktop < 1.2);
+        let settled = start + std::time::Duration::from_millis(300);
+        state.begin_frame(settled);
+        assert!(!state.animating(settled));
+        assert_eq!(state.desktop_position(3, 0.6, settled), 3.);
+        assert_eq!(
+            state.selector_position(Some(400.), &settings, false, 0.6, settled),
+            Some(400.)
+        );
+    }
+
+    #[test]
+    fn workspace_slide_spreads_travel_across_frames_at_max_performance() {
+        let settings = Workspaces {
+            app_display: norbanner_config::WorkspaceAppDisplay::Pills,
+            ..Default::default()
+        };
+        let mut state = BarState::default();
+        let start = Instant::now();
+        let mut position = |at, now| {
+            state
+                .selector_position(Some(at), &settings, false, 0.6, now)
+                .unwrap()
+        };
+        assert_eq!(position(0., start), 0.);
+        let mut previous = position(400., start);
+        let mut peak = 0_f32;
+        for frame in 1..=13 {
+            let now = start + std::time::Duration::from_secs_f32(frame as f32 / 60.);
+            let next = position(400., now);
+            assert!((next - previous).abs() < 400. * 0.16);
+            peak = peak.max(next);
+            previous = next;
+        }
+        assert!(peak > 400. && peak < 416.);
+        assert_eq!(previous, 400.);
+    }
+
+    #[test]
+    fn workspace_pills_skip_intermediate_groups_and_bridge_a_focus_gap() {
+        let mut settings = Workspaces {
+            app_display: norbanner_config::WorkspaceAppDisplay::Pills,
+            ..Default::default()
+        };
+        let mut state = BarState::default();
+        let start = Instant::now();
+        state.update_pills(4, 0, 1., start);
+        state.selector_position(Some(20.), &settings, false, 1., start);
+        state.update_pills(4, 3, 1., start);
+        assert_eq!(
+            state.selector_position(None, &settings, true, 1., start),
+            None
+        );
+        let focus = start + std::time::Duration::from_millis(32);
+        assert_eq!(
+            state.selector_position(Some(420.), &settings, false, 1., focus),
+            Some(20.)
+        );
+        let mid = start + std::time::Duration::from_millis(100);
+        assert_eq!(state.pill_tints[1].value(mid), 0.);
+        assert_eq!(state.pill_tints[2].value(mid), 0.);
+        let tint = state.pill_tints[3].value(mid);
+        assert!(tint > 0. && tint < 1.);
+        let pos = state
+            .selector_position(Some(420.), &settings, false, 1., mid)
+            .unwrap();
+        assert!(pos > 20. && pos < 420.);
+        state.update_pills(4, 0, 1., mid);
+        assert_eq!(state.pill_tints[3].value(mid), tint);
+        assert_eq!(
+            state.selector_position(Some(20.), &settings, true, 1., mid),
+            Some(pos)
+        );
+        settings.switch_animation = false;
+        state.update_pills(4, 3, 0., mid);
+        assert_eq!(
+            state.selector_position(Some(420.), &settings, true, 1., mid),
+            Some(420.)
+        );
+        assert!(!state.animating(mid));
+        assert_eq!(
+            state.selector_position(None, &settings, false, 1., mid),
+            None
+        );
+        assert!(state.selector.is_none());
+    }
+
+    #[test]
     fn desktop_pill_moves_evenly_on_an_empty_bar_at_max_performance() {
         let mut state = BarState::default();
         let start = Instant::now();
@@ -3035,6 +3373,70 @@ mod tests {
             );
             assert!(numbered_app(&pins, &desktops, current, 2).is_none());
         }
+    }
+
+    #[test]
+    fn pills_keep_empty_desktops_and_other_instances_of_a_pinned_app() {
+        let (mut apps, mut pins) = taskbar_fixture();
+        apps[1].push(app("pinned", false));
+        apps.push(vec![]);
+        apps.push(vec![]);
+        pins.push(crate::state::PinnedApp {
+            id: "closed".into(),
+            desktop: 3,
+            ..Default::default()
+        });
+        let groups = taskbar_sections_from(
+            &apps,
+            &pins,
+            2,
+            norbanner_config::WorkspaceAppDisplay::Pills,
+            true,
+        );
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[0].len(), 2);
+        assert!(groups[0][0].1.pinned);
+        assert_eq!(groups[1][1].1.app_id, "pinned");
+        assert!(!groups[1][1].1.pinned);
+        assert!(groups[2].is_empty());
+        assert_eq!(
+            groups[3][0].1.action(3),
+            Action::LaunchPin(3, "closed".into())
+        );
+        let hidden = apps_hidden(
+            &groups,
+            Fit {
+                max_tiles: 1,
+                no_weekday: true,
+            },
+        );
+        assert_eq!(hidden.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn pills_respect_the_standalone_switcher_and_share_its_add_button() {
+        let mut config = Config::default();
+        config.bar.show_add_desktop = true;
+        for entry in &mut config.bar.entries {
+            if entry.id == "desktops" {
+                entry.enabled = true;
+            }
+        }
+        let original = visible_entries(&config);
+        assert!(original.contains(&Entry::Desktops));
+        config.bar.workspaces.app_display = norbanner_config::WorkspaceAppDisplay::Pills;
+        assert_eq!(visible_entries(&config), original);
+        assert!(!pill_add(&config.bar, 3));
+        config
+            .bar
+            .entries
+            .iter_mut()
+            .find(|e| e.id == "desktops")
+            .unwrap()
+            .enabled = false;
+        assert!(pill_add(&config.bar, 3));
+        assert!(!visible_entries(&config).contains(&Entry::Desktops));
+        assert!(visible_entries(&config).contains(&Entry::Workspaces));
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub enum Action {
     OpenWindowsNotifications,
     /// Opens the app with this shell id and closes the launcher.
     Launch(String),
+    LaunchPin(usize, String),
     /// Opens the app with this shell id as administrator (UAC), as the
     /// taskbar's "Run as administrator" does.
     LaunchAsAdmin(String),

@@ -79,7 +79,7 @@ impl CubicBezier {
     }
 }
 
-/// The Material 3 easing tokens.
+/// Material 3 easing tokens and shell-specific transitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Curve {
     /// Two-segment path; the default for things entering and changing.
@@ -96,6 +96,8 @@ pub enum Curve {
     ExpressiveFastEffects,
     ExpressiveDefaultEffects,
     ExpressiveSlowEffects,
+    /// A long slide across workspace groups, with a small settling bounce.
+    WorkspaceSlide,
     Linear,
 }
 
@@ -146,6 +148,7 @@ impl Curve {
             Self::ExpressiveFastEffects => CubicBezier::new(0.31, 0.94, 0.34, 1.0),
             Self::ExpressiveDefaultEffects => CubicBezier::new(0.34, 0.8, 0.34, 1.0),
             Self::ExpressiveSlowEffects => CubicBezier::new(0.34, 0.88, 0.34, 1.0),
+            Self::WorkspaceSlide => CubicBezier::new(0.30, 0.42, 0.52, 1.19),
             Self::Emphasized | Self::Linear => return None,
         })
     }
@@ -155,7 +158,7 @@ impl Curve {
     #[must_use]
     pub const fn duration_ms(self) -> u32 {
         match self {
-            Self::ExpressiveFastSpatial => 350,
+            Self::ExpressiveFastSpatial | Self::WorkspaceSlide => 350,
             Self::ExpressiveDefaultSpatial => 500,
             Self::ExpressiveSlowSpatial => 650,
             Self::ExpressiveFastEffects => 150,
@@ -216,6 +219,15 @@ impl Anim {
         self.from = value;
         self.to = value;
         self.duration = Duration::ZERO;
+    }
+
+    /// Limit the jump after a missed frame. Never revive a finished animation
+    /// or charge time from before this motion started.
+    pub fn limit_step(&mut self, previous: Instant, now: Instant, maximum: Duration) {
+        if self.animating(now) {
+            let elapsed = now.saturating_duration_since(previous.max(self.start));
+            self.start += elapsed.saturating_sub(maximum);
+        }
     }
 
     #[must_use]

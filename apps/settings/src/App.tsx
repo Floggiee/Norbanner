@@ -535,7 +535,8 @@ export function App() {
     { section: "panels", label: t.notificationCenter, hint: t.notificationCenterHint, target: "notifications", keywords: "toast alerts banners win+n do not disturb" },
     { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
     { section: "bar", label: t.barIconTheme, target: "bar-icon-theme", keywords: "monochrome taskbar apps color strength custom icon tonal tint color blend stellaria" },
-    { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group" },
+    { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group pills caelestia" },
+    { section: "bar", label: t.roundAppIcons, target: "bar-workspaces", keywords: "taskbar round circular icons pill rounded background backdrop" },
     { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
     { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
     { section: "bar", label: t.themeActiveIndicator, target: "bar-workspaces", keywords: "taskbar active app bar marker theme accent color monochrome" },
@@ -1238,7 +1239,9 @@ export function App() {
             }}
           />
         </Row>
-        <SubRow open={config.bar.entries.some((e) => e.id === "desktops" && e.enabled)} label={t.showAddDesktop}>
+        <SubRow open={config.bar.entries.some((e) => e.id === "desktops" && e.enabled)
+          || (config.bar.workspaces.showWindows && config.bar.workspaces.appDisplay === "pills"
+            && config.bar.entries.some((e) => e.id === "workspaces" && e.enabled))} label={t.showAddDesktop}>
           <Toggle label={t.showAddDesktop} checked={config.bar.showAddDesktop ?? true}
             onChange={(showAddDesktop) => change({ bar: { showAddDesktop } })} />
         </SubRow>
@@ -1305,8 +1308,8 @@ export function App() {
           <Stepper label={t.workspacesApps} min={1} max={20} value={config.bar.workspaces.maxWindowIcons}
             onChange={(maxWindowIcons) => change({ bar: { workspaces: { maxWindowIcons } } })} />
         </SubRow>
-        <SubRow open={config.bar.workspaces.showWindows} label={t.workspaceAppDisplay}
-          hint={t.workspaceAppDisplayHint}>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.workspaceAppDisplay} stacked
+          hint={config.bar.workspaces.appDisplay === "pills" ? t.workspacePillsHint : t.workspaceAppDisplayHint}>
           <Segmented
             label={t.workspaceAppDisplay}
             value={config.bar.workspaces.appDisplay}
@@ -1314,9 +1317,14 @@ export function App() {
               { value: "grouped", label: t.workspaceGrouped },
               { value: "current", label: t.workspaceCurrent },
               { value: "all", label: t.workspaceAll },
+              { value: "pills", label: t.workspacePills },
             ]}
             onChange={(appDisplay) => change({ bar: { workspaces: { appDisplay } } })}
           />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows} label={t.roundAppIcons}>
+          <Toggle label={t.roundAppIcons} checked={config.bar.workspaces.roundAppIcons ?? false}
+            onChange={(roundAppIcons) => change({ bar: { workspaces: { roundAppIcons } } })} />
         </SubRow>
         <SubRow open={config.bar.workspaces.showWindows} label={t.workspaceButtons}>
           <Toggle label={t.workspaceButtons} checked={config.bar.workspaces.showWorkspaceButtons}

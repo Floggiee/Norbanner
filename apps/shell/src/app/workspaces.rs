@@ -2,6 +2,7 @@
 //! made outside Norbanner need a quiet interval to group intermediate IDs.
 
 use super::*;
+use crate::state::DesktopTransition;
 use desktops::{Desktops, Destination};
 use norbanner_core::anim::Curve;
 
@@ -20,6 +21,7 @@ pub(super) struct Pending {
     ready_at: Instant,
     target: Option<Destination>,
     activate: Vec<isize>,
+    launch: Option<String>,
 }
 
 impl Pending {
@@ -29,6 +31,7 @@ impl Pending {
             ready_at: started,
             target,
             activate,
+            launch: None,
         }
     }
 
@@ -61,11 +64,25 @@ pub(super) struct SwitchTiming {
     updated: Instant,
 }
 
+#[derive(Default)]
+pub(super) struct SlideTrace {
+    last_drawn: Option<Instant>,
+    max_gap: Duration,
+    max_render: Duration,
+    frames: u32,
+}
+
+pub(super) fn pin_home(desktops: &Desktops, id: Option<&str>) -> usize {
+    id.and_then(|id| windows::core::GUID::try_from(id).ok())
+        .and_then(|id| desktops.list.iter().position(|desktop| desktop.id == id))
+        .unwrap_or(0)
+}
+
 impl App {
     pub(super) fn go_to_desktop(&mut self, index: usize, activate: Vec<isize>) {
         let started = Instant::now();
         let target = desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
-        self.track_switch(target, activate, started);
+        self.track_switch(target, activate, started, None);
     }
 
     pub(super) fn track_switch(
@@ -73,10 +90,14 @@ impl App {
         target: Option<Destination>,
         activate: Vec<isize>,
         started: Instant,
+        launch: Option<String>,
     ) {
         // Superseding a request also discards its pending window activation.
-        self.state.switching_app = None;
-        self.desktop_switch = target.map(|t| Pending::new(started, Some(t), activate));
+        self.state.desktop_transition = None;
+        self.desktop_switch = target.map(|t| Pending {
+            launch,
+            ..Pending::new(started, Some(t), activate)
+        });
         if self.desktop_switch.is_none() {
             self.schedule_window_refresh();
         }
@@ -92,7 +113,7 @@ impl App {
             return;
         }
         // A new external switch supersedes the last clicked app.
-        self.state.switching_app = None;
+        self.state.desktop_transition = None;
         self.desktop_switch
             .get_or_insert_with(|| Pending::new(now, None, Vec::new()))
             .registry_changed(now);
@@ -130,19 +151,17 @@ impl App {
         }
         if let Some(current) = observed {
             let confirmed = Instant::now();
-            self.state.switching_app = None;
-            if let Some(windows) = pending.activation(&current) {
+            self.state.desktop_transition = None;
+            let activate = pending.activation(&current);
+            if let Some(windows) = activate {
                 shell_launcher::activate(windows);
-                let scale = self.config.appearance.anim();
-                if current != self.state.desktops
-                    && self.config.bar.workspaces.switch_animation
-                    && scale > 0.0
-                {
-                    self.state.switching_app =
-                        Some((windows[0], selector_deadline(Instant::now(), scale)));
-                }
             }
-            self.apply_desktops(current, pending.started, confirmed);
+            let target = activate.and_then(|windows| windows.first().copied());
+            let landed = pending.target.is_some_and(|t| t.matches(&current));
+            self.apply_desktops(current, pending.started, confirmed, target);
+            if landed && let Some(id) = pending.launch {
+                self.perform(Action::Launch(id));
+            }
         } else {
             // Never highlight a guessed desktop or activate an unconfirmed window.
             self.refresh_active();
@@ -150,7 +169,13 @@ impl App {
         }
     }
 
-    fn apply_desktops(&mut self, current: Desktops, started: Instant, confirmed: Instant) {
+    fn apply_desktops(
+        &mut self,
+        current: Desktops,
+        started: Instant,
+        confirmed: Instant,
+        target: Option<isize>,
+    ) {
         if current == self.state.desktops {
             self.refresh_active();
             return;
@@ -158,6 +183,15 @@ impl App {
         if let Some(label) =
             crate::notifications::banners::workspace_change(&self.state.desktops, &current)
         {
+            // Scroll, shortcut and external switches have no clicked app, but
+            // Explorer can still report the old foreground during their slide.
+            let scale = self.config.appearance.anim();
+            self.state.desktop_transition = (self.config.bar.workspaces.switch_animation
+                && scale > 0.)
+                .then(|| DesktopTransition {
+                    target,
+                    until: selector_deadline(Instant::now(), scale),
+                });
             self.state.workspace_notice = self
                 .pointer_screen()
                 .filter(|&i| !tracker::foreground_is_fullscreen(self.screens[i].rect))
@@ -166,13 +200,17 @@ impl App {
                     monitor: self.screens[i].monitor,
                     shown: confirmed,
                 });
-            if self.state.switching_app.is_none() {
+            if self.state.switch_target(Instant::now()).is_none() {
                 self.state.active = None;
             }
         }
-        remap_apps(&self.state.desktops, &current, &mut self.state.desktop_apps);
+        let remapped = remap_apps(&self.state.desktops, &current, &mut self.state.desktop_apps);
         self.state.desktops = current;
-        self.refresh_pinned_apps();
+        // Pill pins belong to a desktop ID. Changing just the active index
+        // leaves their homes and cached windows intact.
+        if remapped || !self.config.bar.workspaces.pills() {
+            self.refresh_pinned_apps();
+        }
         self.desktop_frame = Some(SwitchTiming {
             started,
             confirmed,
@@ -184,27 +222,48 @@ impl App {
         self.mark_screens_dirty();
     }
 
-    pub(super) fn desktop_frame_drawn(&mut self) {
-        let Some(timing) = self.desktop_frame.take() else {
-            return;
-        };
-        let drawn = Instant::now();
-        if std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some() {
-            norbanner_shell::log::line(&format!(
-                "desktop change: confirmed {:?}, apps updated {:?}, frame {:?} since request or first event",
-                timing.confirmed - timing.started,
-                timing.updated - timing.started,
-                drawn - timing.started,
-            ));
+    pub(super) fn desktop_frame_drawn(&mut self, frame_start: Instant) {
+        if let Some(timing) = self.desktop_frame.take() {
+            if std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some() {
+                self.desktop_trace = Some(SlideTrace::default());
+                norbanner_shell::log::line(&format!(
+                    "desktop change: confirmed {:?}, apps updated {:?}, frame {:?} since request or first event",
+                    timing.confirmed - timing.started,
+                    timing.updated - timing.started,
+                    timing.started.elapsed(),
+                ));
+            }
+            self.schedule_window_refresh();
         }
-        self.schedule_window_refresh();
+        // Only measure intervals where the bar requested another frame.
+        // A quiet interval before the window timer fires is not a dropped frame.
+        if let Some(trace) = &mut self.desktop_trace
+            && (trace.frames == 0 || trace.last_drawn.is_some())
+        {
+            let drawn = Instant::now();
+            if let Some(last) = trace.last_drawn {
+                trace.max_gap = trace.max_gap.max(drawn - last);
+            }
+            trace.frames += 1;
+            trace.max_render = trace.max_render.max(drawn - frame_start);
+            trace.last_drawn = self
+                .screens
+                .iter()
+                .any(|s| s.switching_windows(frame_start))
+                .then_some(drawn);
+        }
     }
 
     pub(super) fn schedule_window_refresh(&self) {
         // Enumerating every window and querying its desktop on the UI thread
         // can stall the slide. The cached desktop lists already have its target.
-        let delay = self.state.switching_app.map_or(32, |(_, until)| {
-            (until.saturating_duration_since(Instant::now()).as_millis() as u32 + 1).max(32)
+        let delay = self.state.desktop_transition.map_or(32, |slide| {
+            (slide
+                .until
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32
+                + 1)
+            .max(32)
         });
         // SAFETY: Coalesce with window events, after the first frame was drawn.
         unsafe {
@@ -218,7 +277,7 @@ impl App {
         let now = Instant::now();
         self.desktop_frame.is_some()
             || self.desktop_switch.is_some()
-            || self.state.switch_target(now).is_some()
+            || self.state.transition(now).is_some()
             // Same-desktop clicks have no pending switch, and a slow first
             // frame or animation scale above 1 can outlast the focus guard.
             || self
@@ -237,29 +296,39 @@ impl App {
             return;
         }
         // Also catches desktop changes if the registry watch was unavailable.
-        self.state.switching_app = None;
+        self.state.desktop_transition = None;
         let started = Instant::now();
         if let Some(current) = desktops::read_confirmed()
             && current != self.state.desktops
         {
-            self.apply_desktops(current, started, Instant::now());
+            self.apply_desktops(current, started, Instant::now(), None);
             return;
         }
+        let scan = Instant::now();
         self.refresh_desktop_apps();
+        if let Some(trace) = self.desktop_trace.take() {
+            norbanner_shell::log::line(&format!(
+                "desktop slide: {} frames, longest gap {:?}, longest render {:?}, window scan {:?}",
+                trace.frames,
+                trace.max_gap,
+                trace.max_render,
+                scan.elapsed()
+            ));
+        }
         self.refresh_active();
     }
 }
 
 /// Keep cached windows attached to the same desktop through creation,
 /// removal and reordering. A normal switch needs no moves or allocations.
-fn remap_apps(before: &Desktops, after: &Desktops, apps: &mut Vec<Vec<DesktopApp>>) {
+fn remap_apps(before: &Desktops, after: &Desktops, apps: &mut Vec<Vec<DesktopApp>>) -> bool {
     if before
         .list
         .iter()
         .map(|d| d.id)
         .eq(after.list.iter().map(|d| d.id))
     {
-        return;
+        return false;
     }
     *apps = after
         .list
@@ -274,6 +343,7 @@ fn remap_apps(before: &Desktops, after: &Desktops, apps: &mut Vec<Vec<DesktopApp
                 .unwrap_or_default()
         })
         .collect();
+    true
 }
 
 #[cfg(test)]
@@ -296,11 +366,24 @@ mod tests {
     }
 
     #[test]
+    fn pin_follows_its_desktop_and_falls_back_to_first_when_removed() {
+        let home = format!("{:?}", GUID::from_u128(2));
+        assert_eq!(pin_home(&snapshot(&[1, 2, 3], 0), Some(&home)), 1);
+        assert_eq!(pin_home(&snapshot(&[1, 3, 2], 0), Some(&home)), 2);
+        assert_eq!(pin_home(&snapshot(&[1, 3], 1), Some(&home)), 0);
+        assert_eq!(pin_home(&snapshot(&[1], 0), Some(&home)), 0);
+        assert_eq!(pin_home(&snapshot(&[1, 2], 1), None), 0);
+    }
+
+    #[test]
     fn selector_keeps_its_destination_across_transient_foregrounds() {
         let start = Instant::now();
         let end = selector_deadline(start, 1.0);
         let mut state = SystemState {
-            switching_app: Some((7, end)),
+            desktop_transition: Some(DesktopTransition {
+                target: Some(7),
+                until: end,
+            }),
             ..Default::default()
         };
         assert_eq!(state.bar_foreground(start), Some(7));
@@ -311,8 +394,35 @@ mod tests {
         });
         assert_eq!(state.bar_foreground(start + RETRY), Some(7));
         assert_eq!(state.bar_foreground(end), Some(3));
-        state.switching_app = None;
+        state.desktop_transition = None;
         assert_eq!(state.bar_foreground(start + RETRY), Some(3));
+    }
+
+    #[test]
+    fn switching_without_an_app_filters_stale_focus_but_accepts_shared_windows() {
+        let now = Instant::now();
+        let end = selector_deadline(now, 0.6);
+        let state = SystemState {
+            desktop_apps: vec![
+                vec![DesktopApp {
+                    windows: vec![11, 12],
+                    ..Default::default()
+                }],
+                vec![],
+            ],
+            shared_windows: [12].into(),
+            desktops: snapshot(&[1, 2], 1),
+            desktop_transition: Some(DesktopTransition {
+                target: None,
+                until: end,
+            }),
+            ..Default::default()
+        };
+        assert!(state.transient_foreground(11, now));
+        assert!(!state.transient_foreground(12, now));
+        assert!(!state.transient_foreground(13, now));
+        assert!(!state.transient_foreground(11, end));
+        assert_eq!(state.bar_foreground(now), None);
     }
 
     #[test]
@@ -328,7 +438,10 @@ mod tests {
         let mut state = SystemState {
             desktop_apps: apps.into(),
             desktops: snapshot(&[1, 2, 3], 2),
-            switching_app: Some((33, end)),
+            desktop_transition: Some(DesktopTransition {
+                target: Some(33),
+                until: end,
+            }),
             ..Default::default()
         };
         assert!(state.transient_foreground(11, now));
@@ -338,13 +451,19 @@ mod tests {
         assert!(!state.transient_foreground(22, end));
 
         state.desktops.current = 0;
-        state.switching_app = Some((11, end));
+        state.desktop_transition = Some(DesktopTransition {
+            target: Some(11),
+            until: end,
+        });
         assert!(state.transient_foreground(22, now));
         assert!(!state.transient_foreground(11, now));
 
         // A deliberate switch to the game must still hide the bar.
         state.desktops.current = 1;
-        state.switching_app = Some((22, end));
+        state.desktop_transition = Some(DesktopTransition {
+            target: Some(22),
+            until: end,
+        });
         assert!(!state.transient_foreground(22, now));
     }
 
@@ -435,7 +554,9 @@ mod tests {
             ..Default::default()
         };
         let mut apps = vec![vec![], vec![app.clone()]];
-        remap_apps(&snapshot(&[1, 2], 0), &snapshot(&[2, 3], 1), &mut apps);
+        let switched = snapshot(&[1, 2], 1);
+        assert!(!remap_apps(&snapshot(&[1, 2], 0), &switched, &mut apps));
+        assert!(remap_apps(&switched, &snapshot(&[2, 3], 1), &mut apps));
         assert_eq!(apps, vec![vec![app], vec![]]);
     }
 }

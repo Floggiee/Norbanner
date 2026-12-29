@@ -625,21 +625,22 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
         }
         // Restoration and focus are separate requests. A transient shell
         // flyout can reject activation, but must not leave the app minimized.
-        if !request_focus(front) {
+        if !request_focus(front) || windows.len() == 1 {
             return;
         }
-        // Foreground activation is asynchronous across input queues. Wait
-        // briefly for it to settle; never stack background peers on refusal.
-        if SendMessageTimeoutW(
-            front,
-            WM_NULL,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG,
-            100,
-            None,
-        )
-        .0 == 0
+        // Only stacking peers needs confirmation. Never wait for a single
+        // window (or an already focused group) before drawing the bar.
+        if GetForegroundWindow() != front
+            && SendMessageTimeoutW(
+                front,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                100,
+                None,
+            )
+            .0 == 0
         {
             return;
         }

@@ -167,6 +167,8 @@ pub enum WorkspaceAppDisplay {
     /// Running apps remain grouped by desktop.
     #[default]
     Grouped,
+    /// Combine desktop switching and per-desktop pins.
+    Pills,
     /// Show only running apps on the current desktop.
     Current,
     /// Show running apps from every desktop without group separators.
@@ -376,12 +378,19 @@ impl Border {
     }
 }
 
+impl Workspaces {
+    pub fn pills(&self) -> bool {
+        self.show_windows && self.app_display == WorkspaceAppDisplay::Pills
+    }
+}
+
 section!(Workspaces {
     shown: u32 = 3,
     active_indicator: bool = true,
     show_windows: bool = true,
     switch_animation: bool = true,
     windows_switch_animation: bool = true,
+    round_app_icons: bool = false,
     dim_inactive_apps: bool = true,
     show_open_indicators: bool = true,
     open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
@@ -632,6 +641,8 @@ section!(
         /// first pin or unpin in the bar starts this list from them.
         #[serde(skip_serializing_if = "Option::is_none")]
         pins: Option<Vec<String>> = None,
+        /// App ID to Windows desktop GUID. Unassigned pins live on desktop one.
+        pin_desktops: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// The user's app folders beside the pins (Games, Office…), each
         /// opening as a bubble of its apps.
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2340,6 +2351,7 @@ mod tests {
             WorkspaceAppDisplay::Grouped
         );
         assert!(config.bar.workspaces.switch_animation);
+        assert!(!config.bar.workspaces.round_app_icons);
         assert!(config.bar.workspaces.dim_inactive_apps);
         assert!(config.bar.workspaces.show_open_indicators);
         assert_eq!(

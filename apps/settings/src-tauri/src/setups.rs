@@ -346,6 +346,10 @@ fn settle(config: &mut Config, current: &Config, notes: &BTreeMap<u64, String>) 
     config.bar.pins.clone_from(&current.bar.pins);
     config
         .bar
+        .pin_desktops
+        .clone_from(&current.bar.pin_desktops);
+    config
+        .bar
         .icon_theme
         .overrides
         .clone_from(&current.bar.icon_theme.overrides);
@@ -915,6 +919,7 @@ fn save_to(path: &Path, what: What, screen: u32) -> Result<Saved, String> {
     let mut config = crate::get_config()?;
     // The apps are this computer's: loading it would not bring them.
     config.bar.pins = None;
+    config.bar.pin_desktops.clear();
     config.bar.icon_theme.overrides.clear();
     config.launcher.icon_theme.overrides.clear();
     config.bar.folders.clear();
