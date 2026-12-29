@@ -4,7 +4,12 @@
 //! program already on the computer. The launcher lists them as apps.
 //!
 //! A plugin is a program of its own: it runs in its own process, never
-//! inside the shell, and only when the user opens it.
+//! inside the shell, and only when the user opens it or asks for it to open
+//! with Norbanner.
+//!
+//! One repository may keep several, each in `plugins/<name>` with releases of
+//! its own (`<name>-v1.0.0`): that is how Norbanner's own are kept. See
+//! `plugins/README.md`.
 
 use std::{
     fs, io,
@@ -13,6 +18,13 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+
+mod catalogue;
+mod readme;
+mod running;
+
+pub use catalogue::{Entry, catalogue, newest};
+pub use readme::{guide, link, picture, readme};
 
 use crate::google_fonts::get;
 
@@ -24,7 +36,8 @@ const MAX_PROGRAM: usize = 512 * 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Plugin {
-    /// `owner/repo`, or the program's path for one on the computer.
+    /// `owner/repo`, `owner/repo/plugins/name`, or the program's path for one
+    /// on the computer.
     pub id: String,
     pub name: String,
     pub description: String,
@@ -36,6 +49,71 @@ pub struct Plugin {
     pub latest: String,
     /// The program to open, once installed.
     pub path: String,
+    /// Whether it opens with Norbanner.
+    pub autostart: bool,
+}
+
+/// Where on GitHub a plugin is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// `owner/repo`.
+    pub repository: String,
+    /// Its folder's name in `plugins/`, in a repository that has several.
+    pub folder: Option<String>,
+}
+
+impl Source {
+    /// What the user typed, or an id: a repository, or a folder of its
+    /// `plugins`, or a link to either.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let repository = parse_repository(text);
+        let link = text.trim().split(['?', '#']).next()?.trim_end_matches('/');
+        let path = match link.split_once("github.com/") {
+            Some((_, path)) => path,
+            None => link,
+        };
+        let parts: Vec<&str> = path.split('/').collect();
+        let (owner, repo, folder) = match parts[..] {
+            [owner, repo, "plugins", name] => (owner, repo, name),
+            [owner, repo, "tree" | "blob", _, "plugins", name, ..] => (owner, repo, name),
+            _ => {
+                return Some(Self {
+                    repository: repository?,
+                    folder: None,
+                });
+            }
+        };
+        // Only a link to GitHub, or no link at all.
+        if link.contains("://") && repository.is_none() {
+            return None;
+        }
+        let repository = parse_repository(&format!("{owner}/{repo}"))?;
+        valid(folder).then(|| Self {
+            repository,
+            folder: Some(folder.to_owned()),
+        })
+    }
+
+    #[must_use]
+    pub fn id(&self) -> String {
+        match &self.folder {
+            Some(name) => format!("{}/plugins/{name}", self.repository),
+            None => self.repository.clone(),
+        }
+    }
+
+    /// Its page on GitHub.
+    #[must_use]
+    pub fn page(&self) -> String {
+        match &self.folder {
+            Some(name) => format!(
+                "https://github.com/{}/tree/HEAD/plugins/{name}",
+                self.repository
+            ),
+            None => format!("https://github.com/{}", self.repository),
+        }
+    }
 }
 
 /// A release's file to download.
@@ -101,15 +179,17 @@ pub fn parse_repository(text: &str) -> Option<String> {
     let mut parts = text.split(['/', '?', '#']);
     let (owner, repo) = (parts.next()?, parts.next()?);
     let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part.len() <= 100
-            && !part.chars().all(|c| c == '.')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
     (valid(owner) && valid(repo)).then(|| format!("{owner}/{repo}"))
+}
+
+/// Whether GitHub allows it as a name.
+fn valid(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= 100
+        && !part.chars().all(|c| c == '.')
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 fn api(path: &str) -> Result<serde_json::Value, String> {
@@ -169,26 +249,48 @@ fn choose(repository: &str, release: &serde_json::Value) -> Option<Asset> {
         .map(|(_, asset)| asset)
 }
 
-fn latest(repository: &str) -> Result<(String, Asset), String> {
-    let release = api(&format!("/repos/{repository}/releases/latest")).map_err(|e| {
+/// The newest release of a folder's plugin among all of its repository's.
+fn newest_of<'a>(name: &str, releases: &'a serde_json::Value) -> Option<&'a serde_json::Value> {
+    let prefix = format!("{name}-v");
+    let is = |release: &serde_json::Value, key: &str| {
+        release.get(key).and_then(serde_json::Value::as_bool) == Some(true)
+    };
+    releases.as_array()?.iter().find(|release| {
+        text(release, "tag_name").starts_with(&prefix)
+            && !is(release, "draft")
+            && !is(release, "prerelease")
+    })
+}
+
+fn latest(source: &Source) -> Result<(String, Asset), String> {
+    let repository = &source.repository;
+    let none = |e: String| {
         if e.ends_with("404") {
             "no_release".into()
         } else {
             e
         }
-    })?;
+    };
+    let release = match &source.folder {
+        None => api(&format!("/repos/{repository}/releases/latest")).map_err(none)?,
+        Some(name) => {
+            let all = api(&format!("/repos/{repository}/releases?per_page=100")).map_err(none)?;
+            newest_of(name, &all).ok_or("no_release")?.clone()
+        }
+    };
     let asset = choose(repository, &release).ok_or("no_program")?;
     Ok((text(&release, "tag_name"), asset))
 }
 
-/// Adds the GitHub repository in `typed` (not installed yet) and returns it.
+/// Adds the GitHub repository, or the folder of one, in `typed` (not
+/// installed yet) and returns it.
 ///
 /// # Errors
 /// A short key the window has words for (`bad_repository`, `not_found`,
 /// `no_release`, `no_program`), or what went wrong.
 pub fn add_repository(typed: &str) -> Result<Plugin, String> {
-    let repository = parse_repository(typed).ok_or("bad_repository")?;
-    let about = api(&format!("/repos/{repository}")).map_err(|e| {
+    let source = Source::parse(typed).ok_or("bad_repository")?;
+    let about = api(&format!("/repos/{}", source.repository)).map_err(|e| {
         if e.ends_with("404") {
             "not_found".into()
         } else {
@@ -196,14 +298,30 @@ pub fn add_repository(typed: &str) -> Result<Plugin, String> {
         }
     })?;
     // As GitHub writes it (and where it moved to, if it was renamed).
-    let repository = parse_repository(&text(&about, "full_name")).unwrap_or(repository);
-    let (tag, _) = latest(&repository)?;
+    let source = Source {
+        repository: parse_repository(&text(&about, "full_name")).unwrap_or(source.repository),
+        folder: source.folder,
+    };
+    let (tag, _) = latest(&source)?;
+    let id = source.id();
+    let known = catalogue()
+        .into_iter()
+        .find(|e| e.id.eq_ignore_ascii_case(&id));
     let plugin = Plugin {
-        name: text(&about, "name"),
-        description: text(&about, "description"),
+        name: match (&known, &source.folder) {
+            (Some(entry), _) => entry.name.clone(),
+            (None, Some(folder)) => folder.clone(),
+            (None, None) => text(&about, "name"),
+        },
+        // The repository's own words are not about one of its folders.
+        description: match source.folder {
+            Some(_) => String::new(),
+            None => text(&about, "description"),
+        },
         github: true,
         latest: tag,
-        id: repository,
+        autostart: known.is_some_and(|entry| entry.stays),
+        id,
         ..Default::default()
     };
     edit(|plugins| {
@@ -255,13 +373,13 @@ pub fn add_program(path: &Path) -> Result<Plugin, String> {
     })
 }
 
-/// Where a repository's program is kept.
-fn home(repository: &str) -> PathBuf {
-    folder().join(repository.replace('/', "~"))
+/// Where the program of a plugin from GitHub is kept.
+fn home(source: &Source) -> PathBuf {
+    folder().join(source.id().replace('/', "~"))
 }
 
 /// Downloads the newest release of a plugin and keeps it, over the one
-/// there was.
+/// there was: an open one is asked to close first, and opens again after.
 ///
 /// # Errors
 /// A key as in [`add_repository`], `bad_download` when the file is not what
@@ -271,8 +389,8 @@ pub fn install(id: &str) -> Result<Plugin, String> {
     if !plugin.github {
         return Ok(plugin);
     }
-    let repository = parse_repository(&plugin.id).ok_or("bad_repository")?;
-    let (tag, asset) = latest(&repository)?;
+    let source = Source::parse(&plugin.id).ok_or("bad_repository")?;
+    let (tag, asset) = latest(&source)?;
     if asset.size > MAX_PROGRAM as u64 {
         return Err("bad_download".into());
     }
@@ -289,12 +407,13 @@ pub fn install(id: &str) -> Result<Plugin, String> {
     if !matches {
         return Err("bad_download".into());
     }
-    let home = home(&repository);
+    let home = home(&source);
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let target = home.join(&asset.name);
     let temporary = home.join("download.tmp");
     fs::write(&temporary, &body).map_err(|e| e.to_string())?;
-    if fs::rename(&temporary, &target).is_err() {
+    let was_open = is_open(&plugin);
+    if (was_open && !running::close(&plugin.path)) || fs::rename(&temporary, &target).is_err() {
         let _ = fs::remove_file(&temporary);
         return Err("in_use".into());
     }
@@ -305,7 +424,7 @@ pub fn install(id: &str) -> Result<Plugin, String> {
         format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", asset.url),
     );
     let new = target.display().to_string();
-    edit(|plugins| {
+    let installed = edit(|plugins| {
         let Some(plugin) = plugins.iter_mut().find(|p| p.id == id) else {
             return Err("not_found".to_string());
         };
@@ -317,7 +436,11 @@ pub fn install(id: &str) -> Result<Plugin, String> {
         plugin.version.clone_from(&tag);
         plugin.latest = tag;
         Ok(plugin.clone())
-    })?
+    })??;
+    if was_open {
+        let _ = open(id);
+    }
+    Ok(installed)
 }
 
 /// Looks for newer releases of every repository and returns the list.
@@ -329,7 +452,10 @@ pub fn refresh() -> Result<Vec<Plugin>, String> {
     let seen: Vec<(String, String)> = list()
         .into_iter()
         .filter(|p| p.github)
-        .filter_map(|p| latest(&p.id).ok().map(|(tag, _)| (p.id, tag)))
+        .filter_map(|p| {
+            let (tag, _) = latest(&Source::parse(&p.id)?).ok()?;
+            Some((p.id, tag))
+        })
         .collect();
     edit(|plugins| {
         for (id, tag) in seen {
@@ -349,9 +475,12 @@ pub fn refresh() -> Result<Vec<Plugin>, String> {
 pub fn remove(id: &str) -> Result<(), String> {
     let plugin = find(id)?;
     if plugin.github
-        && let Some(repository) = parse_repository(&plugin.id)
+        && let Some(source) = Source::parse(&plugin.id)
     {
-        let home = home(&repository);
+        if is_open(&plugin) && !running::close(&plugin.path) {
+            return Err("in_use".into());
+        }
+        let home = home(&source);
         if home.exists() && fs::remove_dir_all(&home).is_err() {
             return Err("in_use".into());
         }
@@ -369,6 +498,63 @@ pub fn open(id: &str) -> Result<(), String> {
         return Err("not_installed".into());
     }
     crate::launcher::open(&plugin.path).map_err(|e| e.to_string())
+}
+
+/// Whether an installed plugin is open now.
+#[must_use]
+pub fn is_open(plugin: &Plugin) -> bool {
+    !running::of(&plugin.path).is_empty()
+}
+
+/// The plugins with whether each is open.
+#[must_use]
+pub fn list_open() -> Vec<(Plugin, bool)> {
+    let programs = running::all();
+    list()
+        .into_iter()
+        .map(|plugin| {
+            let open = !plugin.path.is_empty()
+                && (programs.iter()).any(|(_, path)| path.eq_ignore_ascii_case(&plugin.path));
+            (plugin, open)
+        })
+        .collect()
+}
+
+/// Asks an open plugin to close.
+///
+/// # Errors
+/// `in_use` when it stays open: it may be asking something.
+pub fn close(id: &str) -> Result<(), String> {
+    let plugin = find(id)?;
+    if running::close(&plugin.path) {
+        Ok(())
+    } else {
+        Err("in_use".into())
+    }
+}
+
+/// Whether a plugin opens with Norbanner from now on.
+///
+/// # Errors
+/// `not_found`, or why the list could not be saved.
+pub fn set_autostart(id: &str, on: bool) -> Result<(), String> {
+    edit(|plugins| {
+        let plugin = plugins.iter_mut().find(|p| p.id == id);
+        plugin.map(|p| p.autostart = on).ok_or("not_found".into())
+    })?
+}
+
+/// Opens those that open with Norbanner and are not open yet.
+pub fn start() {
+    for (plugin, open_now) in list_open() {
+        if plugin.autostart
+            && !open_now
+            && !plugin.path.is_empty()
+            && let Err(error) = open(&plugin.id)
+        {
+            crate::log::line(&format!("the plugin {} did not open: {error}", plugin.id));
+        }
+    }
 }
 
 fn find(id: &str) -> Result<Plugin, String> {
@@ -415,6 +601,47 @@ mod tests {
         ] {
             assert_eq!(parse_repository(typed), None, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_folder_of_a_repository_is_a_plugin_too() -> Result<(), String> {
+        for typed in [
+            "o/r/plugins/pet",
+            "https://github.com/o/r/tree/main/plugins/pet",
+            "github.com/o/r/tree/main/plugins/pet/",
+            "https://github.com/o/r/blob/main/plugins/pet/README.md",
+            "https://github.com/o/r/plugins/pet?x=1",
+        ] {
+            let source = Source::parse(typed).ok_or(typed)?;
+            assert_eq!(source.id(), "o/r/plugins/pet", "{typed}");
+            assert_eq!(Source::parse(&source.id()), Some(source));
+        }
+        let whole = Source::parse("https://github.com/o/r/tree/main/src").ok_or("no source")?;
+        assert_eq!((whole.id().as_str(), whole.folder), ("o/r", None));
+        for typed in [
+            "https://example.com/o/r/plugins/pet",
+            "https://example.com/github.com/o/r/plugins/pet",
+            "o/r/plugins/..",
+            "o/r/other/pet",
+        ] {
+            assert_eq!(Source::parse(typed), None, "{typed}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_has_its_own_releases() {
+        let all = serde_json::json!([
+            { "tag_name": "v0.2.43" },
+            { "tag_name": "pet-v0.3.0", "draft": true },
+            { "tag_name": "pet-v0.2.1", "prerelease": true },
+            { "tag_name": "petal-v9.0.0" },
+            { "tag_name": "pet-v0.2.0" },
+            { "tag_name": "pet-v0.1.0" },
+        ]);
+        let tag = |name| newest_of(name, &all).map(|r| text(r, "tag_name"));
+        assert_eq!(tag("pet").as_deref(), Some("pet-v0.2.0"));
+        assert_eq!(tag("other"), None);
     }
 
     fn release(names: &[&str]) -> serde_json::Value {

@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Kinds the toolbar can add, in its order.
-pub const KINDS: [&str; 11] = [
+pub const KINDS: [&str; 10] = [
     "clock",
     "music",
     "lyrics",
@@ -36,7 +36,6 @@ pub const KINDS: [&str; 11] = [
     "visualizer",
     "date",
     "text",
-    "mascot",
 ];
 
 /// Size of an icon's cell on the desktop, in logical pixels.
@@ -598,7 +597,6 @@ fn draw_one(
             crate::modules::clocks::date_widget(&mut w_ui, widget, inner, ink);
         }
         "text" => super::text::draw(&mut w_ui, widget, r, bounds, i, view),
-        super::mascot::KIND => super::mascot::draw(&mut w_ui, widget, r),
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
@@ -631,8 +629,7 @@ pub fn gives_way(widget: &Widget) -> bool {
     widget.in_depth() || widget.kind == "lyrics"
 }
 
-/// The widgets that move among those `placed` (the mascot, and with `sound`
-/// those that move with the music): their index,
+/// The widgets that move with the music among those `placed`: their index,
 /// their place and how far what they draw reaches. None when something else
 /// (`around`, another widget) is within that reach, as it would be wiped
 /// with it.
@@ -641,7 +638,6 @@ pub fn moving(
     placed: &[(usize, Rect)],
     around: &[Rect],
     bounds: Rect,
-    sound: bool,
 ) -> Vec<(usize, Rect, Rect)> {
     let touch = |a: &Rect, b: &Rect| {
         a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
@@ -651,17 +647,10 @@ pub fn moving(
         let Some(widget) = widgets.get(i) else {
             return Vec::new();
         };
-        let her = widget.kind == super::mascot::KIND;
-        if !her && !(sound && moves_with_music(widget)) {
+        if !moves_with_music(widget) {
             continue;
         }
-        // Without a card she stays within her place.
-        let more = if her && widget.background == "none" {
-            0.0
-        } else {
-            SHADOW
-        };
-        let all = reach(widget, r, more);
+        let all = reach(widget, r, SHADOW);
         // On whole pixels at any scale in quarters: an edge drawn through one
         // over and over leaves a line.
         let (back, on) = (
@@ -678,7 +667,7 @@ pub fn moving(
         if around.iter().any(|a| touch(a, &reach))
             || placed
                 .iter()
-                .any(|(j, other)| *j != i && touch(&other.inset(more - SHADOW), &reach))
+                .any(|(j, other)| *j != i && touch(other, &reach))
             || out.iter().any(|(_, _, other)| touch(other, &reach))
         {
             return Vec::new();
@@ -4369,7 +4358,6 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
         (crate::strings::word("visualizer"), icons::GRAPHIC_EQ),
         (crate::strings::word("w_date"), icons::APPS),
         (crate::strings::word("w_text"), icons::EDIT),
-        (crate::strings::word("w_mascot"), icons::MOOD),
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;
