@@ -19,7 +19,12 @@ use std::{
     env, fs,
     mem::size_of,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
 };
 
 use windows::{
@@ -68,6 +73,10 @@ const GHOST_STYLES: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 static TAKEN: AtomicBool = AtomicBool::new(false);
 /// It has to be off completely, not only see-through.
 static OFF: AtomicBool = AtomicBool::new(false);
+/// Serializes background visibility repairs against `take_over` and `give_back`.
+static REPAIR_LOCK: Mutex<()> = Mutex::new(());
+/// Coalesced wake-up channel for the background taskbar repair worker.
+static REPAIR_TX: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
 
 /// Whether the taskbar, while taken over, is off completely: with an empty
 /// window region nothing of it shows or takes the mouse.
@@ -75,11 +84,51 @@ pub fn set_off(off: bool) {
     OFF.store(off, Ordering::Relaxed);
 }
 
-/// Hides the taskbar again if `hwnd` is one Explorer just showed or moved.
-/// Called for each window event of Explorer's, so it is quick to say no.
+/// Schedules a visibility check on a background thread when `hwnd` is one of
+/// Explorer's taskbar windows. Called from the WinEvent hook on the UI thread,
+/// so it avoids cross-process window queries and `SHAppBarMessage` IPC there.
 pub fn repair_if_shown(hwnd: HWND) {
-    if TAKEN.load(Ordering::Relaxed) && is_taskbar_class(hwnd) && !is_put_away(hwnd) {
-        take_over();
+    if TAKEN.load(Ordering::Acquire) && is_taskbar_class(hwnd) {
+        request_repair();
+    }
+}
+
+/// Wakes the coalesced background worker to re-hide any taskbar window that
+/// Explorer made visible or gave a region back to, without calling
+/// `SHAppBarMessage` (which stalls re-entrantly through `TrayHost` during
+/// virtual desktop switches).
+pub fn request_repair() {
+    if !TAKEN.load(Ordering::Acquire) {
+        return;
+    }
+    let tx = REPAIR_TX.get_or_init(|| {
+        let (send, recv) = mpsc::sync_channel::<()>(1);
+        thread::Builder::new()
+            .name("taskbar-repair".into())
+            .spawn(move || {
+                while recv.recv().is_ok() {
+                    repair_visibility();
+                }
+            })
+            .ok()
+            .map(|_| send)
+    });
+    if let Some(tx) = tx {
+        let _ = tx.try_send(());
+    }
+}
+
+fn repair_visibility() {
+    let _guard = REPAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !TAKEN.load(Ordering::Acquire) {
+        return;
+    }
+    let off = OFF.load(Ordering::Relaxed);
+    for hwnd in taskbars() {
+        if !is_put_away(hwnd) {
+            let _ = is_ghosted(hwnd) || set_ghost(hwnd, true);
+            set_no_area(hwnd, off, false);
+        }
     }
 }
 
@@ -115,7 +164,7 @@ fn has_no_area(hwnd: HWND) -> bool {
 
 /// Leaves the window with nothing to draw or click, or gives it back its
 /// whole area.
-fn set_no_area(hwnd: HWND, none: bool) {
+fn set_no_area(hwnd: HWND, none: bool, redraw: bool) {
     if has_no_area(hwnd) == none {
         return;
     }
@@ -124,11 +173,11 @@ fn set_no_area(hwnd: HWND, none: bool) {
     unsafe {
         if none {
             let empty = CreateRectRgn(0, 0, 0, 0);
-            if SetWindowRgn(hwnd, Some(empty), true) == 0 {
+            if SetWindowRgn(hwnd, Some(empty), redraw) == 0 {
                 let _ = DeleteObject(empty.into());
             }
         } else {
-            SetWindowRgn(hwnd, None, true);
+            SetWindowRgn(hwnd, None, redraw);
         }
     }
 }
@@ -144,8 +193,9 @@ fn state_file() -> PathBuf {
 /// Idempotent; can be called again after Explorer restarts or Windows redraws
 /// the taskbar.
 pub fn take_over() -> bool {
+    let _guard = REPAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let taken = take_over_taskbars(&taskbars(), &state_file());
-    TAKEN.store(true, Ordering::Relaxed);
+    TAKEN.store(true, Ordering::Release);
     taken
 }
 
@@ -181,7 +231,7 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
     let mut hidden = true;
     for &hwnd in bars {
         hidden &= is_ghosted(hwnd) || set_ghost(hwnd, true);
-        set_no_area(hwnd, OFF.load(Ordering::Relaxed));
+        set_no_area(hwnd, OFF.load(Ordering::Relaxed), true);
     }
     hidden
 }
@@ -205,18 +255,19 @@ pub fn give_back_on_exit() {
 /// Restores the taskbar to its state before `take_over`. Has no effect if the
 /// dock did not take it over.
 pub fn give_back() {
-    TAKEN.store(false, Ordering::Relaxed);
+    TAKEN.store(false, Ordering::Release);
+    let _guard = REPAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let file = state_file();
     let Ok(original) = fs::read_to_string(&file) else {
         // No saved state; make sure the taskbar is visible anyway.
         for hwnd in taskbars() {
-            set_no_area(hwnd, false);
+            set_no_area(hwnd, false, true);
             set_ghost(hwnd, false);
         }
         return;
     };
     for hwnd in taskbars() {
-        set_no_area(hwnd, false);
+        set_no_area(hwnd, false, true);
         set_ghost(hwnd, false);
     }
     set_autohide(original.trim() == "1");
@@ -344,9 +395,9 @@ mod tests {
             let reset_was_detected = !is_ghosted(window);
             let hidden_again = set_ghost(window, true);
             let whole = !has_no_area(window);
-            set_no_area(window, true);
+            set_no_area(window, true, true);
             let gone = has_no_area(window);
-            set_no_area(window, false);
+            set_no_area(window, false, true);
             let back = !has_no_area(window);
             let restored = set_ghost(window, false);
             let styles = GetWindowLongPtrW(window, GWL_EXSTYLE);

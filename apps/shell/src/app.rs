@@ -8566,8 +8566,8 @@ impl App {
             self.config_stamp = stamp;
             self.reload_config();
         }
-        if self.config.general.replace_taskbar && taskbar::needs_visibility_repair() {
-            taskbar::take_over();
+        if self.config.general.replace_taskbar {
+            taskbar::request_repair();
         }
         // Windows restarted Start, or had not made it yet.
         if hotkeys::start_off() && start_menu::needs_hiding() {
