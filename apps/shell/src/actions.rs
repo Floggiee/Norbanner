@@ -148,6 +148,9 @@ pub enum Action {
     BluetoothSwitch(String, bool),
     /// Opens the background apps bubble (a click on the tray button).
     ShowTrayBubble,
+    /// Refreshes the background apps bubble (re-syncs live icons and
+    /// re-announces `TaskbarCreated` with a cooldown).
+    RefreshTray,
     /// Brings forward (or opens) a background app from the tray bubble.
     OpenTrayApp(String),
     /// Closes a background app from the tray bubble.

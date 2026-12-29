@@ -212,8 +212,9 @@ enum Work {
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
-    /// The apps running in the background, for the tray bubble.
-    Tray(Vec<norbanner_shell::tray_apps::TrayApp>),
+    /// The apps running in the background, for the tray bubble, tagged with
+    /// the `tray_host::revision()` captured before scanning.
+    Tray(u64, Vec<norbanner_shell::tray_apps::TrayApp>),
     /// The apps with sound, for the volume mixer.
     Mixer(Vec<norbanner_shell::mixer::AppVolume>),
     /// The speakers and the microphones, for the volume mixer.
@@ -1301,6 +1302,10 @@ pub struct App {
     /// Receives the notification area's icons while the shell replaces the
     /// taskbar, so the background apps bubble can press them.
     tray_host: Option<crate::tray_host::TrayHost>,
+    /// Last `tray_host::revision()` applied to `self.state.tray`, and whether
+    /// a background refresh worker is currently in flight.
+    tray_revision: u64,
+    tray_pending: bool,
     /// The screen whose window has the keyboard (launcher/session open).
     keyboard: Option<isize>,
     /// Whether media timeline updates are subscribed (only while a
@@ -1377,6 +1382,32 @@ pub struct App {
     liquid: bool,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
+}
+
+/// Apps running in the background: preserves Windows 11's
+/// `HKCU\Control Panel\NotifyIconSettings` order and friendly tooltip names
+/// first (backfilling any missing icon from live `TrayHost` icons), then
+/// appends any live icons not listed in the registry (all icons on Windows 10,
+/// plus freshly started/updated apps on Windows 11).
+fn running_tray_apps() -> Vec<norbanner_shell::tray_apps::TrayApp> {
+    let mut apps = norbanner_shell::tray_apps::running();
+    let mut by_path: std::collections::HashMap<String, usize> = apps
+        .iter()
+        .enumerate()
+        .map(|(i, app)| (app.path.to_lowercase(), i))
+        .collect();
+    for live in crate::tray_host::running() {
+        let key = live.path.to_lowercase();
+        if let Some(&idx) = by_path.get(&key) {
+            if apps[idx].icon.is_none() && live.icon.is_some() {
+                apps[idx].icon = live.icon;
+            }
+        } else {
+            by_path.insert(key, apps.len());
+            apps.push(live);
+        }
+    }
+    apps
 }
 
 impl App {
@@ -1537,6 +1568,8 @@ impl App {
             reservation_repairs: Vec::new(),
             reservation_paused: None,
             tray_host: None,
+            tray_revision: 0,
+            tray_pending: false,
             keyboard: None,
             media_progress: false,
             pending_activation: None,
@@ -1591,7 +1624,7 @@ impl App {
         taskbar::set_off(app.config.general.taskbar_off);
         if app.config.general.replace_taskbar {
             taskbar::take_over();
-            app.tray_host = crate::tray_host::TrayHost::start();
+            app.tray_host = crate::tray_host::TrayHost::start(control, WM_WORKER);
         }
         app.sync_screens()?;
         app.sync_desks();
@@ -1605,6 +1638,11 @@ impl App {
         }
         listen_to_mouse(control);
         app.reserve_space();
+        // `SHAppBarMessage` inside `reserve_space` interacts with Explorer's
+        // taskbar; re-assert our `Shell_TrayWnd` Z-order precedence afterward.
+        if let Some(host) = &app.tray_host {
+            host.keep_first();
+        }
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
@@ -2433,13 +2471,18 @@ impl App {
     }
 
     /// Finds the apps running in the background, off the UI thread.
-    fn request_tray(&self) {
+    fn request_tray(&mut self) {
+        if self.tray_pending {
+            return;
+        }
+        self.tray_pending = true;
+        let rev = crate::tray_host::revision();
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
-        let _ = thread::Builder::new().name("tray".into()).spawn(move || {
+        let spawned = thread::Builder::new().name("tray".into()).spawn(move || {
             // SAFETY: COM for this worker thread only (icons decode with WIC).
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
+            let _ = tx.send(Work::Tray(rev, running_tray_apps()));
             // SAFETY: As in `start_workers`.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2450,6 +2493,17 @@ impl App {
                 );
             }
         });
+        if spawned.is_err() {
+            self.tray_pending = false;
+        }
+    }
+
+    /// Triggers an off-thread tray refresh only when `TrayHost` recorded a
+    /// real change (icon add/modify/delete or dead-window prune).
+    fn sync_tray_if_changed(&mut self) {
+        if !self.tray_pending && crate::tray_host::revision() != self.tray_revision {
+            self.request_tray();
+        }
     }
 
     /// Asks for the mixer's apps off the UI thread: every second while the
@@ -2748,7 +2802,7 @@ impl App {
         if self.config.general.replace_taskbar {
             taskbar::take_over();
             if self.tray_host.is_none() {
-                self.tray_host = crate::tray_host::TrayHost::start();
+                self.tray_host = crate::tray_host::TrayHost::start(self.control, WM_WORKER);
             }
         } else {
             self.tray_host = None;
@@ -3471,6 +3525,9 @@ impl App {
                     Some(Action::OpenTrayApp(path)) => {
                         return self.tray_menu(i, &path, x, y);
                     }
+                    Some(Action::ShowTrayBubble | Action::RefreshTray) => {
+                        return self.tray_bubble_menu(i, x, y);
+                    }
                     Some(Action::OpenFolder(crate::modules::bar::MORE)) => return,
                     // One of the apps the bar has no room for.
                     Some(action @ Action::ActivateApp { .. }) => {
@@ -3503,6 +3560,11 @@ impl App {
                     },
                     Some(_) => return,
                     None => {
+                        // Right-clicking empty margin inside the open tray
+                        // bubble offers the tray refresh menu.
+                        if screen.tray.wanted && screen.placements.tray.clip.contains(lx, ly) {
+                            return self.tray_bubble_menu(i, x, y);
+                        }
                         // The launcher's empty space is not the bar: the
                         // Start menu offers nothing there.
                         if screen.launcher.wanted {
@@ -3705,8 +3767,26 @@ impl App {
         }
     }
 
+    /// Context menu for the tray button or empty space in the tray bubble.
+    fn tray_bubble_menu(&mut self, i: usize, x: i32, y: i32) {
+        use crate::menu::Entry;
+        let entries = [Entry::Icon(
+            1,
+            crate::strings::word("refresh").into(),
+            crate::icons::CACHED,
+        )];
+        let screen = &self.screens[i];
+        let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
+        if crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &entries) == Some(1)
+        {
+            self.perform(Action::RefreshTray);
+        }
+        self.mark_all_dirty();
+    }
+
     /// The menu of an app in the background apps bubble: bring it forward,
-    /// show its program in its folder, or close it.
+    /// open its own menu, show its program in its folder, refresh the tray,
+    /// or close it.
     fn tray_menu(&mut self, i: usize, path: &str, x: i32, y: i32) {
         use crate::menu::Entry;
         let word = crate::strings::word;
@@ -3721,6 +3801,7 @@ impl App {
         }
         entries.extend([
             Entry::Icon(2, word("reveal").into(), crate::icons::FOLDER),
+            Entry::Icon(5, word("refresh").into(), crate::icons::CACHED),
             Entry::Separator,
             Entry::Icon(3, strings::text().tray_close.into(), crate::icons::CLOSE),
         ]);
@@ -3732,8 +3813,17 @@ impl App {
             Some(2) => norbanner_shell::desktop_items::reveal(std::path::Path::new(path)),
             Some(3) => self.perform(Action::CloseTrayApp(path.to_string())),
             Some(4) => {
+                // Close Norbanner's topmost tray bubble before opening the
+                // app's own popup menu so it does not cover or steal focus.
+                for screen in &mut self.screens {
+                    screen.tray.close_now();
+                    screen.dirty = true;
+                }
+                self.render();
                 crate::tray_host::click(path, crate::tray_host::Click::Menu);
+                return;
             }
+            Some(5) => self.perform(Action::RefreshTray),
             _ => {}
         }
         self.mark_all_dirty();
@@ -5466,7 +5556,8 @@ impl App {
                         norbanner_shell::tray_apps::quit(&path);
                         // SAFETY: COM for this worker thread only (icons decode with WIC).
                         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                        let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
+                        let rev = crate::tray_host::revision();
+                        let _ = tx.send(Work::Tray(rev, running_tray_apps()));
                         // SAFETY: As in `start_workers`.
                         unsafe {
                             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -5477,6 +5568,13 @@ impl App {
                             );
                         }
                     });
+            }
+            Action::RefreshTray => {
+                if let Some(host) = &self.tray_host {
+                    let _ = host.refresh();
+                }
+                self.tray_revision = 0;
+                self.request_tray();
             }
             Action::ShowTrayBubble => {
                 // The bubble already opens on hover; a click (or a touch)
@@ -7531,7 +7629,9 @@ impl App {
                         self.mark_mixer_dirty();
                     }
                 }
-                Work::Tray(apps) => {
+                Work::Tray(rev, apps) => {
+                    self.tray_pending = false;
+                    self.tray_revision = self.tray_revision.max(rev);
                     self.state.tray = apps
                         .into_iter()
                         .map(|app| crate::state::TrayEntry {
@@ -7588,6 +7688,7 @@ impl App {
                 }
             }
         }
+        self.sync_tray_if_changed();
     }
 
     /// Whether the bar shows the music item: only along the top or the
@@ -7850,7 +7951,9 @@ impl App {
         }
         if let Some(host) = &self.tray_host {
             host.keep_first();
+            crate::tray_host::poll_explorer_sync(clock.second.is_multiple_of(5));
         }
+        self.sync_tray_if_changed();
         if clock.second == 0 {
             self.remind_update();
             self.maybe_check_for_update();
