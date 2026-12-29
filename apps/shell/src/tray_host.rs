@@ -17,7 +17,9 @@ use std::{
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
+    thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -37,17 +39,25 @@ use windows::{
             Shell::{SHAllocShared, SHFreeShared, SHLockShared, SHUnlockShared},
             WindowsAndMessaging::{
                 AllowSetForegroundWindow, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon,
-                DestroyWindow, FindWindowW, GetCursorPos, GetWindowThreadProcessId, HICON,
-                HWND_BROADCAST, HWND_TOPMOST, IsWindow, RegisterClassW, RegisterWindowMessageW,
+                DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+                GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSG,
+                PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
                 SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-                SendNotifyMessageW, SetWindowPos, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-                WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                SendNotifyMessageW, SetWindowPos, TranslateMessage, WM_APP, WM_COMMAND,
+                WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP,
             },
         },
     },
     core::{GUID, PWSTR, w},
 };
+
+/// Internal messages delivered to the `TrayHost` thread (above `WM_USER..0x8000`
+/// so they are never forwarded to Explorer).
+const WM_KEEP_FIRST: u32 = WM_APP + 1;
+const WM_ANNOUNCE: u32 = WM_APP + 2;
+const WM_STOP_HOST: u32 = WM_APP + 3;
 
 /// `dwData` of an `SHAppBarMessage` `WM_COPYDATA` message.
 const APPBAR_DATA: usize = 0;
@@ -380,8 +390,9 @@ fn copy_shared_back(src: HANDLE, src_pid: u32, dst: HANDLE, dst_pid: u32, size: 
     }
 }
 
-/// Sends `message` to `target` with a timeout so a hung taskbar never stalls the shell.
+/// Sends `message` to `target` with a timeout so a hung taskbar never stalls the host.
 fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    let started = std::time::Instant::now();
     let mut result = 0usize;
     // SAFETY: For WM_COPYDATA `lparam` points to the data being handled,
     // which Windows copies again for Explorer; other forwarded messages
@@ -397,6 +408,13 @@ fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
             Some(&raw mut result),
         )
     };
+    let elapsed = started.elapsed();
+    if elapsed >= Duration::from_millis(40) {
+        norbanner_shell::log::line(&format!(
+            "slow tray forward: msg=0x{message:x} ok={} {elapsed:?}",
+            sent.0 != 0
+        ));
+    }
     (sent.0 != 0).then_some(LRESULT(result as isize))
 }
 
@@ -521,6 +539,22 @@ unsafe extern "system" fn host_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_KEEP_FIRST => {
+            keep_first_on_thread(hwnd);
+            LRESULT(0)
+        }
+        WM_ANNOUNCE => {
+            announce_on_thread();
+            LRESULT(0)
+        }
+        WM_STOP_HOST => {
+            // SAFETY: Destroys this thread's own window and stops its loop.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+                PostQuitMessage(0);
+            }
+            LRESULT(0)
+        }
         WM_COPYDATA => {
             // SAFETY: For WM_COPYDATA, lparam points to a COPYDATASTRUCT
             // valid while the message is handled.
@@ -557,99 +591,162 @@ unsafe extern "system" fn host_proc(
     }
 }
 
-/// The hidden `Shell_TrayWnd` receiving the icons.
+fn keep_first_on_thread(hwnd: HWND) {
+    // SAFETY: Z-order of our own hidden window; read-only lookups.
+    unsafe {
+        if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(hwnd) {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+    if let Ok(mut icons) = ICONS.lock() {
+        icons.retain_mut(|icon| {
+            // SAFETY: Read-only check of the app's window.
+            let alive = unsafe { IsWindow(Some(HWND(icon.hwnd as *mut _))) }.as_bool();
+            if !alive {
+                icon.release();
+            }
+            alive
+        });
+    }
+}
+
+fn announce_on_thread() {
+    ANNOUNCED.store(now_ms(), Ordering::Relaxed);
+    // SAFETY: Posts a registered message without data.
+    unsafe {
+        let message = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let _ = SendNotifyMessageW(HWND_BROADCAST, message, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// The hidden `Shell_TrayWnd` receiving tray icons on a dedicated thread so
+/// slow Explorer forwards never stall the shell's UI thread.
 pub struct TrayHost {
-    hwnd: HWND,
+    hwnd: isize,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl TrayHost {
-    /// Starts receiving tray icons and asks every app to show its icons
-    /// again, so they reach the shell too.
+    /// Starts receiving tray icons on a background thread and asks every app
+    /// to show its icons again, so they reach the shell too.
     pub fn start() -> Option<Self> {
-        // SAFETY: Registers our class and creates a hidden, never-shown
-        // popup on this thread, destroyed in Drop.
-        let hwnd = unsafe {
-            let instance = GetModuleHandleW(None).ok()?;
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(host_proc),
-                hInstance: instance.into(),
-                lpszClassName: w!("Shell_TrayWnd"),
-                ..Default::default()
-            };
-            RegisterClassW(&raw const class);
-            CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                w!("Shell_TrayWnd"),
-                taskbar::HOST_TITLE,
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(instance.into()),
-                None,
-            )
-            .ok()?
-        };
-        let host = Self { hwnd };
-        host.keep_first();
-        host.announce();
-        Some(host)
+        let (tx, rx) = mpsc::sync_channel::<Option<isize>>(1);
+        let thread = thread::Builder::new()
+            .name("tray-host".into())
+            .spawn(move || {
+                // SAFETY: Registers our class and creates a hidden, never-shown
+                // popup owned by this thread, destroyed on `WM_STOP_HOST`.
+                let hwnd = unsafe {
+                    let Ok(instance) = GetModuleHandleW(None) else {
+                        let _ = tx.send(None);
+                        return;
+                    };
+                    let class = WNDCLASSW {
+                        lpfnWndProc: Some(host_proc),
+                        hInstance: instance.into(),
+                        lpszClassName: w!("Shell_TrayWnd"),
+                        ..Default::default()
+                    };
+                    RegisterClassW(&raw const class);
+                    match CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                        w!("Shell_TrayWnd"),
+                        taskbar::HOST_TITLE,
+                        WS_POPUP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        None,
+                        None,
+                        Some(instance.into()),
+                        None,
+                    ) {
+                        Ok(hwnd) => hwnd,
+                        Err(_) => {
+                            let _ = tx.send(None);
+                            return;
+                        }
+                    }
+                };
+                keep_first_on_thread(hwnd);
+                ANNOUNCED.store(now_ms(), Ordering::Relaxed);
+                let _ = tx.send(Some(hwnd.0 as isize));
+                announce_on_thread();
+                let mut msg = MSG::default();
+                // SAFETY: Standard message loop for this thread's hidden window.
+                unsafe {
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                if let Ok(mut icons) = ICONS.lock() {
+                    for mut icon in icons.drain(..) {
+                        icon.release();
+                    }
+                }
+            })
+            .ok()?;
+        let hwnd = rx.recv().ok().flatten()?;
+        Some(Self {
+            hwnd,
+            thread: Some(thread),
+        })
     }
 
     /// Keeps the host ahead of Explorer's taskbar, where apps look first,
-    /// and forgets icons whose app has gone. Cheap: call it every second.
+    /// and forgets icons whose app has gone. Non-blocking on the UI thread.
     pub fn keep_first(&self) {
-        // SAFETY: Z-order of our own hidden window; read-only lookups.
+        // SAFETY: Posts a private message to our own tray-host window.
         unsafe {
-            if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(self.hwnd) {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                );
-            }
-        }
-        if let Ok(mut icons) = ICONS.lock() {
-            icons.retain_mut(|icon| {
-                // SAFETY: Read-only check of the app's window.
-                let alive = unsafe { IsWindow(Some(HWND(icon.hwnd as *mut _))) }.as_bool();
-                if !alive {
-                    icon.release();
-                }
-                alive
-            });
+            let _ = PostMessageW(
+                Some(HWND(self.hwnd as *mut _)),
+                WM_KEEP_FIRST,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 
     /// Asks every app to show its tray icons again (`TaskbarCreated`), as
-    /// Explorer does when it starts.
+    /// Explorer does when it starts. Non-blocking on the UI thread.
     pub fn announce(&self) {
         ANNOUNCED.store(now_ms(), Ordering::Relaxed);
-        // SAFETY: Posts a registered message without data.
+        // SAFETY: Posts a private message to our own tray-host window.
         unsafe {
-            let message = RegisterWindowMessageW(w!("TaskbarCreated"));
-            let _ = SendNotifyMessageW(HWND_BROADCAST, message, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(self.hwnd as *mut _)),
+                WM_ANNOUNCE,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 }
 
 impl Drop for TrayHost {
     fn drop(&mut self) {
-        // SAFETY: Destroys our own window; apps then reach Explorer again.
+        // SAFETY: Stops the tray-host loop so it destroys its window on its
+        // owning thread and apps reach Explorer again.
         unsafe {
-            let _ = DestroyWindow(self.hwnd);
+            let _ = PostMessageW(
+                Some(HWND(self.hwnd as *mut _)),
+                WM_STOP_HOST,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
-        if let Ok(mut icons) = ICONS.lock() {
-            for mut icon in icons.drain(..) {
-                icon.release();
-            }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
