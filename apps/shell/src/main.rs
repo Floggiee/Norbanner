@@ -242,15 +242,30 @@ fn run(recovered: Option<u32>) -> Result<()> {
         let started = Instant::now();
         let mut more = false;
         let mut messages = 0;
+        let mut slowest_msg = (Duration::ZERO, 0u32, 0isize, false);
         // SAFETY: Standard message pump on this thread.
         unsafe {
-            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            loop {
+                let peek_at = Instant::now();
+                let has_msg = PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool();
+                let peek_elapsed = peek_at.elapsed();
+                if peek_elapsed >= Duration::from_millis(40) && peek_elapsed > slowest_msg.0 {
+                    slowest_msg = (peek_elapsed, message.message, message.hwnd.0 as isize, true);
+                }
+                if !has_msg {
+                    break;
+                }
                 if message.message == WM_QUIT {
                     app.quit = true;
                     break;
                 }
+                let msg_at = Instant::now();
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
+                let msg_elapsed = msg_at.elapsed();
+                if msg_elapsed > slowest_msg.0 {
+                    slowest_msg = (msg_elapsed, message.message, message.hwnd.0 as isize, false);
+                }
                 messages += 1;
                 if started.elapsed() >= BUDGET {
                     more = true;
@@ -287,8 +302,27 @@ fn run(recovered: Option<u32>) -> Result<()> {
             } else {
                 Duration::ZERO
             };
+            let msg_detail = if slowest_msg.0 >= Duration::from_millis(40) {
+                let mut buf = [0u16; 64];
+                // SAFETY: Read-only class lookup; invalid hwnd yields length 0.
+                let len = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetClassNameW(
+                        windows::Win32::Foundation::HWND(slowest_msg.2 as *mut _),
+                        &mut buf,
+                    )
+                }
+                .max(0) as usize;
+                let class = String::from_utf16_lossy(&buf[..len]);
+                let phase = if slowest_msg.3 { "peek" } else { "dispatch" };
+                format!(
+                    " (slowest {phase} msg=0x{:x} hwnd_class=`{class}` {:?})",
+                    slowest_msg.1, slowest_msg.0
+                )
+            } else {
+                String::new()
+            };
             norbanner_shell::log::line(&format!(
-                "slow UI turn: {messages} messages {:?}, events {:?} (longest {name} {id} {elapsed:?}), render {:?} including present {present:?}",
+                "slow UI turn: {messages} messages {:?}{msg_detail}, events {:?} (longest {name} {id} {elapsed:?}), render {:?} including present {present:?}",
                 dispatched - started,
                 render - dispatched,
                 done - render

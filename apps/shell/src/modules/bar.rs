@@ -42,7 +42,6 @@ pub struct BarState {
     desktop_pill: Anim,
     desktop_pill_init: bool,
     last_desktop: Option<usize>,
-    last_frame: Option<Instant>,
     /// All visible app tiles last frame, including those on other workspaces.
     pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
@@ -91,7 +90,6 @@ impl Default for BarState {
             desktop_pill: Anim::new(0.0),
             desktop_pill_init: false,
             last_desktop: None,
-            last_frame: None,
             app_tiles: Vec::new(),
             tray: None,
             audio: None,
@@ -112,20 +110,6 @@ impl Default for BarState {
 }
 
 impl BarState {
-    fn begin_frame(&mut self, now: Instant) {
-        // Explorer and the compositor can hold a frame during a switch.
-        // Advance the three highlights together, at most 1/40 s in one draw.
-        const STEP: std::time::Duration = std::time::Duration::from_millis(25);
-        if let Some(previous) = self.last_frame.replace(now)
-            && now.saturating_duration_since(previous) > STEP
-        {
-            self.desktop_pill.limit_step(previous, now, STEP);
-            for anim in self.selector.iter_mut().chain(&mut self.pill_tints) {
-                anim.limit_step(previous, now, STEP);
-            }
-        }
-    }
-
     pub fn animating(&self, now: Instant) -> bool {
         self.selector.is_some_and(|s| s.animating(now))
             || self.desktop_pill.animating(now)
@@ -470,7 +454,6 @@ fn halves(bar: Rect, along: Along) -> (Rect, Rect) {
 }
 
 pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
-    state.begin_frame(ui.now);
     state.app_tiles.clear();
     state.folder_tiles.clear();
     state.hidden.clear();
@@ -2984,11 +2967,10 @@ mod tests {
     }
 
     #[test]
-    fn a_missed_switch_frame_does_not_skip_the_grouped_selector_or_gnome_pill() {
+    fn a_missed_switch_frame_keeps_the_grouped_selector_and_gnome_pill_on_wall_time() {
         let settings = Workspaces::default();
         let mut state = BarState::default();
         let start = Instant::now();
-        state.begin_frame(start);
         state.desktop_position(0, 0.6, start);
         state.selector_position(Some(0.), &settings, false, 0.6, start);
         state.desktop_position(3, 0.6, start);
@@ -3002,15 +2984,13 @@ mod tests {
         );
 
         let after_stall = start + std::time::Duration::from_millis(75);
-        state.begin_frame(after_stall);
         let app = state
             .selector_position(Some(400.), &settings, true, 0.6, after_stall)
             .unwrap();
         let desktop = state.desktop_position(3, 0.6, after_stall);
-        assert!(app > 0. && app < 100.);
-        assert!(desktop > 0. && desktop < 1.2);
-        let settled = start + std::time::Duration::from_millis(300);
-        state.begin_frame(settled);
+        assert!(app > 100. && app < 400., "app={app}");
+        assert!(desktop > 1.2 && desktop < 3., "desktop={desktop}");
+        let settled = start + std::time::Duration::from_millis(210);
         assert!(!state.animating(settled));
         assert_eq!(state.desktop_position(3, 0.6, settled), 3.);
         assert_eq!(

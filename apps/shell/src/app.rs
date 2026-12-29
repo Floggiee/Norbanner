@@ -368,6 +368,21 @@ unsafe extern "system" fn win_event(
     _thread: u32,
     _time: u32,
 ) {
+    let started = Instant::now();
+    let log_slow = |step: &str, elapsed: Duration| {
+        if elapsed >= Duration::from_millis(40) {
+            let mut buf = [0u16; 64];
+            // SAFETY: Read-only class lookup on the hook hwnd.
+            let len = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut buf)
+            }
+            .max(0) as usize;
+            let class = String::from_utf16_lossy(&buf[..len]);
+            norbanner_shell::log::line(&format!(
+                "slow win_event: event=0x{event:x} step={step} class=`{class}` {elapsed:?}"
+            ));
+        }
+    };
     // The order of the windows changed (told of the desktop window that
     // holds them all): Win+D may have put Windows' desktop over ours, with no
     // other window opening, closing or coming to the front.
@@ -382,24 +397,47 @@ unsafe extern "system" fn win_event(
         return;
     }
     if matches!(event, EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE) {
+        let at = Instant::now();
         taskbar::repair_if_shown(hwnd);
+        log_slow("taskbar_repair", at.elapsed());
     }
     if event == EVENT_OBJECT_LOCATIONCHANGE {
         return;
     }
     // An administrator prompt left in the taskbar Norbanner hides.
     if matches!(event, EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZESTART) {
+        let at = Instant::now();
         norbanner_shell::elevation::raise_if_prompt(hwnd);
+        log_slow("uac_raise", at.elapsed());
     }
     match event {
         EVENT_OBJECT_SHOW | EVENT_OBJECT_NAMECHANGE
-            if crate::notifications::hide_if_toast(hwnd) => {}
+            if {
+                let at = Instant::now();
+                let hidden = crate::notifications::hide_if_toast(hwnd);
+                log_slow("hide_toast", at.elapsed());
+                hidden
+            } => {}
         // The desktop name can match the same island geometry. Verify
         // the levels before showing our sliders.
-        EVENT_OBJECT_SHOW if crate::flyouts::hide_if_indicator(hwnd) => {
+        EVENT_OBJECT_SHOW
+            if {
+                let at = Instant::now();
+                let hidden = crate::flyouts::hide_if_indicator(hwnd);
+                log_slow("hide_indicator", at.elapsed());
+                hidden
+            } =>
+        {
             events::push(Event::Service(WM_SYSTEM_OSD));
         }
-        EVENT_OBJECT_SHOW if crate::flyouts::hide_if_language_switcher(hwnd) => {
+        EVENT_OBJECT_SHOW
+            if {
+                let at = Instant::now();
+                let hidden = crate::flyouts::hide_if_language_switcher(hwnd);
+                log_slow("hide_language", at.elapsed());
+                hidden
+            } =>
+        {
             events::push(Event::Service(WM_LANGUAGE));
         }
         EVENT_SYSTEM_FOREGROUND => events::push(Event::Foreground),
@@ -411,6 +449,7 @@ unsafe extern "system" fn win_event(
         }
         _ => events::push(Event::WindowsChanged),
     }
+    log_slow("total", started.elapsed());
 }
 
 /// Whether the shell understands `command` (checked in the window procedure
@@ -7334,7 +7373,7 @@ impl App {
                     self.state.workspace_notice = None;
                 }
                 if self.state.notifications.tick(now) || notice_expired {
-                    self.mark_all_dirty();
+                    self.mark_screens_dirty();
                 }
                 let dashboard_visible = self.screens.iter().any(|screen| {
                     screen.dashboard.wanted

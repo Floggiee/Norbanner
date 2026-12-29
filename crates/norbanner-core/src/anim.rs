@@ -221,15 +221,6 @@ impl Anim {
         self.duration = Duration::ZERO;
     }
 
-    /// Limit the jump after a missed frame. Never revive a finished animation
-    /// or charge time from before this motion started.
-    pub fn limit_step(&mut self, previous: Instant, now: Instant, maximum: Duration) {
-        if self.animating(now) {
-            let elapsed = now.saturating_duration_since(previous.max(self.start));
-            self.start += elapsed.saturating_sub(maximum);
-        }
-    }
-
     #[must_use]
     pub fn value(&self, now: Instant) -> f32 {
         if self.duration.is_zero() {
