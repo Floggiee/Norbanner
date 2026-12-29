@@ -1335,17 +1335,42 @@ fn apps_hidden(apps: &Apps, fit: Fit) -> Vec<(usize, DesktopApp)> {
 
 // Use the same slot lengths for measuring and painting, including a
 // clickable dot when a desktop is empty or all its apps overflow.
-fn pill_length(cells: Cells, count: usize, fit: Fit) -> f32 {
+fn pill_layout(
+    cells: Cells,
+    group: &[(usize, DesktopApp)],
+    fit: Fit,
+    divider: f32,
+) -> (f32, Option<usize>) {
     let Cells { side, gap, pad } = cells;
-    let visible = count.min(fit.max_tiles);
+    let visible = group.len().min(fit.max_tiles);
     if visible == 0 {
-        return if fit.max_tiles == 0 {
-            side * 0.45
-        } else {
-            side
-        };
+        return (
+            if fit.max_tiles == 0 {
+                side * 0.45
+            } else {
+                side
+            },
+            None,
+        );
     }
-    visible as f32 * (side + gap) - gap + pad
+    let split = if divider > 0. {
+        group[..visible]
+            .iter()
+            .position(|(_, app)| !app.pinned)
+            .filter(|&n| n > 0)
+    } else {
+        None
+    };
+    let extra = if split.is_some() { divider } else { 0. };
+    (visible as f32 * (side + gap) - gap + pad + extra, split)
+}
+
+fn pin_divider(ui: &Ui) -> f32 {
+    if ui.config.bar.workspaces.separate_workspace_pins {
+        (group_gap(ui.t) - cells(ui).gap).max(4.)
+    } else {
+        0.
+    }
 }
 
 fn pill_add(bar: &norbanner_config::Bar, count: usize) -> bool {
@@ -1365,7 +1390,7 @@ fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
         let add = usize::from(pill_add(&ui.config.bar, apps.len()));
         let length: f32 = apps
             .iter()
-            .map(|g| pill_length(cells(ui), g.len(), fit))
+            .map(|g| pill_layout(cells(ui), g, fit, pin_divider(ui)).0)
             .sum();
         return length
             + (apps.len() + add + usize::from(folders > 0)).saturating_sub(1) as f32
@@ -1680,7 +1705,8 @@ fn workspaces(
                 pos += group_gap(&t);
             }
             first = false;
-            let length = pill_length(cells(ui), group.len(), fit);
+            let divider = pin_divider(ui);
+            let (length, split) = pill_layout(cells(ui), group, fit, divider);
             let depth = (side + pad).min(width);
             let pill = along.rect((pos, length), (mid - depth / 2., depth));
             let hit = along.rect((pos, length), (cross, width));
@@ -1705,13 +1731,20 @@ fn workspaces(
                     group_radius(&t, pill)
                 };
                 ui.p.rect(pill, radius, base.mix(a, active * 0.36));
+                let mut at = pos + pad / 2.;
                 for (n, (desktop, app)) in group.iter().take(count).enumerate() {
-                    let at = pos + pad / 2. + n as f32 * (side + gap);
+                    if split == Some(n) {
+                        let center = at + (divider - gap) / 2.;
+                        let line = along.rect((center - 0.75, 1.5), (mid - side * 0.3, side * 0.6));
+                        ui.p.rect(line, 0.75, pal.outline_variant);
+                        at += divider;
+                    }
                     tiles.push((
                         *desktop,
                         along.rect((at, side), (mid - side / 2., side)),
                         app.clone(),
                     ));
+                    at += side + gap;
                 }
             }
             pos += length;
@@ -2749,7 +2782,16 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along, key
         }
         match status {
             Status::Lock => {
-                ui.p.icon(icons::KEYBOARD_CAPSLOCK, cx, cy, t.icon.small, 1.0, a);
+                if ui.state.caps_lock {
+                    ui.p.icon(icons::KEYBOARD_CAPSLOCK, cx, cy, t.icon.small, 1.0, a);
+                } else {
+                    ui.p.text(
+                        "123",
+                        cell,
+                        TextStyle::new(t.icon.small * 0.52).weight(700.).center(),
+                        a,
+                    );
+                }
             }
             Status::Audio => {
                 let (percent, muted) = ui
@@ -3373,6 +3415,26 @@ mod tests {
             );
             assert!(numbered_app(&pins, &desktops, current, 2).is_none());
         }
+    }
+
+    #[test]
+    fn divider_needs_visible_apps_on_both_sides() {
+        let cells = Cells {
+            side: 32.,
+            gap: 2.,
+            pad: 6.,
+        };
+        let group = [(0, app("pinned", true)), (0, app("running", false))];
+        let mut fit = Fit {
+            max_tiles: 2,
+            no_weekday: false,
+        };
+        assert_eq!(pill_layout(cells, &group, fit, 0.), (72., None));
+        assert_eq!(pill_layout(cells, &group, fit, 8.), (80., Some(1)));
+        assert_eq!(pill_layout(cells, &group[1..], fit, 8.), (38., None));
+        fit.max_tiles = 1;
+        assert_eq!(pill_layout(cells, &group, fit, 8.), (38., None));
+        assert_eq!(pill_layout(cells, &[], fit, 8.), (32., None));
     }
 
     #[test]

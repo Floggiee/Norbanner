@@ -365,6 +365,7 @@
   "drawerIconSize": "Tray and folder icon size",
   "workspacePills": "Workspace pills",
   "workspacePillsHint": "Each desktop has its own pill and pins. Click an empty dot or the space around an app to switch desktops.",
+  "separateWorkspacePins": "Separate pinned apps in each workspace",
   "workspaceAppDisplay": "Running apps on the bar",
   "workspaceAppDisplayHint": "Pinned apps stay fixed; choose how open apps are shown.",
   "workspaceGrouped": "Grouped by workspace",

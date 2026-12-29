@@ -537,6 +537,7 @@ export function App() {
     { section: "bar", label: t.barIconTheme, target: "bar-icon-theme", keywords: "monochrome taskbar apps color strength custom icon tonal tint color blend stellaria" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group pills caelestia" },
     { section: "bar", label: t.roundAppIcons, target: "bar-workspaces", keywords: "taskbar round circular icons pill rounded background backdrop" },
+    { section: "bar", label: t.separateWorkspacePins, target: "bar-workspaces", keywords: "taskbar workspace pills pinned apps separator divider" },
     { section: "bar", label: t.dimInactiveApps, hint: t.dimInactiveAppsHint, target: "bar-workspaces", keywords: "taskbar dim fade grey inactive unopened other desktop" },
     { section: "bar", label: t.openAppIndicator, hint: t.openAppIndicatorHint, target: "bar-workspaces", keywords: "taskbar open app dot marker indicator running" },
     { section: "bar", label: t.themeActiveIndicator, target: "bar-workspaces", keywords: "taskbar active app bar marker theme accent color monochrome" },
@@ -1321,6 +1322,10 @@ export function App() {
             ]}
             onChange={(appDisplay) => change({ bar: { workspaces: { appDisplay } } })}
           />
+        </SubRow>
+        <SubRow open={config.bar.workspaces.showWindows && config.bar.workspaces.appDisplay === "pills"} label={t.separateWorkspacePins}>
+          <Toggle label={t.separateWorkspacePins} checked={config.bar.workspaces.separateWorkspacePins ?? false}
+            onChange={(separateWorkspacePins) => change({ bar: { workspaces: { separateWorkspacePins } } })} />
         </SubRow>
         <SubRow open={config.bar.workspaces.showWindows} label={t.roundAppIcons}>
           <Toggle label={t.roundAppIcons} checked={config.bar.workspaces.roundAppIcons ?? false}

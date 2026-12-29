@@ -2372,10 +2372,14 @@ impl App {
     }
 
     fn refresh_lock_keys(&mut self) {
+        let before = (self.state.caps_lock, self.state.num_lock);
         // SAFETY: Read-only key state.
         unsafe {
             self.state.caps_lock = GetKeyState(i32::from(VK_CAPITAL.0)) & 1 != 0;
             self.state.num_lock = GetKeyState(i32::from(VK_NUMLOCK.0)) & 1 != 0;
+        }
+        if before != (self.state.caps_lock, self.state.num_lock) {
+            self.mark_screens_dirty();
         }
     }
 
@@ -7538,6 +7542,7 @@ impl App {
             }
             Event::Hotkey(_) => {}
             Event::Foreground => {
+                self.refresh_lock_keys();
                 if hotkeys::start_off() && self.start_replaced.is_none() && windows_panel_in_front()
                 {
                     self.start_checks = START_CHECKS;
@@ -7804,7 +7809,10 @@ impl App {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
                 }
             }
-            WM_LOCK_KEYS => self.refresh_lock_keys(),
+            WM_LOCK_KEYS => {
+                self.refresh_lock_keys();
+                return;
+            }
             WM_LANGUAGE => {
                 self.refresh_keyboard();
                 self.show_keyboard_languages(KEYBOARD_SHOWN);
@@ -8301,6 +8309,8 @@ impl App {
 
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
+        // Keep secondary bars in sync if a game swallowed the key-up event.
+        self.refresh_lock_keys();
         self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
         // Invalidate only that page on its visible tick; the renderer does

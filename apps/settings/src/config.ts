@@ -155,6 +155,7 @@ export interface Config {
       appDisplay: WorkspaceAppDisplay; switchAnimation: boolean;
       windowsSwitchAnimation: boolean;
       roundAppIcons?: boolean;
+      separateWorkspacePins?: boolean;
       dimInactiveApps: boolean; showOpenIndicators: boolean; openIndicatorScope: WorkspaceIndicatorScope;
       openIndicatorStyle: OpenIndicatorStyle; themeActiveIndicator: boolean; themeOpenIndicators: boolean;
     };

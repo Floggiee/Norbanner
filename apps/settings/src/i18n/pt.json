@@ -365,6 +365,7 @@
   "drawerIconSize": "Tamanho dos ícones da bandeja e das pastas",
   "workspacePills": "Por área",
   "workspacePillsHint": "Cada área de trabalho tem seus próprios aplicativos e fixados. Clique em um ponto ou ao redor de um aplicativo para alternar.",
+  "separateWorkspacePins": "Separar aplicativos fixados em cada área de trabalho",
   "workspaceAppDisplay": "Apps abertos na barra",
   "workspaceAppDisplayHint": "Os apps fixados ficam no lugar; escolha como exibir os apps abertos.",
   "workspaceGrouped": "Agrupados por área de trabalho",

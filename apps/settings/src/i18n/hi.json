@@ -365,6 +365,7 @@
   "drawerIconSize": "ट्रे और फ़ोल्डर आइकन का आकार",
   "workspacePills": "कार्यस्थान",
   "workspacePillsHint": "हर डेस्कटॉप के ऐप और पिन अलग हैं। डेस्कटॉप बदलने के लिए बिंदु या ऐप के आसपास क्लिक करें।",
+  "separateWorkspacePins": "हर कार्यस्थान में पिन किए गए ऐप अलग करें",
   "workspaceAppDisplay": "बार में चल रहे ऐप्स",
   "workspaceAppDisplayHint": "पिन किए गए ऐप अपनी जगह पर रहते हैं; खुले ऐप्स का प्रदर्शन चुनें।",
   "workspaceGrouped": "वर्कस्पेस के अनुसार समूहित",

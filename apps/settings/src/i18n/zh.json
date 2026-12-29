@@ -365,6 +365,7 @@
   "drawerIconSize": "托盘和文件夹图标大小",
   "workspacePills": "工作区胶囊",
   "workspacePillsHint": "每个桌面单独显示应用和固定项。点击圆点或应用周围的空白处切换桌面。",
+  "separateWorkspacePins": "在每个工作区中分隔已固定的应用",
   "workspaceAppDisplay": "任务栏上的运行应用",
   "workspaceAppDisplayHint": "固定应用保持原位；选择运行应用的显示方式。",
   "workspaceGrouped": "按工作区分组",

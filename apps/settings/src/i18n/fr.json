@@ -365,6 +365,7 @@
   "drawerIconSize": "Taille des icônes de la zone de notification et des dossiers",
   "workspacePills": "Pastilles",
   "workspacePillsHint": "Chaque bureau regroupe ses applications et ses épingles. Cliquez sur un point ou autour d’une application pour changer de bureau.",
+  "separateWorkspacePins": "Séparer les applications épinglées sur chaque bureau",
   "workspaceAppDisplay": "Applis ouvertes dans la barre",
   "workspaceAppDisplayHint": "Les applis épinglées restent fixes ; choisissez comment afficher les applis ouvertes.",
   "workspaceGrouped": "Groupées par bureau",

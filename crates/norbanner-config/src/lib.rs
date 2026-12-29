@@ -391,6 +391,7 @@ section!(Workspaces {
     switch_animation: bool = true,
     windows_switch_animation: bool = true,
     round_app_icons: bool = false,
+    separate_workspace_pins: bool = false,
     dim_inactive_apps: bool = true,
     show_open_indicators: bool = true,
     open_indicator_scope: WorkspaceIndicatorScope = WorkspaceIndicatorScope::default(),
@@ -2352,6 +2353,7 @@ mod tests {
         );
         assert!(config.bar.workspaces.switch_animation);
         assert!(!config.bar.workspaces.round_app_icons);
+        assert!(!config.bar.workspaces.separate_workspace_pins);
         assert!(config.bar.workspaces.dim_inactive_apps);
         assert!(config.bar.workspaces.show_open_indicators);
         assert_eq!(
