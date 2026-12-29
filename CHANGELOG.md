@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.44]
+
+### English
+
+- Fixed: Windows could show a security warning the first time the mascot was opened from Norbanner. She never needed administrator rights. Plugins from other people are still checked by Windows.
+
+### Español
+
+- Arreglado: Windows podía mostrar un aviso de seguridad la primera vez que se abría la mascota desde Norbanner. Nunca necesitó permisos de administrador. Los plugins de otras personas los sigue comprobando Windows.
+
 ## [0.2.43]
 
 ### English
