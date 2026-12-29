@@ -24,6 +24,8 @@ const fn tag(name: &[u8; 4]) -> DWRITE_FONT_AXIS_TAG {
 }
 
 pub const WEIGHT: DWRITE_FONT_AXIS_TAG = tag(b"wght");
+pub const ITALIC: DWRITE_FONT_AXIS_TAG = tag(b"ital");
+pub const SLANT: DWRITE_FONT_AXIS_TAG = tag(b"slnt");
 pub const FILL: DWRITE_FONT_AXIS_TAG = tag(b"FILL");
 
 pub struct Fonts {

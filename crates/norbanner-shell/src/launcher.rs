@@ -598,13 +598,63 @@ fn window_process(window: isize) -> Option<u32> {
 ///
 /// If all windows are minimized, restores only the first one, as macOS does.
 pub fn activate(windows: &[isize]) {
+    if let Some(group) = activate_group(windows) {
+        // Standalone launcher callers have no foreground event loop.
+        // SAFETY: Bounded wait on the requested window only.
+        unsafe {
+            if SendMessageTimeoutW(
+                HWND(group.front as *mut _),
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                100,
+                None,
+            )
+            .0 != 0
+            {
+                group.finish(GetForegroundWindow().0 as isize);
+            }
+        }
+    }
+}
+
+/// A group whose focus request Windows accepted but hasn't delivered yet.
+pub struct PendingGroup {
+    front: isize,
+    windows: Vec<isize>,
+    requested: Instant,
+}
+
+impl PendingGroup {
+    /// Consume on confirmation or expiry. Never request focus again.
+    pub fn finish(self, foreground: isize) -> Option<Self> {
+        if self.requested.elapsed() >= Duration::from_millis(100) {
+            return None;
+        }
+        if foreground != self.front {
+            return Some(self);
+        }
+        stack_group_behind(HWND(self.front as *mut _), &self.windows, || {
+            // SAFETY: Recheck before moving each peer in case focus changed.
+            unsafe { GetForegroundWindow() }
+        });
+        None
+    }
+}
+
+/// Interactive bars can finish grouping on the next foreground event.
+pub fn activate_group(windows: &[isize]) -> Option<PendingGroup> {
     activate_with(windows, |front| {
         // SAFETY: The activation helper validates the handle before calling us.
         unsafe { bring_to_front(front) }
-    });
+    })
 }
 
-fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
+fn activate_with(
+    windows: &[isize],
+    request_focus: impl FnOnce(HWND) -> bool,
+) -> Option<PendingGroup> {
     let handles = || windows.iter().map(|&raw| HWND(raw as *mut _));
     // SAFETY: Requests targeting another process are queued, so its hung UI
     // cannot block the dock. Calls on a closed window fail without effect.
@@ -617,7 +667,7 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
             .or_else(|| handles().find(|&hwnd| valid(hwnd) && !IsIconic(hwnd).as_bool()))
             .or_else(|| handles().find(|&hwnd| valid(hwnd)))
         else {
-            return;
+            return None;
         };
         if IsIconic(front).as_bool() && !ShowWindowAsync(front, SW_RESTORE).as_bool() {
             // As in native Alt+Tab, this also restores elevated applications.
@@ -626,25 +676,17 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
         // Restoration and focus are separate requests. A transient shell
         // flyout can reject activation, but must not leave the app minimized.
         if !request_focus(front) || windows.len() == 1 {
-            return;
+            return None;
         }
-        // Only stacking peers needs confirmation. Never wait for a single
-        // window (or an already focused group) before drawing the bar.
-        if GetForegroundWindow() != front
-            && SendMessageTimeoutW(
-                front,
-                WM_NULL,
-                WPARAM(0),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG,
-                100,
-                None,
-            )
-            .0 == 0
-        {
-            return;
+        if GetForegroundWindow() == front {
+            stack_group_behind(front, windows, || GetForegroundWindow());
+            return None;
         }
-        stack_group_behind(front, windows, || GetForegroundWindow());
+        Some(PendingGroup {
+            front: front.0 as isize,
+            windows: windows.to_vec(),
+            requested: Instant::now(),
+        })
     }
 }
 
@@ -895,6 +937,18 @@ mod tests {
         },
         core::BOOL,
     };
+
+    #[test]
+    fn pending_group_ignores_unrelated_focus_and_expires() {
+        let group = PendingGroup {
+            front: 123,
+            windows: vec![123, 456],
+            requested: Instant::now(),
+        };
+        let mut group = group.finish(789).expect("still awaiting confirmation");
+        group.requested -= Duration::from_millis(101);
+        assert!(group.finish(123).is_none());
+    }
 
     #[test]
     fn a_moved_window_keeps_its_place_and_fits() {

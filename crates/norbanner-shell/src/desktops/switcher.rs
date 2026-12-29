@@ -216,41 +216,58 @@ pub fn move_windows(windows: &[isize], target: GUID) -> Result<()> {
         }
         found.ok_or(E_FAIL)?
     };
+    // SAFETY: The calling thread has initialized COM.
+    let provider: IServiceProvider =
+        unsafe { CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)? };
+    let views = application_views(&provider)?;
+    let this = manager.interface.as_raw();
+    // SAFETY: MoveViewToDesktop follows GetCount on every supported manager.
+    let move_view: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT =
+        unsafe { transmute((*this.cast::<*const *const c_void>()).add(4).read()) };
+    let mut result = Ok(());
+    for &hwnd in windows {
+        if let Err(error) = application_view(&views, hwnd).and_then(|view| {
+            // SAFETY: Both Explorer interfaces live through the call.
+            unsafe { move_view(this, view.as_raw(), desktop.as_raw()).ok() }
+        }) {
+            result = Err(error);
+        }
+    }
+    result
+}
+
+fn application_views(provider: &IServiceProvider) -> Result<IUnknown> {
     const VIEWS: GUID = GUID::from_u128(0x1841c6d7_4f9d_42c0_af41_8747538f10e5);
-    // SAFETY: Query the exact IApplicationViewCollection IID. GetViewForHwnd
-    // follows the three GetViews methods. MoveViewToDesktop follows GetCount
-    // on every supported manager. Both arguments stay alive through the call.
+    // SAFETY: Query the exact IApplicationViewCollection IID. The returned
+    // pointer owns one reference and has the standard IUnknown prefix.
     unsafe {
-        let provider: IServiceProvider =
-            CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)?;
         let mut raw = ptr::null_mut();
         (provider.vtable().QueryService)(provider.as_raw(), &VIEWS, &VIEWS, &mut raw).ok()?;
         if raw.is_null() {
             return Err(E_POINTER.into());
         }
-        let views = IUnknown::from_raw(raw);
-        let get_view: unsafe extern "system" fn(*mut c_void, isize, *mut *mut c_void) -> HRESULT =
-            transmute((*raw.cast::<*const *const c_void>()).add(6).read());
-        let this = manager.interface.as_raw();
-        let move_view: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT =
-            transmute((*this.cast::<*const *const c_void>()).add(4).read());
-        let mut result = Ok(());
-        for &hwnd in windows {
-            let mut view = ptr::null_mut();
-            if let Err(error) = get_view(views.as_raw(), hwnd, &mut view).ok() {
-                result = Err(error);
-            } else if view.is_null() {
-                result = Err(E_POINTER.into());
-            } else {
-                let view = IUnknown::from_raw(view);
-                if let Err(error) = move_view(this, view.as_raw(), desktop.as_raw()).ok() {
-                    result = Err(error);
-                }
-            }
-        }
-        result
+        Ok(IUnknown::from_raw(raw))
     }
 }
+
+fn application_view(views: &IUnknown, hwnd: isize) -> Result<IUnknown> {
+    // SAFETY: GetViewForHwnd follows the three GetViews methods on the
+    // collection returned by application_views. It returns an owned view.
+    unsafe {
+        let raw = views.as_raw();
+        let get_view: unsafe extern "system" fn(*mut c_void, isize, *mut *mut c_void) -> HRESULT =
+            transmute((*raw.cast::<*const *const c_void>()).add(6).read());
+        let mut view = ptr::null_mut();
+        get_view(raw, hwnd, &mut view).ok()?;
+        if view.is_null() {
+            return Err(E_POINTER.into());
+        }
+        Ok(IUnknown::from_raw(view))
+    }
+}
+
+mod sharing;
+pub use sharing::DesktopSharing;
 
 pub(super) fn available() -> bool {
     Manager::open().is_some_and(|manager| {
@@ -274,9 +291,9 @@ pub(super) fn go_to(index: usize, animate: bool) -> Option<Result<()>> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    #[ignore = "creates a temporary window and requires two existing Windows desktops"]
-    fn moves_only_the_fixture_to_another_workspace() -> windows::core::Result<()> {
+    pub(super) fn with_fixture(
+        test: impl FnOnce(isize) -> windows::core::Result<()>,
+    ) -> windows::core::Result<()> {
         use windows::{
             Win32::{
                 Foundation::HWND,
@@ -304,22 +321,6 @@ mod tests {
         // SAFETY: The apartment lives longer than all Explorer interfaces.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
         let _apartment = Apartment;
-        let desktops = super::super::read();
-        let Some(target) = desktops
-            .list
-            .iter()
-            .enumerate()
-            .find(|(i, _)| *i != desktops.current)
-            .map(|(_, d)| d.id)
-        else {
-            return Err(windows::core::Error::new(
-                windows::Win32::Foundation::E_FAIL,
-                "Two existing desktops required",
-            ));
-        };
-        let Some(manager) = super::super::WindowDesktops::new() else {
-            return Err(windows::Win32::Foundation::E_NOINTERFACE.into());
-        };
         // SAFETY: A stock top-level window shown off screen without taking focus.
         let window = unsafe {
             let fixture = Fixture(CreateWindowExW(
@@ -339,17 +340,40 @@ mod tests {
             let _ = ShowWindow(fixture.0, SW_SHOWNOACTIVATE);
             fixture
         };
-        let hwnd = window.0.0 as isize;
-        let wait_for = |id| {
-            (0..50).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                manager.desktop_of(hwnd) == Some(id)
-            })
-        };
-        assert!(wait_for(desktops.list[desktops.current].id));
-        super::move_windows(&[hwnd], target)?;
-        assert!(wait_for(target));
-        Ok(())
+        test(window.0.0 as isize)
+    }
+
+    #[test]
+    #[ignore = "creates a temporary window and requires two existing Windows desktops"]
+    fn moves_only_the_fixture_to_another_workspace() -> windows::core::Result<()> {
+        with_fixture(|hwnd| {
+            let desktops = super::super::read();
+            let Some(target) = desktops
+                .list
+                .iter()
+                .enumerate()
+                .find(|(i, _)| *i != desktops.current)
+                .map(|(_, d)| d.id)
+            else {
+                return Err(windows::core::Error::new(
+                    windows::Win32::Foundation::E_FAIL,
+                    "Two existing desktops required",
+                ));
+            };
+            let Some(manager) = super::super::WindowDesktops::new() else {
+                return Err(windows::Win32::Foundation::E_NOINTERFACE.into());
+            };
+            let wait_for = |id| {
+                (0..50).any(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    manager.desktop_of(hwnd) == Some(id)
+                })
+            };
+            assert!(wait_for(desktops.list[desktops.current].id));
+            super::move_windows(&[hwnd], target)?;
+            assert!(wait_for(target));
+            Ok(())
+        })
     }
 
     #[test]

@@ -21,6 +21,7 @@ export type LyricsSource = typeof LYRICS_SOURCES[number];
 
 export interface Entry { id: string; enabled: boolean }
 export interface BarPin { id: string; name: string }
+export interface PinDesktop { id: string; name: string | null }
 export interface IconTheme {
   enabled: boolean;
   tint?: "tonal" | "colorBlend";
@@ -52,6 +53,7 @@ export interface DeskTheme {
   name: string; widgets: DeskWidget[]; arrange: "free" | "categories"; hoverEffect: HoverEffect;
 }
 export interface Scale { scale: number }
+export interface FontStyle { minimumWeight: number; italic: boolean }
 
 export type LogoFit = "cover" | "contain";
 export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock";
@@ -63,7 +65,7 @@ export interface Config {
     rounding: Scale;
     spacing: Scale;
     padding: Scale;
-    font: { family: { sans: string; mono: string; material: string }; size: Scale };
+    font: { family: { sans: string; mono: string; material: string }; size: Scale; sansStyle: FontStyle; monoStyle: FontStyle };
     animScale: number;
     weatherAnimations: boolean;
     startupAnimation: boolean;
@@ -146,6 +148,7 @@ export interface Config {
     dragThreshold: number;
     entries: Entry[];
     pins?: string[] | null;
+    pinDesktops: Record<string, string>;
     hoverPanels: boolean;
     hoverDelay: "none" | "quick" | "normal" | "custom";
     customHoverDelayMs: number;
@@ -288,6 +291,7 @@ export type Palette = Record<string, string>;
 
 export const loadConfig = () => invoke<Config>("get_config");
 export const getBarPins = () => invoke<BarPin[]>("get_bar_pins");
+export const pinStatus = () => invoke<{ stamp: unknown; desktops: PinDesktop[] }>("pin_status");
 export const getLauncherPins = () => invoke<BarPin[]>("get_launcher_pins");
 export const defaultConfig = () => invoke<Config>("default_config");
 /** The connected monitors, with the stable ids `bar.monitors` stores. */

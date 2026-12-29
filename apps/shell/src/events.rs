@@ -3,7 +3,11 @@
 //! Windows calls window procedures from inside many APIs the shell uses
 //! (focusing, showing, resizing windows).
 
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -109,6 +113,23 @@ pub enum Event {
     Quit,
 }
 
+impl Event {
+    /// Identify slow callbacks without recording keys, titles or commands.
+    fn timing_label(&self) -> (&'static str, usize) {
+        match self {
+            Self::Timer(id) => ("timer", *id),
+            Self::Service(id) => ("service", *id as usize),
+            Self::Foreground => ("foreground", 0),
+            Self::Reordered => ("reorder", 0),
+            Self::Workspace(_) | Self::WorkspaceStep(_) | Self::Hop(_) => ("workspace", 0),
+            Self::MouseDown { .. } | Self::MouseUp { .. } | Self::AppKey { .. } => ("click", 0),
+            Self::MouseMove { .. } | Self::PointerMoved | Self::Wheel { .. } => ("pointer", 0),
+            Self::SettingChange { .. } | Self::DisplayChange => ("settings", 0),
+            _ => ("other", 0),
+        }
+    }
+}
+
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
 }
@@ -136,4 +157,46 @@ pub fn push(event: Event) {
 
 pub fn pop() -> Option<Event> {
     QUEUE.with(|q| q.borrow_mut().pop_front())
+}
+
+pub struct Batch {
+    pub more: bool,
+    pub slowest: (Duration, (&'static str, usize)),
+}
+
+/// Always make progress, then yield to the renderer. Handlers can enqueue
+/// more events, so never hold a queue borrow while invoking one.
+pub fn dispatch_for(budget: Duration, mut handle: impl FnMut(Event)) -> Batch {
+    let start = Instant::now();
+    let mut slowest = (Duration::ZERO, ("none", 0));
+    while let Some(event) = pop() {
+        let label = event.timing_label();
+        let at = Instant::now();
+        handle(event);
+        let done = Instant::now();
+        if done - at > slowest.0 {
+            slowest = (done - at, label);
+        }
+        if done - start >= budget {
+            break;
+        }
+    }
+    Batch {
+        more: QUEUE.with(|q| !q.borrow().is_empty()),
+        slowest,
+    }
+}
+
+#[test]
+fn a_busy_handler_yields_without_losing_or_reordering_input() {
+    push(Event::Workspace(1));
+    push(Event::Workspace(2));
+    let batch = dispatch_for(Duration::ZERO, |event| {
+        assert_eq!(event, Event::Workspace(1));
+        push(Event::Foreground);
+    });
+    assert!(batch.more);
+    assert_eq!(pop(), Some(Event::Workspace(2)));
+    assert_eq!(pop(), Some(Event::Foreground));
+    assert!(!dispatch_for(Duration::ZERO, |_| unreachable!()).more);
 }

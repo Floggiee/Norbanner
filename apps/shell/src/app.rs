@@ -194,6 +194,7 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 
 /// Results from background workers.
 enum Work {
+    DesktopSwitch(Instant, Option<desktops::Destination>),
     NotificationFallback(u32, String),
     Notifications(u64, Option<Vec<crate::notifications::Notification>>),
     Theme(u64, u32),
@@ -1348,6 +1349,10 @@ pub struct App {
     app_key_launch: Option<(String, Instant)>,
     desktops_watch: Option<RegistryWatch>,
     desktop_switch: Option<workspaces::Pending>,
+    desktop_tx: Option<Sender<workspaces::Request>>,
+    desktop_dispatch: Option<Instant>,
+    pending_group: Option<shell_launcher::PendingGroup>,
+    focus_pending: bool,
     desktop_frame: Option<workspaces::SwitchTiming>,
     desktop_trace: Option<workspaces::SlideTrace>,
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
@@ -1504,10 +1509,7 @@ impl App {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
         }
         strings::set_language(config.general.language);
-        paint::with_cache(|cache| {
-            cache.sans = config.appearance.font.family.sans.clone();
-            cache.mono = config.appearance.font.family.mono.clone();
-        });
+        paint::with_cache(|cache| cache.set_fonts(&config.appearance.font));
         let gpu = Gpu::new()?;
         screen::register_class()?;
         // SAFETY: Registers the control class and creates its hidden
@@ -1601,6 +1603,10 @@ impl App {
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
             lyrics_offsets: std::collections::HashMap::new(),
             desktop_switch: None,
+            desktop_tx: None,
+            desktop_dispatch: None,
+            pending_group: None,
+            focus_pending: false,
             desktop_frame: None,
             desktop_trace: None,
             app_key_launch: None,
@@ -1819,6 +1825,7 @@ impl App {
                 );
             }
         };
+        self.desktop_tx = workspaces::start_switcher(self.work_tx.clone(), notify);
         self.load_backdrop(self.wallpaper_generation);
         // Apps, the account picture and the logo, once.
         let tx = self.work_tx.clone();
@@ -2131,6 +2138,14 @@ impl App {
     }
 
     /// The bar and its panels live on separate surfaces from desktop widgets.
+    // A changed selection or title only affects the edge strips. Preserve
+    // any full invalidation already requested by a panel or layout change.
+    fn request_bar_frame(&mut self) {
+        for screen in &mut self.screens {
+            screen.tick = true;
+        }
+    }
+
     fn mark_screens_dirty(&mut self) {
         for screen in &mut self.screens {
             screen.dirty = true;
@@ -2704,15 +2719,8 @@ impl App {
         if self.state.transient_foreground(foreground, now) {
             return;
         }
-        if !self.defer_window_scan() {
-            self.see_maximized(foreground);
-        } else if self.desktop_switch.is_none()
-            && self.desktop_frame.is_none()
-            && self.state.transition(now).is_none()
-        {
-            // A second foreground change during a slide can be the last
-            // event. Recheck maximized windows once the bar has settled.
-            self.schedule_window_refresh();
+        if let Some(group) = self.pending_group.take() {
+            self.pending_group = group.finish(foreground);
         }
         let own = self.screens.iter().any(|s| s.id() == foreground)
             || foreground == self.control.0 as isize;
@@ -2747,6 +2755,17 @@ impl App {
         // Explorer can report the same foreground repeatedly during a switch.
         // Check its bounds even if the title and active app haven't changed.
         self.refresh_fullscreen(foreground, Instant::now());
+        if self.state.active.as_ref().map(|w| w.hwnd) != active.as_ref().map(|w| w.hwnd) {
+            // Cover the gap before draw starts the selector, including
+            // same-desktop activations and Alt+Tab. Check other windows once
+            // after the last frame, even when animations are disabled.
+            self.focus_pending = true;
+            if self.desktop_frame.is_none() && self.state.transition(now).is_none() {
+                self.desktop_trace = Some(workspaces::SlideTrace::focus(now));
+            }
+        } else if !self.defer_window_scan() {
+            self.see_maximized(foreground);
+        }
         if self.state.active == active {
             return;
         }
@@ -2754,7 +2773,7 @@ impl App {
         if let Some(active) = &self.state.active {
             let _ = self.state.icons.get(&active.app_id);
         }
-        self.mark_screens_dirty();
+        self.request_bar_frame();
     }
 
     fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
@@ -2945,11 +2964,7 @@ impl App {
             .ok();
         self.tokens = Tokens::new(&self.config);
         strings::set_language(self.config.general.language);
-        paint::with_cache(|cache| {
-            cache.sans = self.config.appearance.font.family.sans.clone();
-            cache.mono = self.config.appearance.font.family.mono.clone();
-            cache.clear_fonts();
-        });
+        paint::with_cache(|cache| cache.set_fonts(&self.config.appearance.font));
         self.configure_hotkeys();
         crate::flyouts::set_enabled(self.config.osd.enabled);
         hotkeys::set_volume_keys(self.config.osd.enabled && self.audio.is_some());
@@ -3734,6 +3749,8 @@ impl App {
         const END: u32 = 5;
         const BRING: u32 = 6;
         const PIN_START: u32 = 7;
+        const SHARE_APP: u32 = 8;
+        const SHARE_WINDOW: u32 = 9;
         let screen = &self.screens[i];
         let tile = screen
             .bar_state
@@ -3927,16 +3944,18 @@ impl App {
             self.mark_all_dirty();
             return;
         }
-        let mut items: Vec<crate::menu::Item> = vec![Some((
+        use crate::menu::Entry;
+        let mut items = vec![Entry::Item(
             PIN,
             if pinned {
                 s.unpin_from_bar
             } else {
                 s.pin_to_bar
-            },
-        ))];
+            }
+            .to_string(),
+        )];
         if !windows.is_empty() || !elsewhere.is_empty() {
-            items.push(Some((NEW, s.new_window)));
+            items.push(Entry::Item(NEW, s.new_window.to_string()));
         }
         // To the other monitors, or here from them.
         let here = screen.monitor;
@@ -3955,11 +3974,11 @@ impl App {
             })
             .collect();
         if !windows.is_empty() && !others.is_empty() {
-            items.push(None);
+            items.push(Entry::Separator);
             items.extend(
                 others
                     .iter()
-                    .map(|(id, _, label)| Some((*id, label.as_str()))),
+                    .map(|(id, _, label)| Entry::Item(*id, label.clone())),
             );
         }
         // Keep the GUID with the menu item, even if the desktop order changes
@@ -3992,42 +4011,74 @@ impl App {
             .collect();
         let folder_entries = self.folder_entries(&app_id);
         let workspace_start = FOLDER_ITEMS + self.config.bar.folders.len() as u32;
-        if !workspaces.is_empty() {
-            items.push(None);
-            items.extend(
-                workspaces.iter().enumerate().map(|(index, (_, label))| {
-                    Some((workspace_start + index as u32, label.as_str()))
-                }),
-            );
+        let sharing = desktops::DesktopSharing::for_windows(group);
+        let app_shared = sharing
+            .as_ref()
+            .and_then(desktops::DesktopSharing::app_shared);
+        let window_shared = sharing
+            .as_ref()
+            .and_then(desktops::DesktopSharing::window_shared);
+        if app_shared.is_some() || window_shared.is_some() || !workspaces.is_empty() {
+            items.push(Entry::Separator);
+        }
+        if let Some(on) = app_shared {
+            items.push(Entry::Check(
+                SHARE_APP,
+                strings::word("share_app").into(),
+                on,
+            ));
+        }
+        if let Some(on) = window_shared {
+            items.push(Entry::Check(
+                SHARE_WINDOW,
+                strings::word("share_window").into(),
+                on,
+            ));
+        }
+        if app_shared != Some(true) && window_shared != Some(true) {
+            items.extend(workspaces.iter().enumerate().map(|(index, (_, label))| {
+                Entry::Item(workspace_start + index as u32, label.clone())
+            }));
         }
         if !elsewhere.is_empty() {
-            items.push(None);
-            items.push(Some((BRING, strings::word("bring_here"))));
+            items.push(Entry::Separator);
+            items.push(Entry::Item(BRING, strings::word("bring_here").into()));
         }
         if !windows.is_empty() {
-            items.push(None);
-            items.push(Some((
-                CLOSE,
-                if windows.len() > 1 {
-                    s.close_windows
-                } else {
-                    s.close_window
-                },
-            )));
-            items.push(Some((END, strings::word("end_task"))));
+            items.push(Entry::Separator);
+            let close = if windows.len() > 1 {
+                s.close_windows
+            } else {
+                s.close_window
+            };
+            items.push(Entry::Item(CLOSE, close.into()));
+            items.push(Entry::Item(END, strings::word("end_task").into()));
         }
         if !folder_entries.is_empty() {
-            items.push(None);
+            items.push(Entry::Separator);
             items.extend(
                 folder_entries
-                    .iter()
-                    .map(|(id, label)| Some((*id, label.as_str()))),
+                    .into_iter()
+                    .map(|(id, label)| Entry::Item(id, label)),
             );
         }
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
-        let chosen = crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items);
+        let chosen = crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &items);
         match chosen {
             Some(PIN) => self.toggle_pin_at(&app_id, desktop),
+            Some(action @ (SHARE_APP | SHARE_WINDOW)) if let Some(sharing) = sharing => {
+                let result = if action == SHARE_APP {
+                    sharing.toggle_app()
+                } else {
+                    sharing.toggle_window()
+                };
+                if let Err(error) = result {
+                    norbanner_shell::log::line(&format!(
+                        "Could not change desktop sharing: {error}"
+                    ));
+                }
+                self.reconcile_desktops();
+            }
             Some(n) if n >= workspace_start => {
                 if let Some((target, _)) = workspaces.get((n - workspace_start) as usize) {
                     self.perform(Action::MoveToDesktop {
@@ -5619,12 +5670,11 @@ impl App {
                 self.close_drawers(now);
             }
             Action::LaunchPin(index, id)
-                if self.config.bar.workspaces.pills() && index != self.state.desktops.current =>
+                if self.config.bar.workspaces.pills()
+                    && (index != self.state.desktops.current || self.desktop_switch.is_some()) =>
             {
                 self.close_keyboard_drawers();
-                let target =
-                    desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
-                self.track_switch(target, Vec::new(), now, Some(id));
+                self.request_desktop(index, false, Vec::new(), Some(id));
             }
             Action::LaunchPin(_, id) | Action::Launch(id) | Action::LauncherApp(id) => {
                 self.launcher.record(&id);
@@ -5788,13 +5838,10 @@ impl App {
             }
             Action::ActivateApp { desktop, windows } => {
                 self.activate_app(desktop, &windows);
-                self.mark_screens_dirty();
                 return;
             }
             Action::StepDesktop(delta) => {
-                let target =
-                    desktops::step(delta, self.config.bar.workspaces.windows_switch_animation);
-                self.track_switch(target, Vec::new(), now, None);
+                self.step_desktop(delta);
                 return;
             }
             Action::GoToDesktop(index) => {
@@ -6561,8 +6608,15 @@ impl App {
     }
 
     fn activate_app(&mut self, desktop: usize, windows: &[isize]) {
+        self.pending_group = None;
         self.state.desktop_transition = None;
         if windows.is_empty() {
+            return;
+        }
+        // A second click can arrive while Explorer is still leaving the
+        // current desktop. Let it supersede the first click and its focus.
+        if self.desktop_switch.is_some() && desktop == self.state.desktops.current {
+            self.go_to_desktop(desktop, windows.to_vec());
             return;
         }
         // A tile can combine shared and local windows of the same app.
@@ -6594,7 +6648,13 @@ impl App {
             Some(_) if windows.len() == 1 => shell_launcher::minimize(windows),
             // In front with several: the next one.
             Some(i) => shell_launcher::activate(&[windows[(i + 1) % windows.len()]]),
-            None => shell_launcher::activate(windows),
+            None => self.pending_group = shell_launcher::activate_group(windows),
+        }
+        // Windows often completes activation inside the click handler.
+        // Draw the confirmed app without waiting for the queued WinEvent.
+        let current = tracker::foreground_window();
+        if current != 0 && Some(current) != front && windows.contains(&current) {
+            self.refresh_active();
         }
     }
 
@@ -7504,12 +7564,7 @@ impl App {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
             Event::Hop(index) => {
-                let started = Instant::now();
-                if let Some(target) =
-                    desktops::hop(index, self.config.bar.workspaces.windows_switch_animation)
-                {
-                    self.track_switch(Some(target), Vec::new(), started, None);
-                }
+                self.request_desktop(index, true, Vec::new(), None);
             }
             Event::Workspace(index) => self.perform(Action::GoToDesktop(index)),
             Event::WorkspaceStep(step) => self.perform(Action::StepDesktop(step)),
@@ -7861,8 +7916,15 @@ impl App {
         while let Ok(work) = self.work_rx.try_recv() {
             // A switch can generate several corner and brightness results.
             // These handlers already invalidate just the affected screens.
-            redraw_all |= !matches!(work, Work::Corners(_) | Work::Brightness(..));
+            redraw_all |= !matches!(
+                work,
+                Work::Corners(_)
+                    | Work::Brightness(..)
+                    | Work::DesktopSwitch(..)
+                    | Work::Previews(_)
+            );
             match work {
+                Work::DesktopSwitch(started, result) => self.switch_returned(started, result),
                 Work::NotificationFallback(click, id) => {
                     if self.notification_click == click && self.config.notifications.enabled {
                         self.open_sender(id);
@@ -8022,6 +8084,16 @@ impl App {
                 Work::Previews(pictures) => {
                     for (hwnd, picture) in pictures {
                         let Some(picture) = picture else { continue };
+                        for screen in &mut self.screens {
+                            if screen.windows.wanted
+                                && screen
+                                    .window_app
+                                    .as_ref()
+                                    .is_some_and(|(_, app)| app.windows.contains(&hwnd))
+                            {
+                                screen.dirty = true;
+                            }
+                        }
                         self.preview_counter += 1;
                         let key = crate::state::image_key(&format!(
                             "preview:{hwnd}:{}",
@@ -8033,7 +8105,6 @@ impl App {
                             paint::forget_image(old);
                         }
                     }
-                    self.mark_all_dirty();
                 }
                 Work::Wifi(mut report) => {
                     let view = &mut self.state.wifi;
@@ -9238,7 +9309,12 @@ impl App {
         self.quit = true;
     }
 
+    pub fn present_time(&self) -> Duration {
+        self.gpu.present_time.get()
+    }
+
     pub fn render(&mut self) -> bool {
+        self.gpu.present_time.set(Duration::ZERO);
         let now = Instant::now();
         let media_dashboard_visible = self
             .screens
@@ -9337,6 +9413,13 @@ impl App {
             animating |= moving || screen.animating(now);
         }
         self.desktop_frame_drawn(now);
+        if self.focus_pending && !self.screens.iter().any(|s| s.switching_windows(now)) {
+            self.focus_pending = false;
+            if !self.defer_window_scan() {
+                self.see_maximized(tracker::foreground_window());
+                self.look_for_cover();
+            }
+        }
         self.follow_panels();
         if lost {
             self.check_gpu();

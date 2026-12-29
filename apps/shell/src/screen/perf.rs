@@ -14,6 +14,61 @@ use crate::{
     state::{ActiveWindow, Clock, LyricsView},
 };
 
+#[test]
+#[ignore = "renders DirectWrite text on an offscreen GPU surface"]
+fn font_styles() -> Result<()> {
+    use crate::render::paint::{TextStyle, with_cache};
+    let _drawing = DrawingTest::start()?;
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let mut screen = Screen::new(
+        &gpu,
+        1,
+        RECT {
+            left: -20000,
+            top: 0,
+            right: -19600,
+            bottom: 80,
+        },
+        1.,
+    )?;
+    let mut render = |font: &norbanner_config::FontConfig, style| -> Result<_> {
+        with_cache(|cache| cache.set_fonts(font));
+        for _ in 0..2 {
+            gpu.frame_clear(&mut screen.surface, 96., |p| {
+                p.text(
+                    "Norbanner 0123",
+                    Rect::new(4., 0., 390., 76.),
+                    style,
+                    norbanner_theme::Color::rgba(1., 1., 1., 1.),
+                );
+            })?;
+        }
+        Ok(screen.surface.pixels(&gpu)?.bgra)
+    };
+    for family in ["Rubik", "Google Sans", "Segoe UI"] {
+        let mut font = norbanner_config::FontConfig::default();
+        font.family.sans = family.into();
+        let text = TextStyle::new(15.);
+        let normal = render(&font, text)?;
+        assert!(normal.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+        let bold = render(&font, text.weight(700.))?;
+        assert!(normal != bold, "{family} weight");
+        font.sans_style.minimum_weight = 600;
+        assert!(normal != render(&font, text)?, "{family} minimum");
+        assert!(bold == render(&font, text.weight(700.))?);
+        font.sans_style.minimum_weight = 0;
+        font.sans_style.italic = true;
+        assert!(normal != render(&font, text)?, "{family} italic");
+        let mono = render(&font, text.mono())?;
+        font.sans_style.italic = false;
+        assert!(mono == render(&font, text.mono())?);
+        font.mono_style.italic = true;
+        assert!(mono != render(&font, text.mono())?);
+    }
+    Ok(())
+}
+
 /// Processor cycles this thread has used, in millions: its time is only
 /// counted in steps of 15 ms, and depends on the speed it runs at.
 fn mega_cycles() -> f64 {
@@ -98,6 +153,51 @@ fn selector_frames() -> Result<()> {
     screen.draw(
         &gpu, &config, &tokens, &palette, &state, &launcher, &session, start,
     )?;
+    // Warm both buffers, then change only focus, as on a same-desktop
+    // click. Compare the moving selection with a full repaint at that time.
+    for ms in [1, 2] {
+        screen.draw(
+            &gpu,
+            &config,
+            &tokens,
+            &palette,
+            &state,
+            &launcher,
+            &session,
+            start + Duration::from_millis(ms),
+        )?;
+    }
+    state.active = active(3);
+    for ms in [3, 19, 19] {
+        screen.tick = true;
+        screen.draw(
+            &gpu,
+            &config,
+            &tokens,
+            &palette,
+            &state,
+            &launcher,
+            &session,
+            start + Duration::from_millis(ms),
+        )?;
+        assert!(screen.tick);
+    }
+    let early = screen.surface.pixels(&gpu)?;
+    for _ in 0..2 {
+        screen.dirty = true;
+        screen.draw(
+            &gpu,
+            &config,
+            &tokens,
+            &palette,
+            &state,
+            &launcher,
+            &session,
+            start + Duration::from_millis(19),
+        )?;
+    }
+    assert!(early.bgra == screen.surface.pixels(&gpu)?.bgra);
+    let start = start + Duration::from_millis(500);
     state.active = active(5);
     state.workspace_notice = Some(crate::notifications::banners::WorkspaceNotice {
         monitor: 1,

@@ -45,6 +45,35 @@ struct BarPin {
     name: String,
 }
 
+#[derive(Serialize)]
+struct PinStatus {
+    stamp: Option<std::time::SystemTime>,
+    desktops: Vec<PinDesktop>,
+}
+
+#[derive(Serialize)]
+struct PinDesktop {
+    id: String,
+    name: Option<String>,
+}
+
+/// Check for edits without resolving shortcuts or scanning installed apps.
+#[tauri::command]
+fn pin_status() -> PinStatus {
+    let stamp = std::fs::metadata(norbanner_config::default_path())
+        .and_then(|file| file.modified())
+        .ok();
+    let desktops = norbanner_shell::desktops::read()
+        .list
+        .into_iter()
+        .map(|desktop| PinDesktop {
+            id: format!("{:?}", desktop.id),
+            name: desktop.name,
+        })
+        .collect();
+    PinStatus { stamp, desktops }
+}
+
 struct ComApartment;
 
 impl Drop for ComApartment {
@@ -895,6 +924,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             get_bar_pins,
+            pin_status,
             get_launcher_pins,
             default_config,
             list_monitors,

@@ -9,6 +9,88 @@ use norbanner_core::anim::Curve;
 const EXTERNAL_SETTLE: Duration = Duration::from_millis(32);
 const RETRY: Duration = Duration::from_millis(16);
 const TIMEOUT: Duration = Duration::from_millis(500);
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+pub(super) struct Request {
+    started: Instant,
+    target: Destination,
+    hop: bool,
+    animate: bool,
+}
+
+fn index_of(target: Destination, desktops: &Desktops) -> Option<usize> {
+    match target {
+        Destination::Existing(id) => desktops.list.iter().position(|d| d.id == id),
+        Destination::Create(index) => Some(index),
+    }
+}
+
+impl Request {
+    fn run_on_worker(self) -> Option<Destination> {
+        if self.started.elapsed() >= DISPATCH_TIMEOUT {
+            return None;
+        }
+        // SAFETY: Create and release the shell interfaces on this thread.
+        // Leave the apartment before sleeping without a message pump.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()? };
+        let result = self.dispatch();
+        // SAFETY: Balances the successful initialization above.
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+        result
+    }
+
+    fn dispatch(&self) -> Option<Destination> {
+        // A queued request may have outlived a desktop reorder or removal.
+        let index = index_of(self.target, &desktops::read())?;
+        if self.hop {
+            desktops::hop(index, self.animate)
+        } else {
+            desktops::go_to(index, self.animate)
+        }
+    }
+}
+
+/// Explorer's switch is synchronous and may wait on the outgoing app.
+/// Serialize calls, skipping superseded destinations while Explorer is busy.
+pub(super) fn start_switcher(
+    tx: Sender<Work>,
+    notify: impl Fn() + Send + 'static,
+) -> Option<Sender<Request>> {
+    spawn_switcher(move |request| {
+        let dispatched = Instant::now();
+        let result = request.run_on_worker();
+        let elapsed = dispatched.elapsed();
+        if elapsed >= Duration::from_millis(100)
+            || std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some()
+        {
+            norbanner_shell::log::line(&format!(
+                "desktop request: queued {:?}, switch call {:?}",
+                dispatched - request.started,
+                elapsed
+            ));
+        }
+        if tx
+            .send(Work::DesktopSwitch(request.started, result))
+            .is_ok()
+        {
+            notify();
+        }
+    })
+}
+
+fn spawn_switcher(dispatch: impl Fn(Request) + Send + 'static) -> Option<Sender<Request>> {
+    let (send, receive) = mpsc::channel::<Request>();
+    thread::Builder::new()
+        .name("desktop-switch".into())
+        .spawn(move || {
+            while let Ok(first) = receive.recv() {
+                dispatch(receive.try_iter().last().unwrap_or(first));
+            }
+        })
+        .ok()?;
+    Some(send)
+}
 
 fn selector_deadline(now: Instant, scale: f32) -> Instant {
     // Keep slow animation settings from holding up real focus changes.
@@ -18,6 +100,7 @@ fn selector_deadline(now: Instant, scale: f32) -> Instant {
 
 pub(super) struct Pending {
     started: Instant,
+    deadline: Instant,
     ready_at: Instant,
     target: Option<Destination>,
     activate: Vec<isize>,
@@ -28,6 +111,7 @@ impl Pending {
     fn new(started: Instant, target: Option<Destination>, activate: Vec<isize>) -> Self {
         Self {
             started,
+            deadline: started + TIMEOUT,
             ready_at: started,
             target,
             activate,
@@ -45,7 +129,7 @@ impl Pending {
         if now < self.ready_at {
             return Some(self.ready_at - now);
         }
-        let deadline = self.started + TIMEOUT;
+        let deadline = self.deadline;
         if now >= deadline || observed.is_some_and(|d| self.target.is_none_or(|t| t.matches(d))) {
             return None;
         }
@@ -66,10 +150,26 @@ pub(super) struct SwitchTiming {
 
 #[derive(Default)]
 pub(super) struct SlideTrace {
+    focus: Option<Instant>,
+    first_frame: Duration,
     last_drawn: Option<Instant>,
     max_gap: Duration,
     max_render: Duration,
     frames: u32,
+}
+
+impl SlideTrace {
+    fn report(&self) -> bool {
+        self.first_frame.max(self.max_gap) >= Duration::from_millis(40)
+            || std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some()
+    }
+
+    pub(super) fn focus(now: Instant) -> Self {
+        Self {
+            focus: Some(now),
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn pin_home(desktops: &Desktops, id: Option<&str>) -> usize {
@@ -80,27 +180,98 @@ pub(super) fn pin_home(desktops: &Desktops, id: Option<&str>) -> usize {
 
 impl App {
     pub(super) fn go_to_desktop(&mut self, index: usize, activate: Vec<isize>) {
-        let started = Instant::now();
-        let target = desktops::go_to(index, self.config.bar.workspaces.windows_switch_animation);
-        self.track_switch(target, activate, started, None);
+        self.request_desktop(index, false, activate, None);
     }
 
-    pub(super) fn track_switch(
+    pub(super) fn step_desktop(&mut self, delta: i32) {
+        let desktops = &self.state.desktops;
+        let from = self
+            .desktop_switch
+            .as_ref()
+            .and_then(|p| p.target)
+            .and_then(|target| index_of(target, desktops))
+            .unwrap_or(desktops.current);
+        let index = from
+            .saturating_add_signed(delta as isize)
+            .min(desktops.list.len().saturating_sub(1));
+        if index != from {
+            self.go_to_desktop(index, Vec::new());
+        }
+    }
+
+    pub(super) fn request_desktop(
         &mut self,
-        target: Option<Destination>,
+        index: usize,
+        hop: bool,
         activate: Vec<isize>,
-        started: Instant,
         launch: Option<String>,
     ) {
-        // Superseding a request also discards its pending window activation.
-        self.state.desktop_transition = None;
-        self.desktop_switch = target.map(|t| Pending {
-            launch,
-            ..Pending::new(started, Some(t), activate)
-        });
-        if self.desktop_switch.is_none() {
-            self.schedule_window_refresh();
+        let started = Instant::now();
+        let list = &self.state.desktops.list;
+        if hop && index > list.len() {
+            return;
         }
+        let target = list
+            .get(index)
+            .map_or(Destination::Create(index), |d| Destination::Existing(d.id));
+        let request = Request {
+            started,
+            target,
+            hop,
+            animate: self.config.bar.workspaces.windows_switch_animation,
+        };
+        // Superseding a request also discards its pending window activation.
+        self.pending_group = None;
+        self.state.desktop_transition = None;
+        self.desktop_switch = Some(Pending {
+            launch,
+            deadline: started + DISPATCH_TIMEOUT,
+            ..Pending::new(started, Some(target), activate)
+        });
+        if let Some(tx) = &self.desktop_tx
+            && tx.send(request).is_ok()
+        {
+            self.desktop_dispatch = Some(started);
+            // Registry confirmation can arrive before Explorer returns. A
+            // single watchdog covers a missing callback or a stalled service.
+            // SAFETY: This timer belongs to the shell's control window.
+            let timer = unsafe {
+                SetTimer(
+                    Some(self.control),
+                    TIMER_DESKTOPS,
+                    DISPATCH_TIMEOUT.as_millis() as u32,
+                    None,
+                )
+            };
+            if timer == 0 {
+                self.check_desktop_switch();
+            }
+        } else {
+            // Preserve switching on systems that cannot start the worker.
+            self.switch_returned(started, request.dispatch());
+        }
+    }
+
+    pub(super) fn switch_returned(&mut self, started: Instant, result: Option<Destination>) {
+        if self.desktop_dispatch == Some(started) {
+            self.desktop_dispatch = None;
+        }
+        let Some(pending) = self
+            .desktop_switch
+            .as_mut()
+            .filter(|p| p.started == started)
+        else {
+            return;
+        };
+        // Do not let an old completion activate a superseded window. A
+        // successful dispatch still requires confirmation from the registry.
+        pending.deadline = if result.is_some() && result == pending.target {
+            Instant::now() + TIMEOUT
+        } else {
+            pending.activate.clear();
+            pending.launch = None;
+            Instant::now()
+        };
         self.check_desktop_switch();
     }
 
@@ -154,7 +325,7 @@ impl App {
             self.state.desktop_transition = None;
             let activate = pending.activation(&current);
             if let Some(windows) = activate {
-                shell_launcher::activate(windows);
+                self.pending_group = shell_launcher::activate_group(windows);
             }
             let target = activate.and_then(|windows| windows.first().copied());
             let landed = pending.target.is_some_and(|t| t.matches(&current));
@@ -219,20 +390,24 @@ impl App {
         // Guard the gap before the first draw starts the pill animation.
         // Foreground events in this gap used to scan windows synchronously.
         self.refresh_active();
-        self.mark_screens_dirty();
+        self.request_bar_frame();
     }
 
     pub(super) fn desktop_frame_drawn(&mut self, frame_start: Instant) {
         if let Some(timing) = self.desktop_frame.take() {
-            if std::env::var_os("NORBANNER_TRACE_DESKTOPS").is_some() {
-                self.desktop_trace = Some(SlideTrace::default());
+            let trace = SlideTrace {
+                first_frame: timing.started.elapsed(),
+                ..Default::default()
+            };
+            if trace.report() {
                 norbanner_shell::log::line(&format!(
                     "desktop change: confirmed {:?}, apps updated {:?}, frame {:?} since request or first event",
                     timing.confirmed - timing.started,
                     timing.updated - timing.started,
-                    timing.started.elapsed(),
+                    trace.first_frame,
                 ));
             }
+            self.desktop_trace = Some(trace);
             self.schedule_window_refresh();
         }
         // Only measure intervals where the bar requested another frame.
@@ -243,6 +418,8 @@ impl App {
             let drawn = Instant::now();
             if let Some(last) = trace.last_drawn {
                 trace.max_gap = trace.max_gap.max(drawn - last);
+            } else if let Some(focus) = trace.focus {
+                trace.first_frame = drawn - focus;
             }
             trace.frames += 1;
             trace.max_render = trace.max_render.max(drawn - frame_start);
@@ -251,6 +428,15 @@ impl App {
                 .iter()
                 .any(|s| s.switching_windows(frame_start))
                 .then_some(drawn);
+            if trace.focus.is_some() && trace.last_drawn.is_none() {
+                if trace.report() {
+                    norbanner_shell::log::line(&format!(
+                        "app switch: foreground to frame {:?}, {} frames, longest gap {:?}, longest render {:?}",
+                        trace.first_frame, trace.frames, trace.max_gap, trace.max_render
+                    ));
+                }
+                self.desktop_trace = None;
+            }
         }
     }
 
@@ -275,8 +461,12 @@ impl App {
     /// the same windows independently of TIMER_WINDOWS.
     pub(super) fn defer_window_scan(&self) -> bool {
         let now = Instant::now();
-        self.desktop_frame.is_some()
+        self.focus_pending
+            || self.desktop_frame.is_some()
             || self.desktop_switch.is_some()
+            // The registry can publish the target before the COM call returns.
+            // Don't immediately block the UI querying that same shell service.
+            || self.desktop_dispatch.is_some_and(|at| now.duration_since(at) < DISPATCH_TIMEOUT)
             || self.state.transition(now).is_some()
             // Same-desktop clicks have no pending switch, and a slow first
             // frame or animation scale above 1 can outlast the focus guard.
@@ -306,7 +496,9 @@ impl App {
         }
         let scan = Instant::now();
         self.refresh_desktop_apps();
-        if let Some(trace) = self.desktop_trace.take() {
+        if let Some(trace) = self.desktop_trace.take()
+            && (trace.report() || scan.elapsed() >= Duration::from_millis(40))
+        {
             norbanner_shell::log::line(&format!(
                 "desktop slide: {} frames, longest gap {:?}, longest render {:?}, window scan {:?}",
                 trace.frames,
@@ -363,6 +555,41 @@ mod tests {
                 .collect(),
             current,
         }
+    }
+
+    #[test]
+    fn a_blocked_switch_does_not_block_the_sender_or_replay_intermediate_clicks() {
+        let (seen, requests) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let worker = spawn_switcher(move |request| {
+            seen.send(request.target).unwrap();
+            if request.target == Destination::Create(1) {
+                wait.recv_timeout(DISPATCH_TIMEOUT).unwrap();
+            }
+        })
+        .unwrap();
+        let submit = |index| {
+            worker
+                .send(Request {
+                    started: Instant::now(),
+                    target: Destination::Create(index),
+                    hop: false,
+                    animate: false,
+                })
+                .unwrap()
+        };
+        submit(1);
+        assert_eq!(
+            requests.recv_timeout(DISPATCH_TIMEOUT).unwrap(),
+            Destination::Create(1)
+        );
+        submit(2);
+        submit(3);
+        release.send(()).unwrap();
+        assert_eq!(
+            requests.recv_timeout(DISPATCH_TIMEOUT).unwrap(),
+            Destination::Create(3)
+        );
     }
 
     #[test]

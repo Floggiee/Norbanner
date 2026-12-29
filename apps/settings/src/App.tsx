@@ -3,10 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type BarPin, type BarStyle, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
+import { BarPins, reorderGroup, usePins } from "./BarPins";
 import { BarMonitorList } from "./BarMonitors";
 import { IconThemeControls } from "./IconThemeControls";
 import { Card, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
@@ -78,7 +79,14 @@ function BarStylePreview({ style, centered = false }: { style: BarStyle; centere
   );
 }
 
-function FontRow({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
+function FontRow({ t, kind, font, change }: {
+  t: Texts; kind: "sans" | "mono"; font: Config["appearance"]["font"]; change: ChangeConfig;
+}) {
+  const label = kind === "sans" ? t.fontSans : t.fontMono;
+  const value = font.family[kind];
+  const key = kind === "sans" ? "sansStyle" : "monoStyle";
+  const { minimumWeight, italic } = font[key] ?? { minimumWeight: 0, italic: false };
+  const onChange = (name: string) => change({ appearance: { font: { family: { [kind]: name } } } });
   const [fonts, setFonts] = useState<string[]>([]);
   useEffect(() => {
     const load = () => listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
@@ -89,17 +97,31 @@ function FontRow({ label, value, onChange }: { label: string; value: string; onC
   }, []);
   // The configured font may not be installed: keep it visible as the choice.
   const options = fonts.includes(value) || !value ? fonts : [value, ...fonts];
-  return <Row label={label} stacked>
-    {fonts.length === 0
-      ? <input className="text-input" value={value} aria-label={label}
-        onChange={(event) => onChange(event.target.value)} />
-      : <Select label={label} value={value}
-        options={options.map((font) => ({ value: font, label: font }))}
-        onChange={onChange} />}
-    <span className="font-preview" style={{ fontFamily: `"${value}", sans-serif` }} aria-hidden="true">
-      Aa Bb Cc · 0123 · The quick brown fox
-    </span>
-  </Row>;
+  return <>
+    <Row label={label} stacked>
+      {fonts.length === 0
+        ? <input className="text-input" value={value} aria-label={label}
+          onChange={(event) => onChange(event.target.value)} />
+        : <Select label={label} value={value}
+          options={options.map((font) => ({ value: font, label: font }))}
+          onChange={onChange} />}
+      <span className="font-preview" style={{
+        fontFamily: `"${value}", ${kind === "mono" ? "monospace" : "sans-serif"}`,
+        fontWeight: minimumWeight || 400, fontStyle: italic ? "italic" : "normal",
+      }} aria-hidden="true">
+        Aa Bb Cc · 0123 · The quick brown fox
+      </span>
+    </Row>
+    <Row label={t.fontMinWeight}>
+      <Segmented label={`${label} · ${t.fontMinWeight}`} value={String(minimumWeight)}
+        options={[{ value: "0", label: t.sizeStandard }, ...["500", "600", "700"].map((n) => ({ value: n, label: n }))]}
+        onChange={(v) => change({ appearance: { font: { [key]: { minimumWeight: Number(v) } } } })} />
+    </Row>
+    <Row label={t.fontItalic}>
+      <Toggle label={`${label} · ${t.fontItalic}`} checked={italic}
+        onChange={(enabled) => change({ appearance: { font: { [key]: { italic: enabled } } } })} />
+    </Row>
+  </>;
 }
 
 type ChangeConfig = (patch: Patch<Config>) => void;
@@ -246,10 +268,10 @@ export function App() {
   const [config, setConfigState] = useState<Config | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const [autostart, setAutostartState] = useState<boolean | undefined>(undefined);
-  const [barPins, setBarPins] = useState<BarPin[] | null>(null);
-  const [barPinsError, setBarPinsError] = useState(false);
-  const [launcherPins, setLauncherPins] = useState<BarPin[] | null>(null);
-  const [launcherPinsError, setLauncherPinsError] = useState(false);
+  const { pins: barPins, error: barPinsError } = usePins(!!config, config?.bar.pins, getBarPins);
+  const { pins: launcherPins, error: launcherPinsError } = usePins(!!config, config?.launcher.pins, getLauncherPins);
+  const [pinDesktops, setPinDesktops] = useState<PinDesktop[]>([]);
+  const groupedPins = config?.bar.workspaces.showWindows && config.bar.workspaces.appDisplay === "pills";
   const [section, setSection] = useState<Section>("wallpaper");
   const [error, setError] = useState<string | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
@@ -283,19 +305,56 @@ export function App() {
 
   useEffect(() => {
     loadConfig().then(setConfigState).catch((e) => setError(String(e)));
-    getBarPins().then((pins) => setBarPins(pins)).catch((e) => {
-      setBarPinsError(true);
-      setError(String(e));
-    });
-    getLauncherPins().then((pins) => setLauncherPins(pins)).catch((e) => {
-      setLauncherPinsError(true);
-      setError(String(e));
-    });
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
     claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
   }, []);
+
+  // A taskbar context menu needn't take focus from Settings. Check only
+  // while a pin editor is visible, and reload only on file changes.
+  useEffect(() => {
+    if (section !== "bar" && section !== "panels") return;
+    let active = true;
+    let busy = false;
+    let stamp: string | undefined;
+    const refresh = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const queue = saveQueue.current;
+        await queue;
+        const status = await pinStatus();
+        if (!active) return;
+        setPinDesktops((old) => JSON.stringify(old) === JSON.stringify(status.desktops) ? old : status.desktops);
+        const next = JSON.stringify(status.stamp);
+        if (stamp === next) return;
+        const saved = await loadConfig();
+        // An optimistic edit or a newer save wins over this read.
+        if (!active || queue !== saveQueue.current || Object.keys(pending.current).length) return;
+        stamp = next;
+        setConfigState((current) => current && ({
+          ...current,
+          bar: { ...current.bar, pins: saved.bar.pins, pinDesktops: saved.bar.pinDesktops },
+          launcher: { ...current.launcher, pins: saved.launcher.pins },
+        }));
+      } catch {
+        // Keep the last good list and retry after a transient read failure.
+      } finally {
+        busy = false;
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, 1500);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [section]);
 
   // Back in Settings after changing the wallpaper elsewhere: show the new one
   // and the colours made from it.
@@ -412,8 +471,16 @@ export function App() {
     if (Object.keys(send).length > 0) {
       saveQueue.current = saveQueue.current.then(async () => {
         try {
+          // A shell pin or unpin can land during the reorder debounce.
+          if (send.bar?.pins || send.launcher?.pins) {
+            const latest = await loadConfig();
+            if (send.bar?.pins && latest.bar.pins)
+              send.bar.pins = reorderGroup(latest.bar.pins, send.bar.pins);
+            if (send.launcher?.pins && latest.launcher.pins)
+              send.launcher.pins = reorderGroup(latest.launcher.pins, send.launcher.pins);
+          }
           const saved = await saveConfig(send);
-          setConfigState(saved);
+          setConfigState(merge(saved, pending.current));
           setError(null);
         } catch (e) {
           setError(t.saveError.replace("{error}", String(e)));
@@ -464,20 +531,6 @@ export function App() {
         const shortcuts = Object.fromEntries(Object.keys(launcher.shortcuts ?? {}).map((id) => [id, ""]));
         const saved = await saveConfig({ ...defaults, launcher: { ...defaults.launcher, shortcuts } } as Patch<Config>);
         setConfigState(saved);
-        getBarPins().then((pins) => {
-          setBarPins(pins);
-          setBarPinsError(false);
-        }).catch((e) => {
-          setBarPinsError(true);
-          setError(String(e));
-        });
-        getLauncherPins().then((pins) => {
-          setLauncherPins(pins);
-          setLauncherPinsError(false);
-        }).catch((e) => {
-          setLauncherPinsError(true);
-          setError(String(e));
-        });
         setError(null);
       } catch (e) {
         setError(String(e));
@@ -533,7 +586,7 @@ export function App() {
     { section: "bar", label: t.barDesktops, hint: t.barDesktopsHint, target: "bar-workspaces", keywords: "gnome virtual desktop switcher escritorios virtuales" },
     { section: "bar", label: t.windowsSwitchAnimation, target: "bar-workspaces", keywords: "workspace desktop animation slide" },
     { section: "panels", label: t.notificationCenter, hint: t.notificationCenterHint, target: "notifications", keywords: "toast alerts banners win+n do not disturb" },
-    { section: "bar", label: t.pinnedApps, hint: t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins" },
+    { section: "bar", label: t.pinnedApps, hint: groupedPins ? t.pinWorkspaceHint : t.pinnedAppsHint, target: "bar-pinned-apps", keywords: "pinned apps order taskbar pins workspace desktop" },
     { section: "bar", label: t.barIconTheme, target: "bar-icon-theme", keywords: "monochrome taskbar apps color strength custom icon tonal tint color blend stellaria" },
     { section: "bar", label: t.workspaceAppDisplay, target: "bar-workspaces", keywords: "taskbar apps desktop workspaces all current group pills caelestia" },
     { section: "bar", label: t.roundAppIcons, target: "bar-workspaces", keywords: "taskbar round circular icons pill rounded background backdrop" },
@@ -630,6 +683,8 @@ export function App() {
     { section: "style", label: t.fonts, target: "fonts", keywords: "fonts fuentes tipografia tipografía" },
     { section: "style", label: t.fontSans, target: "fonts", keywords: "font text fuente texto" },
     { section: "style", label: t.fontMono, target: "fonts", keywords: "font mono monospace fuente monoespaciada" },
+    { section: "style", label: t.fontMinWeight, target: "fonts", keywords: "font weight bold semibold medium thickness" },
+    { section: "style", label: t.fontItalic, target: "fonts", keywords: "font italic slant oblique" },
     { section: "performance", label: t.performance, hint: t.performanceIntro, target: "performance-profile", keywords: "performance rendimiento speed velocidad" },
     { section: "performance", label: t.performanceMax, target: "performance-profile", keywords: "maximum max maximo rendimiento" },
     { section: "performance", label: t.performanceBalanced, target: "performance-profile", keywords: "balanced equilibrado" },
@@ -826,10 +881,8 @@ export function App() {
         </SubRow>
       </Card>
       <Card id="fonts" title={t.fonts}>
-        <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
-          onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
-        <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
-          onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
+        <FontRow t={t} kind="sans" font={config.appearance.font} change={change} />
+        <FontRow t={t} kind="mono" font={config.appearance.font} change={change} />
         <Row label={t.googleFonts} stacked>
           <GoogleFonts t={t} onUse={(sans) => change({ appearance: { font: { family: { sans } } } })} />
         </Row>
@@ -1183,28 +1236,16 @@ export function App() {
         <IconThemeControls t={t} pins={barPins} label={t.barIconTheme} theme={config.bar.iconTheme}
           onChange={(iconTheme) => change({ bar: { iconTheme } })} />
       </Card>
-      <Card id="bar-pinned-apps" title={t.pinnedApps} hint={t.pinnedAppsHint}>
-        {barPins === null ? (
+      <Card id="bar-pinned-apps" title={t.pinnedApps} hint={groupedPins ? t.pinWorkspaceHint : t.pinnedAppsHint}>
+        {barPins === null || (groupedPins && !pinDesktops.length) ? (
           <div className="list-item"><span className="list-name">
             {barPinsError ? t.pinnedAppsError : t.pinnedAppsLoading}
           </span></div>
         ) : barPins.length === 0 ? (
           <div className="list-item"><span className="list-name">{t.pinnedAppsEmpty}</span></div>
         ) : (
-          <OrderedList
-            items={barPins.map((pin) => pin.id)}
-            names={Object.fromEntries(barPins.map((pin) => [pin.id, pin.name]))}
-            upLabel={t.moveUp}
-            downLabel={t.moveDown}
-            onChange={(ids) => {
-              const byId = new Map(barPins.map((pin) => [pin.id, pin]));
-              setBarPins(ids.flatMap((id) => {
-                const pin = byId.get(id);
-                return pin ? [pin] : [];
-              }));
-              change({ bar: { pins: ids } });
-            }}
-          />
+          <BarPins pins={barPins} desktops={pinDesktops} grouped={!!groupedPins}
+            homes={config.bar.pinDesktops ?? {}} t={t} change={change} />
         )}
       </Card>
       <Card id="bar-status" title={t.statusIcons}>
@@ -1638,11 +1679,6 @@ export function App() {
             upLabel={t.moveUp}
             downLabel={t.moveDown}
             onChange={(ids) => {
-              const byId = new Map(launcherPins.map((pin) => [pin.id, pin]));
-              setLauncherPins(ids.flatMap((id) => {
-                const pin = byId.get(id);
-                return pin ? [pin] : [];
-              }));
               change({ launcher: { pins: ids } });
             }}
           />

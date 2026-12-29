@@ -482,6 +482,13 @@ page::before {
 .list-item + .list-item { border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 45%, transparent); }
 .list-item[data-enabled="false"] .list-name { color: var(--m3-outline); }
 .list-name { flex: 1; font-size: 13.5px; }
+.pin-group h3 { margin: 0; padding: 12px 20px; font-size: 13px; color: var(--m3-primary); background: color-mix(in srgb, currentColor 6%, transparent); overflow-wrap: anywhere; }
+.pin-group h3 span { font-weight: 400; }
+.pin-group .list-name { min-width: 0; }
+.pin-assignment { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.pin-assignment > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pin-assignment .select-wrap { max-width: 52%; flex: 0 0 170px; }
+.pin-assignment .select-control { min-width: 0; width: 100%; text-overflow: ellipsis; }
 .list-move { display: flex; gap: 2px; }
 .list-move button {
   width: 28px; height: 28px; border-radius: 999px; font-size: 10px; color: var(--m3-on-surface-variant);

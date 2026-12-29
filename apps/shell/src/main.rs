@@ -59,7 +59,7 @@ mod weather;
 use std::{
     env, io,
     sync::atomic::{AtomicU32, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -233,8 +233,15 @@ fn run(recovered: Option<u32>) -> Result<()> {
     let console_handler: PHANDLER_ROUTINE = Some(console_control);
     let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
     let mut app = app::App::new(recovered.is_some())?;
+    let mut last_stall = None;
     loop {
-        // Handle everything pending (input included) before each frame.
+        // Explorer can keep posting messages throughout a workspace change.
+        // Give both queues a turn, then let an animation advance even if
+        // producers haven't gone quiet. A single callback can still run long.
+        const BUDGET: Duration = Duration::from_millis(2);
+        let started = Instant::now();
+        let mut more = false;
+        let mut messages = 0;
         // SAFETY: Standard message pump on this thread.
         unsafe {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -244,11 +251,15 @@ fn run(recovered: Option<u32>) -> Result<()> {
                 }
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
+                messages += 1;
+                if started.elapsed() >= BUDGET {
+                    more = true;
+                    break;
+                }
             }
         }
-        while let Some(event) = events::pop() {
-            app.handle(event);
-        }
+        let dispatched = Instant::now();
+        let batch = events::dispatch_for(BUDGET, |event| app.handle(event));
         if app.quit {
             break;
         }
@@ -260,9 +271,30 @@ fn run(recovered: Option<u32>) -> Result<()> {
             continue;
         }
         app.keep_polling();
-        if app.wants_frame() {
+        let render = Instant::now();
+        let drawing = app.wants_frame();
+        if drawing {
             app.render();
-        } else {
+        }
+        let done = Instant::now();
+        if done - started >= Duration::from_millis(40)
+            && last_stall.is_none_or(|at| done - at >= Duration::from_secs(1))
+        {
+            last_stall = Some(done);
+            let (elapsed, (name, id)) = batch.slowest;
+            let present = if drawing {
+                app.present_time()
+            } else {
+                Duration::ZERO
+            };
+            norbanner_shell::log::line(&format!(
+                "slow UI turn: {messages} messages {:?}, events {:?} (longest {name} {id} {elapsed:?}), render {:?} including present {present:?}",
+                dispatched - started,
+                render - dispatched,
+                done - render
+            ));
+        }
+        if !drawing && !more && !batch.more {
             // SAFETY: Blocks until a message arrives.
             unsafe {
                 let _ = WaitMessage();

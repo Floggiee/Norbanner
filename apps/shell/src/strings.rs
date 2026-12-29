@@ -1370,6 +1370,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["More apps", "Más apps", "Plus d’apps", "Mais apps"],
     ),
     (
+        "share_app",
+        [
+            "Show this app on all desktops",
+            "Mostrar esta aplicación en todos los escritorios",
+            "Afficher cette appli sur tous les bureaux",
+            "Mostrar este app em todas as áreas de trabalho",
+        ],
+    ),
+    (
+        "share_window",
+        [
+            "Show this window on all desktops",
+            "Mostrar esta ventana en todos los escritorios",
+            "Afficher cette fenêtre sur tous les bureaux",
+            "Mostrar esta janela em todas as áreas de trabalho",
+        ],
+    ),
+    (
         "move_to_workspace",
         [
             "Move to workspace {}",

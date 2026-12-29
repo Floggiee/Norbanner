@@ -265,6 +265,7 @@ export function ListEditor({ items, names, upLabel, downLabel, reorder = true, o
 }
 
 interface OrderedListProps {
+  action?: (item: string) => ReactNode;
   items: readonly string[];
   names: Record<string, string>;
   upLabel: string;
@@ -272,7 +273,7 @@ interface OrderedListProps {
   onChange: (items: string[]) => void;
 }
 
-export function OrderedList({ items, names, upLabel, downLabel, onChange }: OrderedListProps) {
+export function OrderedList({ items, names, upLabel, downLabel, onChange, action }: OrderedListProps) {
   const move = (index: number, delta: number) => {
     const next = [...items];
     const [item] = next.splice(index, 1);
@@ -283,7 +284,10 @@ export function OrderedList({ items, names, upLabel, downLabel, onChange }: Orde
     <ol className="list-editor">
       {items.map((item, index) => (
         <li key={`${item}-${index}`} className="list-item">
-          <span className="list-name">{names[item] ?? item}</span>
+          <span className="list-name">{action ? <span className="pin-assignment">
+            <span dir="auto" title={names[item] ?? item}>{names[item] ?? item}</span>
+            {action(item)}
+          </span> : names[item] ?? item}</span>
           <span className="list-move">
             <button type="button" aria-label={upLabel} disabled={index === 0}
               onClick={() => move(index, -1)}>▲</button>

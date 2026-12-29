@@ -61,6 +61,7 @@ const KEPT_WALLPAPERS: usize = 3;
 
 /// The device and everything created from it once.
 pub struct Gpu {
+    pub(crate) present_time: std::cell::Cell<std::time::Duration>,
     pub d3d: ID3D11Device,
     pub ctx: ID3D11DeviceContext,
     dxgi_factory: IDXGIFactory2,
@@ -162,6 +163,7 @@ impl Gpu {
             let fonts = Fonts::load(&dwrite);
             let blob = blob::Pipeline::new(&d3d)?;
             Ok(Self {
+                present_time: Default::default(),
                 d3d,
                 ctx,
                 dxgi_factory,
@@ -309,6 +311,7 @@ impl Gpu {
         unsafe { self.dc.SetTarget(None) };
         drawn.context("Direct2D could not draw")?;
         let sync = u32::from(!cfg!(test));
+        let start = std::time::Instant::now();
         let shown = match parts {
             Some(parts) => {
                 let mut rects = parts.to_vec();
@@ -323,6 +326,8 @@ impl Gpu {
             // SAFETY: Presents the frame just drawn.
             None => unsafe { surface.swapchain.Present(sync, DXGI_PRESENT(0)) },
         };
+        self.present_time
+            .set(self.present_time.get() + start.elapsed());
         shown.ok().context("could not present")?;
         Ok(())
     }

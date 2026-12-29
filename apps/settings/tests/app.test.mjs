@@ -114,6 +114,35 @@ test("the list editor renders entries with switches and reorder buttons", async 
   assert.match(html, /aria-label="Down" disabled/);
 });
 
+test("workspace pins keep stable homes, local ordering and a flat fallback", async () => {
+  const { BarPins, reorderGroup } = await load("BarPins.tsx", { "./controls": await load("controls.tsx") });
+  const ids = ["a", "b", "c", "d"];
+  const changes = [];
+  const props = {
+    pins: ids.map(id => ({ id, name: id.toUpperCase() })),
+    desktops: [{ id: "one", name: null }, { id: "two", name: "Games" }, { id: "three", name: null }],
+    grouped: true, homes: { a: "removed", b: "TWO", d: "two" },
+    t: { moveUp: "Up", moveDown: "Down", workspaces: "Workspaces", pinWorkspace: "Workspace {n}" },
+    change: patch => changes.push(patch),
+  };
+  const html = renderToStaticMarkup(React.createElement(BarPins, props));
+  assert.match(html, /Workspace 1/);
+  assert.match(html, /2 · Games/);
+  assert.match(html, /Workspace 3/);
+  assert.equal((html.match(/<select /g) ?? []).length, 4);
+  const [first, second] = BarPins(props).props.children.map(section => section.props.children[1].props);
+  assert.deepEqual(first.items, ["a", "c"]);
+  assert.deepEqual(second.items, ["b", "d"]);
+  second.onChange(["d", "b"]);
+  first.action("a").props.onChange("three");
+  assert.deepEqual(changes, [
+    { bar: { pins: ["a", "d", "c", "b"] } },
+    { bar: { pinDesktops: { a: "three" } } },
+  ]);
+  assert.deepEqual(BarPins({ ...props, grouped: false }).props.items, ids);
+  assert.deepEqual(reorderGroup(["a", "new", "b"], ["b", "removed", "a"]), ["b", "new", "a"]);
+});
+
 test("the pinned-app order list has labels and reorder buttons but no switches", async () => {
   const { OrderedList } = await load("controls.tsx");
   const changes = [];

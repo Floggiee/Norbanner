@@ -283,8 +283,15 @@ section!(FontFamily {
     material: String = "Material Symbols Rounded".into(),
 });
 
+section!(FontStyle {
+    minimum_weight: u16 = 0,
+    italic: bool = false,
+});
+
 section!(FontConfig {
     family: FontFamily = FontFamily::default(),
+    sans_style: FontStyle = FontStyle::default(),
+    mono_style: FontStyle = FontStyle::default(),
     size: Scale = Scale::default(),
 });
 
@@ -2333,6 +2340,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn text_and_monospace_styles_round_trip_independently() -> Result<(), serde_json::Error> {
+        let mut font: FontConfig = serde_json::from_str(r#"{"family":{"sans":"Google Sans"}}"#)?;
+        assert_eq!(font.sans_style, FontStyle::default());
+        assert_eq!(font.mono_style, FontStyle::default());
+        font.sans_style.minimum_weight = 500;
+        font.mono_style.italic = true;
+        let saved = serde_json::to_value(&font)?;
+        assert_eq!(saved["sansStyle"]["minimumWeight"], 500);
+        assert_eq!(saved["monoStyle"]["italic"], true);
+        assert_eq!(serde_json::from_value::<FontConfig>(saved)?, font);
+        Ok(())
     }
 
     #[test]

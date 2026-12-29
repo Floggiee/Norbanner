@@ -307,8 +307,7 @@ pub struct Cache {
     glows: Vec<(Glow, u64)>,
     /// The effects that put a drawing in the wallpaper's light.
     lights: Option<(ID2D1Effect, ID2D1Effect)>,
-    pub sans: String,
-    pub mono: String,
+    font: norbanner_config::FontConfig,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
     /// Texts laid out (the costly part of drawing them), and the frame
     /// each was last used in: what moves redraws the same words many times
@@ -342,8 +341,7 @@ pub struct Cache {
 impl Default for Cache {
     fn default() -> Self {
         Self {
-            sans: "Rubik".into(),
-            mono: "Cascadia Code".into(),
+            font: norbanner_config::FontConfig::default(),
             formats: HashMap::new(),
             layouts: HashMap::new(),
             outlines: HashMap::new(),
@@ -363,7 +361,8 @@ impl Default for Cache {
 }
 
 impl Cache {
-    pub fn clear_fonts(&mut self) {
+    pub fn set_fonts(&mut self, font: &norbanner_config::FontConfig) {
+        self.font.clone_from(font);
         self.formats.clear();
         self.layouts.clear();
         self.outlines.clear();
@@ -808,18 +807,38 @@ impl<'a> Painter<'a> {
                 return Some(format.clone());
             }
             let name = match family {
-                Family::Sans => cache.sans.clone(),
-                Family::Mono => cache.mono.clone(),
+                Family::Sans => cache.font.family.sans.clone(),
+                Family::Mono => cache.font.family.mono.clone(),
                 Family::Icon => fonts::ICON_FAMILY.to_string(),
                 Family::Face(n) => faces()
                     .get(usize::from(n.saturating_sub(1)))
                     .cloned()
-                    .unwrap_or_else(|| cache.sans.clone()),
+                    .unwrap_or_else(|| cache.font.family.sans.clone()),
+            };
+            // Preserve stronger heading weights and independent widget/icon faces.
+            let style = match family {
+                Family::Sans => Some(&cache.font.sans_style),
+                Family::Mono => Some(&cache.font.mono_style),
+                Family::Face(_) | Family::Icon => None,
             };
             let mut axes = vec![DWRITE_FONT_AXIS_VALUE {
                 axisTag: fonts::WEIGHT,
-                value: weight,
+                value: style.map_or(weight, |s| {
+                    weight.max(f32::from(s.minimum_weight.min(1000)))
+                }),
             }];
+            if style.is_some_and(|s| s.italic) {
+                // Request the italic face and a slant for upright-only
+                // families such as the embedded Rubik.
+                axes.push(DWRITE_FONT_AXIS_VALUE {
+                    axisTag: fonts::ITALIC,
+                    value: 1.,
+                });
+                axes.push(DWRITE_FONT_AXIS_VALUE {
+                    axisTag: fonts::SLANT,
+                    value: -12.,
+                });
+            }
             if family == Family::Icon {
                 axes.push(DWRITE_FONT_AXIS_VALUE {
                     axisTag: fonts::FILL,
