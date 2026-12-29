@@ -2185,6 +2185,16 @@ impl App {
         }
     }
 
+    /// Requests an edge-strip frame for bar-only hover/press updates while
+    /// preserving full redraws whenever a panel, drag, or overlay is active.
+    fn touch_hit(screen: &mut Screen, full: bool) {
+        if full || screen.panel_wanted() || screen.covered {
+            screen.dirty = true;
+        } else {
+            screen.tick = true;
+        }
+    }
+
     fn mark_screens_dirty(&mut self) {
         for screen in &mut self.screens {
             screen.dirty = true;
@@ -7048,7 +7058,8 @@ impl App {
                     }
                     _ => {}
                 }
-                self.screens[i].dirty = true;
+                let full = self.screens[i].drag.is_some();
+                Self::touch_hit(&mut self.screens[i], full);
             }
             Event::MouseUp { hwnd, x, y, right } => {
                 let Some(i) = self.screen_index(hwnd) else {
@@ -7085,9 +7096,11 @@ impl App {
                 let was_dragging = screen.drag.take().is_some();
                 screen.shelf_drag = None;
                 let pressed = screen.pressed.take();
-                screen.dirty = true;
-                screen.bar_drop = None;
-                screen.desk_ghost = None;
+                let had_overlay = screen.bar_drop.take().is_some()
+                    || screen.desk_ghost.take().is_some()
+                    || screen.launch_drag.as_ref().is_some_and(|d| d.moving)
+                    || screen.pin_drag.as_ref().is_some_and(|d| d.moving);
+                Self::touch_hit(screen, was_dragging || had_overlay);
                 if let Some(mut drag) = screen.dash_state.workspace_drag.take() {
                     drag.update((lx, ly));
                     if drag.moving {
@@ -8642,7 +8655,7 @@ impl App {
             .and_then(|(x, y)| screen.hit_at(x, y, |_| true).map(|h| h.rect));
         let hit = pointer.and_then(|(x, y)| screen.hit_at(x, y, |_| true).map(|h| h.rect));
         if previous_hit != hit {
-            screen.dirty = true;
+            Self::touch_hit(screen, false);
         }
         screen.pointer = pointer;
         screen.update_transparency(pointer);
