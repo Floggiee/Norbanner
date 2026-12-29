@@ -382,7 +382,6 @@ fn copy_shared_back(src: HANDLE, src_pid: u32, dst: HANDLE, dst_pid: u32, size: 
 
 /// Sends `message` to `target` with a timeout so a hung taskbar never stalls the shell.
 fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-    let started = std::time::Instant::now();
     let mut result = 0usize;
     // SAFETY: For WM_COPYDATA `lparam` points to the data being handled,
     // which Windows copies again for Explorer; other forwarded messages
@@ -398,13 +397,6 @@ fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
             Some(&raw mut result),
         )
     };
-    let elapsed = started.elapsed();
-    if elapsed >= Duration::from_millis(40) {
-        norbanner_shell::log::line(&format!(
-            "slow tray forward: msg=0x{message:x} ok={} {elapsed:?}",
-            sent.0 != 0
-        ));
-    }
     (sent.0 != 0).then_some(LRESULT(result as isize))
 }
 
