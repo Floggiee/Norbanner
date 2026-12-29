@@ -1730,13 +1730,15 @@ fn workspaces(
                 } else {
                     group_radius(&t, pill)
                 };
-                ui.p.rect(pill, radius, base.mix(a, active * 0.36));
+                let background = base.mix(a, active * 0.36);
+                ui.p.rect(pill, radius, background);
                 let mut at = pos + pad / 2.;
                 for (n, (desktop, app)) in group.iter().take(count).enumerate() {
                     if split == Some(n) {
                         let center = at + (divider - gap) / 2.;
                         let line = along.rect((center - 0.75, 1.5), (mid - side * 0.3, side * 0.6));
-                        ui.p.rect(line, 0.75, pal.outline_variant);
+                        let color = pal.outline_variant.legible_large_on(background);
+                        ui.p.rect(line, 0.75, color);
                         at += divider;
                     }
                     tiles.push((
