@@ -475,6 +475,14 @@ impl Bar {
         Self::FRAMELESS.contains(&self.style.as_str())
     }
 
+    /// Whether the music item shows: only along the top or the bottom, as a
+    /// side bar has no room for it.
+    #[must_use]
+    pub fn shows_music(&self) -> bool {
+        matches!(self.side, Side::Top | Side::Bottom)
+            && self.entries.iter().any(|e| e.enabled && e.id == "music")
+    }
+
     /// Whether the logo's image fills its square (else it shows whole).
     #[must_use]
     pub fn logo_covers(&self) -> bool {

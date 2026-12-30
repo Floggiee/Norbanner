@@ -396,6 +396,9 @@ pub struct Screen {
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
+    /// The bar's picture and what can be clicked in it, while only the
+    /// frame's light changes (`Painter::begin_keep`).
+    bar_kept: Option<(u64, Vec<Hit>)>,
     pub dash_state: DashState,
     pub osd_state: OsdState,
     /// Another monitor continues past this edge: the pointer crosses it on
@@ -614,6 +617,7 @@ impl Screen {
             corners: [[0.0; 4]; 4],
             covered: false,
             bar_state: BarState::default(),
+            bar_kept: None,
             dash_state: DashState::default(),
             osd_state: OsdState::default(),
             right_shared: false,
@@ -1519,7 +1523,7 @@ impl Screen {
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
         let mut blob_scene = blob_scene;
-        if let Some(light) = crate::modules::neon::light(config, state, now)
+        if let Some(light) = crate::modules::neon::light(config, state, palette, now)
             && self.scene.inner.w > 0.0
             && !(config.bar.frameless() && self.scene.blobs.is_empty())
         {
@@ -1540,6 +1544,17 @@ impl Screen {
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
         let mut hits = Vec::new();
+        // Between two of the light's steps the bar stays as it was: painting
+        // it again was most of the work. Not with liquid glass, which bends
+        // the light behind it, nor with the song's bars in it. An animated
+        // logo is drawn over the picture.
+        let bar_still = in_parts && glass.is_none() && !config.bar.shows_music();
+        self.bar_state.logo_apart =
+            bar_still && state.logo.as_ref().is_some_and(|(_, logo)| logo.animated());
+        if !bar_still && let Some((key, _)) = self.bar_kept.take() {
+            crate::render::paint::forget_kept(key);
+        }
+        let bar_kept = &mut self.bar_kept;
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
         let monitor = self.monitor;
@@ -1578,7 +1593,14 @@ impl Screen {
                 Side::Top => Rect::new(0.0, 0.0, w, placements.bar_width),
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
-            if show_bar && placements.bar_width > config.frame_depth() + 1.0 {
+            let bar_shows = show_bar && placements.bar_width > config.frame_depth() + 1.0;
+            let whole = ui.p.whole_pixels(bar_rect);
+            if bar_shows
+                && let Some((key, before)) = bar_kept.as_ref()
+                && ui.p.draw_kept(*key, whole)
+            {
+                ui.hits.extend_from_slice(before);
+            } else if bar_shows {
                 let full = bar::width(
                     bar_tokens.bar_inner,
                     config.frame_depth(),
@@ -1587,6 +1609,13 @@ impl Screen {
                 let reveal = ((placements.bar_width - config.frame_depth())
                     / (full - config.frame_depth()).max(1.0))
                 .clamp(0.0, 1.0);
+                let key = ui.p.keep_key(("bar", monitor));
+                let keep = bar_still
+                    .then(|| {
+                        crate::render::paint::forget_kept(key);
+                        ui.p.begin_keep(key, whole)
+                    })
+                    .flatten();
                 ui.p.clip(bar_rect);
                 let full_rect = match config.bar.side {
                     Side::Left => Rect::new(placements.bar_width - full, 0.0, full, h),
@@ -1611,6 +1640,18 @@ impl Screen {
                 bar::draw(&mut bar_ui, full_rect, bar_state, monitor);
                 ui.p.opacity = before;
                 ui.p.unclip();
+                if let Some(keep) = keep {
+                    ui.p.end_keep(keep);
+                    ui.p.draw_kept(key, whole);
+                    *bar_kept = Some((key, ui.hits.clone()));
+                }
+            }
+            if bar_shows {
+                if bar_state.logo_apart
+                    && let Some(rect) = bar_state.logo
+                {
+                    bar::logo_picture(&mut ui, rect);
+                }
             } else {
                 // Away: nothing of it is there to point at.
                 bar_state.app_tiles.clear();

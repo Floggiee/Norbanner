@@ -76,6 +76,8 @@ pub struct Gpu {
     wallpaper: RefCell<Vec<(u32, ID3D11ShaderResourceView)>>,
     /// What the frame being drawn goes to, for lenses among Direct2D's.
     target: RefCell<Option<(ID3D11RenderTargetView, u32, u32)>>,
+    /// A frame of this round has waited for the monitor (see `new_round`).
+    waited: std::cell::Cell<bool>,
 }
 
 fn create_device(driver: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -164,6 +166,7 @@ impl Gpu {
                 gel: std::cell::OnceCell::new(),
                 wallpaper: RefCell::new(Vec::new()),
                 target: RefCell::new(None),
+                waited: std::cell::Cell::new(false),
             })
         }
     }
@@ -210,6 +213,12 @@ impl Gpu {
             surface.create_views(self)?;
             Ok(surface)
         }
+    }
+
+    /// Begins a round of frames, one for each window that changed: the first
+    /// to show waits for the monitor, the rest go with it.
+    pub fn new_round(&self) {
+        self.waited.set(false);
     }
 
     /// Draws one frame: the surface shape, then `content` with Direct2D
@@ -297,7 +306,12 @@ impl Gpu {
         // SAFETY: Releases the target so ResizeBuffers can succeed.
         unsafe { self.dc.SetTarget(None) };
         drawn.context("Direct2D could not draw")?;
-        let sync = u32::from(!cfg!(test));
+        // One window waits for the monitor in each round, for all of them:
+        // each waiting its own turn, two monitors with their desktops drew
+        // 35 frames a second instead of 60.
+        let waits = !self.waited.replace(true);
+        let sync = u32::from(waits && !cfg!(test));
+        let _timed = crate::pace::timed("showing a frame");
         let shown = match parts {
             Some(parts) => {
                 let mut rects = parts.to_vec();

@@ -456,6 +456,18 @@ pub fn with_cache<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
     CACHE.with(|cache| f(&mut cache.borrow_mut()))
 }
 
+/// Lets go of everything kept on the graphics card, before the program ends:
+/// left for the thread's own end, it went while Windows was already taking
+/// the program apart, and DXGI turned every goodbye into an error.
+pub fn let_go() {
+    with_cache(|cache| *cache = Cache::default());
+}
+
+/// Drops the picture kept under `key`: it shows how things were.
+pub fn forget_kept(key: u64) {
+    with_cache(|cache| cache.kept.remove(&key));
+}
+
 fn color(c: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: c.r,

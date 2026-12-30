@@ -54,6 +54,9 @@ pub struct BarState {
     pub power: Option<Rect>,
     /// The logo last frame, which an animated GIF redraws as it moves.
     pub logo: Option<Rect>,
+    /// The logo's picture is left out, to be drawn over the rest as it moves
+    /// ([`logo_picture`]).
+    pub logo_apart: bool,
     /// The app folders' tiles last frame (with each folder's place), and
     /// the + that makes one.
     pub folder_tiles: Vec<(Rect, usize)>,
@@ -86,6 +89,7 @@ impl Default for BarState {
             inbox: None,
             power: None,
             logo: None,
+            logo_apart: false,
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
@@ -322,7 +326,10 @@ fn item(
     match entry {
         Entry::Logo => {
             state.logo = Some(rect);
-            logo(ui, rect);
+            ui.click(rect, Action::ToggleLauncher);
+            if !state.logo_apart {
+                logo_picture(ui, rect);
+            }
         }
         Entry::Workspaces => workspaces(ui, rect, state, &sizes.apps, fit, along, monitor),
         Entry::Spacer => {}
@@ -1087,9 +1094,8 @@ fn claude_quota(
 
 /// The logo, on its own (no background): the image set in `bar.logo`, or
 /// Norbanner's, with the corners set in `bar.logo_rounding`. It grows a little under the pointer. Click: the launcher.
-fn logo(ui: &mut Ui, rect: Rect) {
+pub fn logo_picture(ui: &mut Ui, rect: Rect) {
     let hovered = ui.hovered(rect);
-    ui.click(rect, Action::ToggleLauncher);
     let side = rect.w.min(rect.h) * if hovered { 0.92 } else { 0.82 };
     let image = rect.centered(side, side);
     if let Some((n, logo)) = ui.state.logo.clone() {
