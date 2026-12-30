@@ -6,6 +6,30 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.45]
+
+### English
+
+- **Choose the weather's city**: in *Settings → Panels → Weather*, search for yours by name. Left on automatic, it is found from your internet connection, as before.
+- **Smoother with several monitors**: with more than one monitor, animations could run at about half the speed of the screen. Now they keep up with it.
+- **Hidden icons, for more apps**: the bubble also finds those of Windows 10, those of apps that start late, and opens the menus of apps such as KDE Connect. Thanks to LeojGH.
+- While the screens are off, Norbanner stops drawing until they come back.
+- When Windows does not let Norbanner use the Wi-Fi, it now says so instead of claiming that there is no adapter.
+- The weather card now has room for the day's high and low.
+- Fixed: the *Song* neon frame did not show with songs whose cover is grey or black and white.
+- Fixed: closing Norbanner left an error in the Windows event log.
+
+### Español
+
+- **Elige la ciudad del clima**: en *Configuración → Paneles → Clima*, busca la tuya por su nombre. En automático se sigue buscando por tu conexión a internet, como antes.
+- **Más fluido con varios monitores**: con más de un monitor, las animaciones podían ir a cerca de la mitad de la velocidad de la pantalla. Ahora van a su ritmo.
+- **Iconos ocultos, para más apps**: la burbuja también encuentra los de Windows 10 y los de apps que se abren tarde, y abre los menús de apps como KDE Connect. Gracias a LeojGH.
+- Con las pantallas apagadas, Norbanner deja de dibujar hasta que vuelven.
+- Cuando Windows no deja que Norbanner use el Wi-Fi, ahora lo dice, en vez de decir que no hay adaptador.
+- En la tarjeta del clima ya caben la máxima y la mínima del día.
+- Arreglado: el marco de neón *Canción* no aparecía con canciones de portada gris o en blanco y negro.
+- Arreglado: al cerrar Norbanner quedaba un error en el registro de eventos de Windows.
+
 ## [0.2.44]
 
 ### English

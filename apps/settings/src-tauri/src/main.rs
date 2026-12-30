@@ -317,7 +317,6 @@ fn png_uri(image: norbanner_shell::icons::IconImage) -> Option<String> {
     ))
 }
 
-/// A small data URI, never a path or screenshot of the user's desktop.
 /// Places called `query`, for the weather, named in `language`.
 #[tauri::command]
 async fn search_places(
@@ -329,6 +328,7 @@ async fn search_places(
         .map_err(|error| error.to_string())?
 }
 
+/// A small data URI, never a path or screenshot of the user's desktop.
 #[tauri::command]
 async fn wallpaper_preview() -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {

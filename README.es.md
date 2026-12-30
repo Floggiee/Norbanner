@@ -194,10 +194,12 @@ de red, todas opcionales:
   [Unison](https://betterlyrics.org) y a la
   [API de Better Lyrics](https://github.com/better-lyrics/api) para buscar su
   letra sincronizada, palabra por palabra cuando alguno la tiene.
-- El panel del tiempo hace una petición de ubicación por IP a `ipapi.co` y
-  pide a Open-Meteo las condiciones y el pronóstico. Solo ocurre mientras el
+- El panel del tiempo hace una petición de ubicación por IP a `ipapi.co` e
+  `ipinfo.io`, y pide a Open-Meteo las condiciones y el pronóstico. Solo ocurre mientras el
   panel (que muestra el resumen del tiempo) o el elemento del tiempo de la
-  barra (apagado por defecto) están activos.
+  barra (apagado por defecto) están activos. Con una ciudad elegida en
+  Configuración no se consulta ninguno de los dos; lo que escribes para buscarla se
+  envía a Open-Meteo.
 
 ## Créditos
 

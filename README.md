@@ -211,9 +211,10 @@ network request paths:
   [Better Lyrics API](https://github.com/better-lyrics/api) to find its
   synced lyrics, word by word when one of them has them.
 - The weather panel makes an IP-based location request to `ipapi.co` and
-  asks Open-Meteo for the current conditions and forecast. It runs while the
+  `ipinfo.io`, and asks Open-Meteo for the current conditions and forecast. It runs while the
   dashboard (which shows the weather summary) or the bar's weather item (off
-  by default) is open.
+  by default) is open. With a city chosen in Settings neither of the
+  first two is asked; what you type to look for it is sent to Open-Meteo.
 
 ## Credits
 
