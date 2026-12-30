@@ -17,7 +17,7 @@ use std::{
     ffi::c_void,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -48,11 +48,11 @@ use windows::{
                 AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
                 DefWindowProcW, DestroyIcon, DestroyWindow, FindWindowExW, FindWindowW,
                 GetCursorPos, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST,
-                IsWindow, MSGFLT_ALLOW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-                SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-                SendNotifyMessageW, SetForegroundWindow, SetWindowPos, WM_COMMAND, WM_CONTEXTMENU,
-                WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                IsWindow, MSGFLT_ALLOW, RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW,
+                SetWindowPos, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -203,25 +203,17 @@ struct TargetIcon {
 }
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(Vec::new());
-/// Monotonic counter bumped whenever `ICONS` meaningfully changes (add,
-/// visible/icon/callback/version update, delete, or dead-window sweep).
+/// Goes up whenever `ICONS` changes in a way that shows or that a click
+/// needs. The shell compares it while the bubble is open and only then: some
+/// apps change their icon many times a second.
 static REVISION: AtomicU64 = AtomicU64::new(1);
-/// Shell control window and message posted asynchronously when `REVISION`
-/// advances, waking the UI thread without polling.
-static NOTIFY_HWND: AtomicIsize = AtomicIsize::new(0);
-static NOTIFY_MSG: AtomicU32 = AtomicU32::new(0);
 /// When the shell last asked apps to show their icons again (ms since the
 /// epoch): that `TaskbarCreated` is its own, not Explorer restarting.
 static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
-/// Tracks whether `Shell_TrayWnd` precedence is currently lost so warnings
-/// are emitted once on transition rather than every second.
-static PRECEDENCE_LOST: AtomicBool = AtomicBool::new(false);
 /// Set whenever Explorer may hold newer tray state than `ICONS` (e.g. brief
 /// `Shell_TrayWnd` Z-order race, unknown `NIM_MODIFY` without `NIF_MESSAGE`,
 /// or elevated process whose path could not be queried directly).
 static NEEDS_EXPLORER_SYNC: AtomicBool = AtomicBool::new(false);
-/// Coalesces background Explorer toolbar scans so at most one runs at a time.
-static EXPLORER_SYNCING: AtomicBool = AtomicBool::new(false);
 /// Tracks the last `(hwnd, id)` whose context menu was opened so programs with
 /// multiple tray icons (such as two OneDrive accounts) cycle through all of them.
 static LAST_MENU: Mutex<Option<(isize, u32)>> = Mutex::new(None);
@@ -232,18 +224,8 @@ pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
-/// Bumps the revision counter and notifies the shell asynchronously. Must
-/// never be called while holding `ICONS`.
 fn bump_revision() {
     REVISION.fetch_add(1, Ordering::Release);
-    let target = NOTIFY_HWND.load(Ordering::Acquire);
-    let msg = NOTIFY_MSG.load(Ordering::Relaxed);
-    if target != 0 && msg != 0 {
-        // SAFETY: Posts a dataless notification to our own control window.
-        unsafe {
-            let _ = PostMessageW(Some(HWND(target as *mut _)), msg, WPARAM(0), LPARAM(0));
-        }
-    }
 }
 
 fn is_window_alive(hwnd: isize) -> bool {
@@ -350,7 +332,7 @@ fn parse(bytes: &[u8]) -> Option<TrayData> {
 /// Applies one `Shell_NotifyIcon` message; returns whether it succeeded.
 fn apply(data: &TrayData) -> bool {
     let nid = &data.icon;
-    let (ok, changed, diagnostic) = {
+    let (ok, changed) = {
         let Ok(mut icons) = ICONS.lock() else {
             return false;
         };
@@ -366,26 +348,11 @@ fn apply(data: &TrayData) -> bool {
                 if icon.path.is_empty() && icon.hwnd != 0 {
                     NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
                 }
-                let note = (!icon.path.is_empty()).then(|| {
-                    format!(
-                        "tray: + {} (id={}, cb=0x{:x}, v={}, hidden={})",
-                        icon.path, icon.id, icon.callback, icon.version, icon.hidden
-                    )
-                });
                 icons.push(icon);
-                (true, true, note)
+                (true, true)
             }
             NIM_MODIFY => match find_icon_index(&icons, nid, false) {
-                Some(i) => {
-                    let was_hidden = icons[i].hidden;
-                    let changed = modify(&mut icons[i], nid);
-                    let note =
-                        (was_hidden != icons[i].hidden && !icons[i].path.is_empty()).then(|| {
-                            let state = if icons[i].hidden { "hide" } else { "show" };
-                            format!("tray: {state} {} (id={})", icons[i].path, icons[i].id)
-                        });
-                    (true, changed, note)
-                }
+                Some(i) => (true, modify(&mut icons[i], nid)),
                 // An icon added before the shell started: most apps update
                 // theirs now and then, and a change that names its callback
                 // tells all the shell needs.
@@ -394,54 +361,36 @@ fn apply(data: &TrayData) -> bool {
                     if icon.path.is_empty() {
                         NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
                     }
-                    let note = (!icon.path.is_empty()).then(|| {
-                        format!(
-                            "tray: ~ {} (discovered, id={}, cb=0x{:x}, v={}, hidden={})",
-                            icon.path, icon.id, icon.callback, icon.version, icon.hidden
-                        )
-                    });
                     icons.push(icon);
-                    (false, true, note)
+                    (false, true)
                 }
                 // Unknown icon updating tooltip/icon/state without `NIF_MESSAGE`:
                 // flag an Explorer toolbar sync so we import its full record.
                 None if nid.hwnd != 0 => {
                     NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
-                    (false, false, None)
+                    (false, false)
                 }
-                None => (false, false, None),
+                None => (false, false),
             },
             NIM_DELETE => match find_icon_index(&icons, nid, false) {
                 Some(i) => {
-                    let removed = icons.remove(i);
-                    let note = (!removed.path.is_empty())
-                        .then(|| format!("tray: - {} (id={})", removed.path, removed.id));
-                    (true, true, note)
+                    icons.remove(i);
+                    (true, true)
                 }
-                None => (false, false, None),
+                None => (false, false),
             },
             NIM_SETVERSION => match find_icon_index(&icons, nid, false) {
                 Some(i) => {
-                    let prev = icons[i].version;
-                    let changed = prev != nid.version;
+                    let changed = icons[i].version != nid.version;
                     icons[i].version = nid.version;
-                    let note = (!icons[i].path.is_empty()).then(|| {
-                        format!(
-                            "tray: ver {} (id={}, v={} -> {})",
-                            icons[i].path, icons[i].id, prev, nid.version
-                        )
-                    });
-                    (true, changed, note)
+                    (true, changed)
                 }
-                None => (false, false, None),
+                None => (false, false),
             },
             // NIM_SETFOCUS and anything newer: nothing to keep.
-            _ => (true, false, None),
+            _ => (true, false),
         }
     };
-    if let Some(line) = diagnostic {
-        norbanner_shell::log::line(&line);
-    }
     if changed {
         bump_revision();
     }
@@ -791,12 +740,10 @@ pub struct TrayHost {
 }
 
 impl TrayHost {
-    /// Starts receiving tray icons, registers `control`/`notify_msg` for
-    /// reactive refresh notifications, and asks every app to show its icons
-    /// again so they reach the shell too.
-    pub fn start(control: HWND, notify_msg: u32) -> Option<Self> {
-        NOTIFY_HWND.store(control.0 as isize, Ordering::Release);
-        NOTIFY_MSG.store(notify_msg, Ordering::Relaxed);
+    /// Starts receiving tray icons, and asks every app to show its icons
+    /// again so they reach the shell too. Those that do not answer are read
+    /// from Explorer when the bubble opens (see [`running`]).
+    pub fn start() -> Option<Self> {
         // SAFETY: Registers our class and creates a hidden, never-shown
         // popup on this thread, destroyed in Drop.
         let hwnd = unsafe {
@@ -824,18 +771,14 @@ impl TrayHost {
             )
             .ok()?
         };
-        // SAFETY: Allows elevated / cross-integrity processes (such as MSI
-        // Afterburner, Sunshine, Radeon Software) to deliver `Shell_NotifyIcon`
-        // `WM_COPYDATA` packets to our `Shell_TrayWnd`, matching Explorer.
+        // SAFETY: Our own window. With the shell run as administrator, Windows
+        // would keep the icons of every other app from reaching it; Explorer's
+        // taskbar takes them from anyone too.
         unsafe {
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
         }
         let host = Self { hwnd };
         host.keep_first();
-        // Seed icons already registered in Windows 10 Explorer's notification
-        // toolbars before Norbanner started (e.g. Steam, Epic, KDE Connect),
-        // then broadcast `TaskbarCreated` for apps that prefer re-registering.
-        sync_from_explorer(false);
         host.announce();
         Some(host)
     }
@@ -845,10 +788,9 @@ impl TrayHost {
     pub fn keep_first(&self) {
         // SAFETY: Z-order of our own hidden window; read-only lookups.
         unsafe {
-            let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-            if first != Some(self.hwnd) {
-                // Explorer briefly sat ahead of us and may have received
-                // `NIM_ADD`/`NIM_MODIFY` (such as unhiding a late startup app).
+            if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(self.hwnd) {
+                // Explorer was ahead for a moment and may have been given
+                // icons that did not reach the shell.
                 NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
                 let _ = SetWindowPos(
                     self.hwnd,
@@ -859,38 +801,14 @@ impl TrayHost {
                     0,
                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
                 );
-                first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-            }
-            if first != Some(self.hwnd) {
-                if !PRECEDENCE_LOST.swap(true, Ordering::Relaxed) {
-                    let first_raw = first.map_or(0usize, |h| h.0 as usize);
-                    norbanner_shell::log::line(&format!(
-                        "tray: Shell_TrayWnd precedence lost (first=0x{first_raw:x}, ours=0x{:x})",
-                        self.hwnd.0 as usize
-                    ));
-                }
-            } else if PRECEDENCE_LOST.swap(false, Ordering::Relaxed) {
-                norbanner_shell::log::line(&format!(
-                    "tray: Shell_TrayWnd precedence restored (ours=0x{:x})",
-                    self.hwnd.0 as usize
-                ));
             }
         }
-        let mut removed = Vec::new();
-        if let Ok(mut icons) = ICONS.lock() {
-            icons.retain(|icon| {
-                let alive = is_window_alive(icon.hwnd);
-                if !alive && !icon.path.is_empty() {
-                    removed.push(icon.path.clone());
-                }
-                alive
-            });
-        }
-        if !removed.is_empty() {
-            norbanner_shell::log::line(&format!(
-                "tray: pruned dead icon(s): {}",
-                removed.join(", ")
-            ));
+        let gone = ICONS.lock().is_ok_and(|mut icons| {
+            let before = icons.len();
+            icons.retain(|icon| is_window_alive(icon.hwnd));
+            icons.len() != before
+        });
+        if gone {
             bump_revision();
         }
     }
@@ -906,27 +824,18 @@ impl TrayHost {
         }
     }
 
-    /// Prunes dead icons, ensures Z-order precedence, syncs any pre-existing
-    /// Windows 10 Explorer toolbar icons, and re-announces `TaskbarCreated` if
-    /// the cooldown has elapsed. Returns whether `TaskbarCreated` was broadcast.
-    pub fn refresh(&self) -> bool {
+    /// Forgets the icons whose app has gone and asks for them all again, at
+    /// most once every few seconds.
+    pub fn refresh(&self) {
         self.keep_first();
-        sync_from_explorer(true);
-        let elapsed = now_ms().saturating_sub(ANNOUNCED.load(Ordering::Relaxed));
-        if elapsed >= ANNOUNCE_COOLDOWN_MS {
+        if now_ms().saturating_sub(ANNOUNCED.load(Ordering::Relaxed)) >= ANNOUNCE_COOLDOWN_MS {
             self.announce();
-            true
-        } else {
-            false
         }
     }
 }
 
 impl Drop for TrayHost {
     fn drop(&mut self) {
-        NOTIFY_HWND.store(0, Ordering::Release);
-        NOTIFY_MSG.store(0, Ordering::Relaxed);
-        PRECEDENCE_LOST.store(false, Ordering::Relaxed);
         // SAFETY: Destroys our own window; apps then reach Explorer again.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1360,12 +1269,8 @@ fn read_explorer_icons() -> Vec<ExplorerIcon> {
 /// Non-destructively merges icons discovered from Explorer's toolbars into
 /// `icons`: fills missing entries, upgrades `version == 0` when Explorer knows
 /// `uVersion` (e.g. Qt 6 `VERSION_4`), and backfills missing `picture`/`path`.
-fn merge_explorer_icons(
-    icons: &mut Vec<Icon>,
-    discovered: Vec<ExplorerIcon>,
-) -> (bool, Vec<String>) {
+fn merge_explorer_icons(icons: &mut Vec<Icon>, discovered: Vec<ExplorerIcon>) -> bool {
     let mut changed = false;
-    let mut logs = Vec::new();
     for entry in discovered {
         let existing_idx = if let Some(guid) = entry.guid {
             icons.iter().position(|icon| icon.guid == Some(guid))
@@ -1381,23 +1286,10 @@ fn merge_explorer_icons(
             // Apps like Qt 6 (KDE Connect, OBS) and Tailscale often `NIM_ADD`
             // with `NIS_HIDDEN` and later unhide; clear `hidden` if missed.
             if icon.hidden {
-                logs.push(format!(
-                    "tray: explorer show {} (id={}, hidden=true -> false)",
-                    if icon.path.is_empty() {
-                        &entry.path
-                    } else {
-                        &icon.path
-                    },
-                    icon.id
-                ));
                 icon.hidden = false;
                 changed = true;
             }
             if icon.version == 0 && entry.version != 0 {
-                logs.push(format!(
-                    "tray: explorer ~ {} (id={}, v=0 -> {})",
-                    icon.path, icon.id, entry.version
-                ));
                 icon.version = entry.version;
                 changed = true;
             }
@@ -1414,10 +1306,6 @@ fn merge_explorer_icons(
                 changed = true;
             }
         } else {
-            logs.push(format!(
-                "tray: explorer + {} (id={}, cb=0x{:x}, v={}, hidden=false)",
-                entry.path, entry.id, entry.callback, entry.version
-            ));
             icons.push(Icon {
                 hwnd: entry.hwnd,
                 id: entry.id,
@@ -1432,67 +1320,28 @@ fn merge_explorer_icons(
             changed = true;
         }
     }
-    (changed, logs)
-}
-
-/// Imports any live icons already registered in Windows 10 Explorer's
-/// `ToolbarWindow32` controls. Safe to call off the UI thread; never holds
-/// `ICONS` during Win32 cross-process reads.
-fn sync_from_explorer(notify: bool) -> bool {
-    let discovered = read_explorer_icons();
-    if discovered.is_empty() {
-        return false;
-    }
-    let (changed, logs) = {
-        let Ok(mut icons) = ICONS.lock() else {
-            return false;
-        };
-        merge_explorer_icons(&mut icons, discovered)
-    };
-    for line in logs {
-        norbanner_shell::log::line(&line);
-    }
-    if changed && notify {
-        bump_revision();
-    }
     changed
 }
 
-/// Runs a lightweight background Explorer toolbar sync when flagged (after a
-/// momentary `Shell_TrayWnd` Z-order race or unknown `NIM_MODIFY`) or on a
-/// periodic heartbeat so late-starting MSIX/elevated/unhidden apps appear in
-/// the bubble automatically without waiting for a manual refresh.
-pub fn poll_explorer_sync(periodic: bool) {
-    let flagged = NEEDS_EXPLORER_SYNC.swap(false, Ordering::AcqRel);
-    if !flagged && !periodic {
-        return;
+/// Adds the icons Windows 10's Explorer has and the shell was never given.
+/// It waits for Explorer: call it off the UI thread. `ICONS` is free while
+/// it reads.
+fn sync_from_explorer() {
+    NEEDS_EXPLORER_SYNC.store(false, Ordering::Release);
+    let discovered = read_explorer_icons();
+    if !discovered.is_empty()
+        && let Ok(mut icons) = ICONS.lock()
+    {
+        merge_explorer_icons(&mut icons, discovered);
     }
-    // Fast zero-thread bailout on Windows 11 (where Explorer's XAML taskbar
-    // has no `ToolbarWindow32` controls).
-    if explorer_toolbars().iter().all(Option::is_none) {
-        return;
-    }
-    if EXPLORER_SYNCING.swap(true, Ordering::AcqRel) {
-        if flagged {
-            NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
-        }
-        return;
-    }
-    struct SyncReset;
-    impl Drop for SyncReset {
-        fn drop(&mut self) {
-            EXPLORER_SYNCING.store(false, Ordering::Release);
-        }
-    }
-    let spawned = std::thread::Builder::new()
-        .name("tray-explorer".into())
-        .spawn(move || {
-            let _reset = SyncReset;
-            let _ = sync_from_explorer(true);
-        });
-    if spawned.is_err() {
-        EXPLORER_SYNCING.store(false, Ordering::Release);
-    }
+}
+
+/// Whether Explorer may have icons the shell lacks: always worth a look now
+/// and then (`periodic`), and at once after one may have been missed. Never
+/// on Windows 11, whose taskbar cannot be read.
+pub fn explorer_may_know_more(periodic: bool) -> bool {
+    (periodic || NEEDS_EXPLORER_SYNC.load(Ordering::Acquire))
+        && explorer_toolbars().iter().any(Option::is_some)
 }
 
 /// Whether a `TaskbarCreated` now is the shell's own (see [`TrayHost::announce`]).
@@ -1544,33 +1393,6 @@ fn select_active_icons<'a>(
     selected
 }
 
-/// Deterministically selects the best clickable tray icon for `path`:
-/// newest live, visible icon with a non-zero callback, preferring one that
-/// carries a valid icon picture (`picture != 0`).
-#[cfg_attr(not(test), allow(dead_code))]
-fn select_active_icon<'a>(
-    icons: &'a [Icon],
-    path: &str,
-    mut is_alive: impl FnMut(isize) -> bool,
-) -> Option<&'a Icon> {
-    let mut fallback = None;
-    for icon in icons.iter().rev() {
-        if icon.hidden || icon.callback == 0 || !icon.path.eq_ignore_ascii_case(path) {
-            continue;
-        }
-        if !is_alive(icon.hwnd) {
-            continue;
-        }
-        if icon.picture != 0 {
-            return Some(icon);
-        }
-        if fallback.is_none() {
-            fallback = Some(icon);
-        }
-    }
-    fallback
-}
-
 /// Packs virtual-screen coordinates (including negative multimonitor values)
 /// into the signed 16-bit `MAKEWPARAM(x, y)` anchor expected by `VERSION_4`.
 fn pack_anchor(x: i32, y: i32) -> usize {
@@ -1592,17 +1414,12 @@ fn pack_callback(version: u32, id: u32, event: u32, anchor: (i32, i32)) -> (WPAR
     }
 }
 
-/// Exact callback event sequence for `click` given the icon's protocol
-/// version (`0` legacy, `3` Win2000, `4` Vista+/Qt/Electron).
-///
-/// For `Click::Menu`:
-/// - `version >= 3` (`NOTIFYICON_VERSION` / `NOTIFYICON_VERSION_4`) sends only
-///   `WM_CONTEXTMENU`, avoiding double-firing or cancelling menus in Qt
-///   (`QSystemTrayIcon`, e.g. KDE Connect) and modern Win32/Electron apps.
-/// - `version < 3` (legacy `0`) sends `WM_RBUTTONDOWN` + `WM_RBUTTONUP`.
+/// What Explorer sends an app for `click`, by the version its icon asked for:
+/// from version 3 on, `WM_CONTEXTMENU` and `NIN_SELECT` follow the buttons,
+/// which are always sent. Apps answer to one or the other.
 fn click_events(version: u32, click: Click) -> &'static [u32] {
     match (click, version) {
-        (Click::Menu, v) if v >= VERSION_3 => &[WM_CONTEXTMENU],
+        (Click::Menu, v) if v >= VERSION_3 => &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU],
         (Click::Menu, _) => &[WM_RBUTTONDOWN, WM_RBUTTONUP],
         (Click::Open, v) if v >= VERSION_3 => &[
             WM_LBUTTONDOWN,
@@ -1626,10 +1443,9 @@ pub fn has_icon(path: &str) -> bool {
 /// pre-existing Windows 10 Explorer toolbar icons), so the bubble works even
 /// on Windows 10 where `HKCU\Control Panel\NotifyIconSettings` does not exist.
 pub fn running() -> Vec<norbanner_shell::tray_apps::TrayApp> {
-    // Runs on the background `tray` worker thread: pick up any icons that
-    // already lived in Windows 10 Explorer before Norbanner started or that
-    // ignored `TaskbarCreated` (e.g. Steam, Epic), without re-waking the UI.
-    sync_from_explorer(false);
+    // Those from before the shell started that did not show themselves again
+    // when asked (Steam, Epic…).
+    sync_from_explorer();
 
     // Snapshot live, visible entries and clone their HICONs under lock, then
     // decode bitmaps off-lock so GDI work never stalls `host_proc`.
@@ -1756,89 +1572,33 @@ pub fn click(path: &str, click: Click) -> bool {
             }
         }
     };
-    if targets.is_empty() {
-        if click == Click::Menu {
-            norbanner_shell::log::line(&format!(
-                "tray: click(Menu) failed for `{path}`: no live visible icon with callback"
-            ));
-        }
-        return false;
+    for target in &targets {
+        press(click, *target);
     }
-
-    let mut any_posted = false;
-    for target in targets {
-        any_posted |= dispatch_click(path, click, target);
-    }
-    any_posted
+    !targets.is_empty()
 }
 
-fn dispatch_click(path: &str, click: Click, target: TargetIcon) -> bool {
-    let hwnd = HWND(target.hwnd as *mut _);
-    let alive = is_window_alive(target.hwnd);
-    let v4 = target.version >= VERSION_4;
-    if !alive {
-        if click == Click::Menu {
-            norbanner_shell::log::line(&format!(
-                "tray: click(Menu) failed for `{path}` (v={}, cb=0x{:x}, alive=false, v4={v4})",
-                target.version, target.callback
-            ));
-        }
-        return false;
-    }
-
+/// Sends one icon's app the mouse messages of `click`.
+fn press(click: Click, target: TargetIcon) {
     let mut point = POINT::default();
-    // SAFETY: Out-pointer is a valid local; hands foreground rights to the
-    // target process so popup menus (Qt `QMenu`, Win32 `TrackPopupMenu`,
-    // Electron) stay open and dismiss cleanly on click-away.
-    //
-    // For `VERSION_4` apps (like Qt 6 / KDE Connect), Explorer only grants
-    // `AllowSetForegroundWindow(pid)` and lets the app activate its own popup
-    // window (`QWindowsWindow::setVisible` / `QWindowsSystemTrayIcon`); calling
-    // `SetForegroundWindow` on the hidden tray window from our process is only
-    // needed for legacy (`< VERSION_4`) apps.
-    let (asfw, sfw) = unsafe {
+    // SAFETY: Out-pointer is a valid local; lets the app take the foreground
+    // for the window or menu it opens.
+    unsafe {
         let _ = GetCursorPos(&raw mut point);
-        let first_asfw = AllowSetForegroundWindow(target.pid).is_ok();
-        let asfw = if first_asfw {
-            true
-        } else {
+        if AllowSetForegroundWindow(target.pid).is_err() {
             norbanner_shell::launcher::claim_input();
-            AllowSetForegroundWindow(target.pid).is_ok()
-        };
-        let sfw = if target.version < VERSION_4 {
-            SetForegroundWindow(hwnd).as_bool()
-        } else {
-            false
-        };
-        (asfw, sfw)
-    };
-
-    let mut posted_any = false;
-    let mut last_err = None;
-    let events = click_events(target.version, click);
-    for &event in events {
-        let (wparam, lparam) = pack_callback(target.version, target.id, event, (point.x, point.y));
-        // SAFETY: Posts the app's own callback message asynchronously to its
-        // message queue (matching Explorer's taskbar) without blocking the UI
-        // thread or holding any mutex.
-        match unsafe { PostMessageW(Some(hwnd), target.callback, wparam, lparam) } {
-            Ok(()) => posted_any = true,
-            Err(err) => last_err = Some(err),
+            let _ = AllowSetForegroundWindow(target.pid);
         }
     }
-    if click == Click::Menu {
-        norbanner_shell::log::line(&format!(
-            "tray: click(Menu) -> `{path}` (hwnd=0x{:x}, pid={}, id={}, cb=0x{:x}, v={}, v4={v4}, pt=({},{}), asfw={asfw}, sfw={sfw}, events={events:x?}, posted={posted_any}, err={last_err:?})",
-            target.hwnd as usize,
-            target.pid,
-            target.id,
-            target.callback,
-            target.version,
-            point.x,
-            point.y
-        ));
+    for &event in click_events(target.version, click) {
+        let (wparam, lparam) = pack_callback(target.version, target.id, event, (point.x, point.y));
+        // SAFETY: The app's own callback message to its window, as Explorer
+        // sends it, without waiting for it.
+        unsafe {
+            let _ =
+                SendNotifyMessageW(HWND(target.hwnd as *mut _), target.callback, wparam, lparam);
+        }
     }
-    posted_any
 }
 
 #[cfg(test)]
@@ -1961,58 +1721,6 @@ mod tests {
         Ok(())
     }
 
-    fn test_icon(
-        hwnd: isize,
-        id: u32,
-        callback: u32,
-        hidden: bool,
-        picture: isize,
-        path: &str,
-    ) -> Icon {
-        Icon {
-            hwnd,
-            id,
-            guid: None,
-            callback,
-            version: 4,
-            hidden,
-            picture,
-            pid: 42,
-            path: path.to_string(),
-        }
-    }
-
-    #[test]
-    fn select_active_icon_picks_live_visible_callback_with_picture() {
-        let path = r"C:\Program Files\KDE Connect\bin\kdeconnect-indicator.exe";
-        let mut icons = vec![
-            // Hidden icon with valid callback.
-            test_icon(100, 1, 0x8001, true, 0, path),
-            // Visible icon without callback.
-            test_icon(101, 2, 0, false, 0, path),
-            // Visible icon with callback, no picture.
-            test_icon(102, 3, 0x8002, false, 0, path),
-            // Visible icon with callback and picture, but dead HWND.
-            test_icon(103, 4, 0x8003, false, 0, path),
-            // Visible live icon with callback and non-zero marker (cleared before drop).
-            test_icon(104, 5, 0x8004, false, 0, path),
-            // Another app's icon.
-            test_icon(200, 6, 0x8005, false, 0, r"C:\Other\app.exe"),
-        ];
-        // Give icon 104 a synthetic picture sentinel only during selection,
-        // then zero it before drop so `DestroyIcon` is never called on it.
-        icons[4].picture = 999;
-        let picked = select_active_icon(&icons, &path.to_uppercase(), |hwnd| hwnd != 103)
-            .map(|icon| (icon.hwnd, icon.id, icon.callback));
-        icons[4].picture = 0;
-        assert_eq!(picked, Some((104, 5, 0x8004)));
-
-        // If 104 is also dead, falls back deterministically to 102 (visible, callback != 0).
-        let fallback = select_active_icon(&icons, path, |hwnd| hwnd != 103 && hwnd != 104)
-            .map(|icon| (icon.hwnd, icon.id, icon.callback));
-        assert_eq!(fallback, Some((102, 3, 0x8002)));
-    }
-
     #[test]
     fn packs_callback_params_for_v4_and_legacy_including_negative_coords() {
         let (w_v4, l_v4) = pack_callback(VERSION_4, 0x1234, WM_CONTEXTMENU, (-320, -48));
@@ -2032,13 +1740,19 @@ mod tests {
     }
 
     #[test]
-    fn click_events_follow_version_protocol_without_duplicating_menu() {
+    fn clicks_are_those_explorer_sends() {
         assert_eq!(
             click_events(0, Click::Menu),
             &[WM_RBUTTONDOWN, WM_RBUTTONUP]
         );
-        assert_eq!(click_events(VERSION_3, Click::Menu), &[WM_CONTEXTMENU]);
-        assert_eq!(click_events(VERSION_4, Click::Menu), &[WM_CONTEXTMENU]);
+        assert_eq!(
+            click_events(VERSION_3, Click::Menu),
+            &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU]
+        );
+        assert_eq!(
+            click_events(VERSION_4, Click::Menu),
+            &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU]
+        );
         assert!(click_events(VERSION_4, Click::Open).contains(&NIN_SELECT));
         assert!(!click_events(0, Click::Open).contains(&NIN_SELECT));
     }
@@ -2235,12 +1949,11 @@ mod tests {
             },
         ];
 
-        let (changed, logs) = merge_explorer_icons(&mut icons, discovered);
+        let changed = merge_explorer_icons(&mut icons, discovered);
         assert!(changed);
         assert_eq!(icons.len(), 2);
         assert_eq!(icons[0].version, VERSION_4);
         assert_eq!(icons[1].hwnd, 0x40C3C);
-        assert_eq!(logs.len(), 2);
 
         // Merging the same Explorer snapshot again is an idempotent no-op.
         let again = vec![ExplorerIcon {
@@ -2253,9 +1966,8 @@ mod tests {
             pid: 19436,
             path: r"C:\Program Files (x86)\Steam\steam.exe".to_string(),
         }];
-        let (changed_again, logs_again) = merge_explorer_icons(&mut icons, again);
+        let changed_again = merge_explorer_icons(&mut icons, again);
         assert!(!changed_again);
-        assert!(logs_again.is_empty());
         assert_eq!(icons.len(), 2);
     }
 
@@ -2282,11 +1994,10 @@ mod tests {
             pid: 4200,
             path: r"C:\Program Files\Tailscale\tailscale-ipn.exe".to_string(),
         }];
-        let (changed, logs) = merge_explorer_icons(&mut icons, discovered);
+        let changed = merge_explorer_icons(&mut icons, discovered);
         assert!(changed);
         assert!(!icons[0].hidden);
         assert_eq!(icons[0].version, VERSION_4);
-        assert!(logs.iter().any(|l| l.contains("explorer show")));
     }
 
     #[test]

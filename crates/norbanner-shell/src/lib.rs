@@ -22,6 +22,7 @@ pub mod mixer;
 pub mod monitors;
 pub mod names;
 pub mod pins;
+pub mod places;
 pub mod plugins;
 pub mod power;
 pub mod session;

@@ -20,6 +20,7 @@ import { ColourEditor, ColourPicker } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
+import { WeatherPlace } from "./WeatherPlace";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "wallpaper" | "share" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "about";
@@ -509,6 +510,7 @@ export function App() {
     { section: "desktop", label: t.desktop, hint: t.desktopHint, target: "desktop", keywords: "desktop escritorio widgets iconos wallpaper" },
     { section: "desktop", label: t.desktopThemes, target: "desktop-themes", keywords: "desktop themes temas escritorio" },
     { section: "panels", label: t.dashboard, hint: t.dashboardHint, target: "dashboard", keywords: "dashboard panel reloj calendario" },
+    { section: "panels", label: t.weatherCity, hint: t.weatherCityHint, target: "weather", keywords: "weather city location place clima tiempo ciudad ubicacion lugar" },
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
     { section: "panels", label: t.lyricsAnimation, target: "music", keywords: "lyrics animation animacion letras" },
@@ -1186,6 +1188,10 @@ export function App() {
             ]}
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
+      </Card>
+      <Card id="weather" title={t.weatherCard}>
+        <WeatherPlace t={t} value={config.services.weatherLocation} language={resolveLanguage(config.general.language, navigator.language)}
+          onChange={(weatherLocation) => change({ services: { weatherLocation } })} />
       </Card>
       <Card id="music" title={t.musicTitle}>
         <Row label={t.lyricsIsland} hint={t.lyricsIslandHint}>

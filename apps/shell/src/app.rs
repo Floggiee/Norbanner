@@ -232,7 +232,8 @@ enum Work {
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
-    Weather(Result<crate::weather::Report, String>),
+    /// The weather, with the place of the settings it was asked for.
+    Weather(String, Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
@@ -1624,7 +1625,7 @@ impl App {
         taskbar::set_off(app.config.general.taskbar_off);
         if app.config.general.replace_taskbar {
             taskbar::take_over();
-            app.tray_host = crate::tray_host::TrayHost::start(control, WM_WORKER);
+            app.tray_host = crate::tray_host::TrayHost::start();
         }
         app.sync_screens()?;
         app.sync_desks();
@@ -2498,10 +2499,15 @@ impl App {
         }
     }
 
-    /// Triggers an off-thread tray refresh only when `TrayHost` recorded a
-    /// real change (icon add/modify/delete or dead-window prune).
-    fn sync_tray_if_changed(&mut self) {
-        if !self.tray_pending && crate::tray_host::revision() != self.tray_revision {
+    /// Once a second: looks for the background apps again while their bubble
+    /// is out and something changed. Closed, it costs nothing, and opening it
+    /// looks anyway.
+    fn keep_tray(&mut self, periodic: bool) {
+        if !self.tray_pending
+            && self.screens.iter().any(|s| s.tray.wanted)
+            && (crate::tray_host::revision() != self.tray_revision
+                || crate::tray_host::explorer_may_know_more(periodic))
+        {
             self.request_tray();
         }
     }
@@ -2760,7 +2766,13 @@ impl App {
         };
         let musical = !self.config.desktop.music_wallpaper && config.desktop.music_wallpaper;
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
+        let moved = config.services.weather_location != self.config.services.weather_location;
         self.config = config;
+        // Only if it was asked for already: who does not look at the weather
+        // sends nothing.
+        if moved && self.state.weather.fetched.is_some() {
+            self.weather_work();
+        }
         if !self.config.session.confirm_power && self.state.confirm_power.take().is_some() {
             self.release_confirm_focus();
         }
@@ -2802,7 +2814,7 @@ impl App {
         if self.config.general.replace_taskbar {
             taskbar::take_over();
             if self.tray_host.is_none() {
-                self.tray_host = crate::tray_host::TrayHost::start(self.control, WM_WORKER);
+                self.tray_host = crate::tray_host::TrayHost::start();
             }
         } else {
             self.tray_host = None;
@@ -4734,7 +4746,7 @@ impl App {
             .name("weather".into())
             .spawn(move || {
                 let result = crate::weather::fetch(&location);
-                let _ = tx.send(Work::Weather(result));
+                let _ = tx.send(Work::Weather(location, result));
                 wake(control);
             });
     }
@@ -5571,9 +5583,8 @@ impl App {
             }
             Action::RefreshTray => {
                 if let Some(host) = &self.tray_host {
-                    let _ = host.refresh();
+                    host.refresh();
                 }
-                self.tray_revision = 0;
                 self.request_tray();
             }
             Action::ShowTrayBubble => {
@@ -7664,8 +7675,13 @@ impl App {
                         self.show_osd_on(i);
                     }
                 }
-                Work::Weather(result) => {
+                Work::Weather(place, result) => {
                     self.state.weather.loading = false;
+                    // Another place was chosen meanwhile.
+                    if place != self.config.services.weather_location {
+                        self.weather_work();
+                        continue;
+                    }
                     self.state.weather.fetched = Some(Instant::now());
                     match result {
                         Ok(report) => {
@@ -7688,7 +7704,6 @@ impl App {
                 }
             }
         }
-        self.sync_tray_if_changed();
     }
 
     /// Whether the bar shows the music item: only along the top or the
@@ -7951,9 +7966,8 @@ impl App {
         }
         if let Some(host) = &self.tray_host {
             host.keep_first();
-            crate::tray_host::poll_explorer_sync(clock.second.is_multiple_of(5));
         }
-        self.sync_tray_if_changed();
+        self.keep_tray(clock.second.is_multiple_of(5));
         if clock.second == 0 {
             self.remind_update();
             self.maybe_check_for_update();
