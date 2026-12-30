@@ -103,6 +103,38 @@ impl Tokens {
         Self::with_density(config, density(scale) * config.bar.scale)
     }
 
+    /// Slimmer tokens for the top bar in `gnome` style, scaled to its own
+    /// configured thickness so icons, clock, and title sit comfortably inside.
+    #[must_use]
+    pub fn for_gnome_top_bar(config: &Config, scale: f32) -> Self {
+        let d = density(scale) * config.bar.scale;
+        let thickness = config.bar.gnome_top_bar_thickness;
+        let ratio = (thickness / 44.0).clamp(0.55, 1.25);
+        let a = &config.appearance;
+        let font = a.font.size.scale * 4.0 / 3.0 * d * (0.78 + 0.22 * ratio).min(1.05);
+        let base = Self::with_density(config, d);
+        Self {
+            rounding: Steps::scaled(a.rounding.scale * d * ratio),
+            spacing: Steps::scaled(a.spacing.scale * d * ratio),
+            padding: Steps::scaled(a.padding.scale * d * ratio),
+            font: FontSizes {
+                small: 11.0 * font,
+                smaller: 12.0 * font,
+                normal: 13.0 * font,
+                large: 18.0 * font,
+                extra_large: 28.0 * font,
+            },
+            icon: IconSizes {
+                small: 17.0 * font,
+                medium: 19.0 * font,
+                large: 22.0 * font,
+            },
+            bar_inner: thickness * d,
+            bar_tile: (thickness * 0.8 * d).round(),
+            ..base
+        }
+    }
+
     #[must_use]
     pub fn with_density(config: &Config, d: f32) -> Self {
         let a = &config.appearance;

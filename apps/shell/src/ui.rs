@@ -41,6 +41,8 @@ pub enum HitKind {
     /// The brightness slider of this desktop widget's colour, with its hue
     /// and saturation.
     ColorShade(usize, f32, f32),
+    /// Passive region that owns the pointer without triggering an action.
+    Block,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +246,13 @@ impl Ui<'_, '_> {
         self.hits.push(Hit {
             rect,
             kind: HitKind::Scroll(action),
+        });
+    }
+
+    pub fn block(&mut self, rect: Rect) {
+        self.hits.push(Hit {
+            rect,
+            kind: HitKind::Block,
         });
     }
 

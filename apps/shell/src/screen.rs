@@ -526,6 +526,10 @@ pub struct Screen {
     pub bar_hovered: bool,
     /// When the pointer left a bar that hides, until it goes.
     pub bar_left: Option<Instant>,
+    /// Bottom dock visibility (0..=1) for `gnome` style auto-hide.
+    dock_reveal: Anim,
+    pub dock_hovered: bool,
+    pub dock_left: Option<Instant>,
     /// Stable id of the monitor (device interface path), for `bar.monitors`.
     pub monitor_id: String,
     /// Whether Windows reports this as its main monitor.
@@ -587,6 +591,9 @@ pub struct Placements {
     pub notifications: Placement,
     pub keyboard: Placement,
     pub windows: Placement,
+    /// True while `windows` overlaps `launcher`, so it renders as its own
+    /// floating card above the launcher instead of melting into it.
+    pub windows_floating: bool,
     pub folder: Placement,
     /// Where each drawer would be fully open (for hover triggers).
     pub dashboard_open: Rect,
@@ -599,6 +606,11 @@ pub struct Placements {
     pub lyrics_open: Rect,
     pub strip_open: Option<Rect>,
     pub bar_width: f32,
+    /// GNOME style: slimmer top bar height, bottom dock reserved/area height,
+    /// and last drawn visible dock rectangle (for drop targets and auto-hide).
+    pub top_bar_height: f32,
+    pub dock_height: f32,
+    pub dock_rect: Option<Rect>,
     /// The screen without the bar and the frame: where the windows are.
     pub inner: Rect,
     pub border: f32,
@@ -614,6 +626,15 @@ impl Screen {
             return false;
         }
         let (w, h) = self.placements.size;
+        if self.placements.dock_height > 0.0 {
+            if let Some(dock) = self.placements.dock_rect {
+                return dock.inset(-6.0).contains(x, y);
+            }
+            let trigger_w = (w * 0.4).max(200.0);
+            return x >= (w - trigger_w) / 2.0
+                && x <= (w + trigger_w) / 2.0
+                && y > h - self.placements.dock_height.max(32.0);
+        }
         let depth = self.placements.bar_width.max(32.0);
         match side {
             norbanner_config::Side::Left => x < depth,
@@ -758,6 +779,9 @@ impl Screen {
             bar_width: Anim::new(-1.0),
             bar_hovered: false,
             bar_left: None,
+            dock_reveal: Anim::new(-1.0),
+            dock_hovered: false,
+            dock_left: None,
             monitor_id: String::new(),
             primary: false,
             show_bar: true,
@@ -929,6 +953,7 @@ impl Screen {
             || self.folder.animating(now)
             || self.dash_state.animating(now)
             || self.bar_width.animating(now)
+            || self.dock_reveal.animating(now)
     }
 
     /// Whether logical `(x, y)` is on the bare frame (see
@@ -1004,15 +1029,22 @@ impl Screen {
         // A bar with a look of its own goes without the frame: the panels stand
         // beside it instead of growing out of it.
         let frameless = config.bar.frameless();
+        let gnome = config.bar.gnome();
         let frame = config.frame_depth();
         let border = whole(frame * (1.0 - fs));
         if !self.show_bar {
             // No bar on this monitor: the hole closes to the frame alone
             // and none of the bar's old hit areas outlive it.
             self.bar_hovered = false;
+            self.dock_hovered = false;
             self.bar_state.clear();
         }
-        let full_bar = bar::width_for(config, self.scale);
+        let effective_side = if gnome { Side::Top } else { config.bar.side };
+        let full_bar = if gnome {
+            bar::gnome_top_bar_height(config, self.scale)
+        } else {
+            bar::width_for(config, self.scale)
+        };
         let bar_target = if self.show_bar
             && (config.bar.persistent
                 || self.bar_hovered
@@ -1033,19 +1065,65 @@ impl Screen {
             now,
         ))
         .max(border);
-        let inner = hole(w, h, config.bar.side, bar_w, border);
+        let dock_full_h = if gnome && self.show_bar {
+            whole(bar::gnome_dock_height(config, self.scale))
+        } else {
+            0.0
+        };
+        let dock_want = gnome
+            && self.show_bar
+            && (!config.bar.gnome_dock_auto_hide
+                || self.dock_hovered
+                || self.windows.wanted
+                || self.folder.wanted
+                || self.bar_drop.is_some());
+        let dock_reveal = if gnome {
+            let target = if dock_want { 1.0 } else { 0.0 };
+            if self.dock_reveal.target() < 0.0 || !self.show_bar || !config.bar.gnome_dock_auto_hide
+            {
+                self.dock_reveal.snap(target);
+            } else {
+                self.dock_reveal
+                    .set(target, Curve::ExpressiveDefaultSpatial, config.appearance.anim(), now);
+            }
+            (self.dock_reveal.value(now) * (1.0 - fs)).clamp(0.0, 1.0)
+        } else {
+            self.dock_reveal.snap(0.0);
+            0.0
+        };
+        let bottom_reserved = if gnome
+            && self.show_bar
+            && !config.bar.gnome_dock_auto_hide
+            && config.bar.gnome_dock_reserve
+        {
+            dock_full_h
+        } else {
+            0.0
+        };
+        let inner = if gnome {
+            Rect::new(0.0, bar_w, w, (h - bar_w - bottom_reserved).max(0.0))
+        } else {
+            hole(w, h, config.bar.side, bar_w, border)
+        };
+        let dock_inner = if gnome {
+            Rect::new(0.0, bar_w, w, (h - bar_w - dock_full_h * dock_reveal).max(0.0))
+        } else {
+            inner
+        };
         let radius = t.rounding.extra_large;
         let k = config.border.smoothing;
-        let bar_edge = Edge::from(config.bar.side);
+        let bar_edge = Edge::from(effective_side);
+        let dock_edge = if gnome { Edge::Bottom } else { bar_edge };
         // `along` is a y on the left and right edges and an x on top and
         // bottom, so the middle of the hole flips axes with the bar.
         let center_along = edge_center(inner, bar_edge);
+        let dock_center_along = edge_center(dock_inner, dock_edge);
         // Keeps a bubble of `size` at `along` inside the frame, hugging the
         // hole's edges.
-        let hug_along = |along: f32, size: f32| {
-            let (start, end) = match bar_edge {
-                Edge::Left | Edge::Right => (inner.y, inner.bottom()),
-                Edge::Top | Edge::Bottom => (inner.x, inner.right()),
+        let hug_on = |bounds: Rect, edge: Edge, along: f32, size: f32| {
+            let (start, end) = match edge {
+                Edge::Left | Edge::Right => (bounds.y, bounds.bottom()),
+                Edge::Top | Edge::Bottom => (bounds.x, bounds.right()),
             };
             if frameless {
                 // With no frame to hug, clear of the screen's edges.
@@ -1054,6 +1132,8 @@ impl Screen {
                 hug_range(start, end, along, size, radius)
             }
         };
+        let hug_along = |along: f32, size: f32| hug_on(inner, bar_edge, along, size);
+        let hug_dock_along = |along: f32, size: f32| hug_on(dock_inner, dock_edge, along, size);
         let melt = |placement: Placement, inner: Rect| {
             if frameless {
                 placement
@@ -1065,10 +1145,18 @@ impl Screen {
             Edge::Left | Edge::Right => r.center().1,
             Edge::Top | Edge::Bottom => r.center().0,
         };
+        let dock_along_of = |r: Rect| match dock_edge {
+            Edge::Left | Edge::Right => r.center().1,
+            Edge::Top | Edge::Bottom => r.center().0,
+        };
         let hug = |r: Rect, size: f32| hug_along(along_of(r), size);
         // A bubble's extent along the bar: its height on a side bar, its
         // width on a top or bottom one.
         let across = |vertical: f32, horizontal: f32| match bar_edge {
+            Edge::Left | Edge::Right => vertical,
+            Edge::Top | Edge::Bottom => horizontal,
+        };
+        let dock_across = |vertical: f32, horizontal: f32| match dock_edge {
             Edge::Left | Edge::Right => vertical,
             Edge::Top | Edge::Bottom => horizontal,
         };
@@ -1089,18 +1177,55 @@ impl Screen {
             dw.min(inner.w),
             dh.min((inner.h - notice_room).max(inner.h * 0.7)),
         );
+        let launcher_gap = {
+            let gap = (config.launcher.bar_gap * t.density).max(0.0);
+            if !frameless || !self.show_bar {
+                0.0
+            } else if gnome {
+                match config.launcher.side {
+                    Side::Bottom => gap * dock_reveal,
+                    Side::Top if bar_w > 1.0 => gap,
+                    _ => 0.0,
+                }
+            } else if config.launcher.side == config.bar.side && bar_w > border + 1.0 {
+                gap
+            } else {
+                0.0
+            }
+        };
+        let mut launcher_bounds = if gnome {
+            dock_inner
+        } else if frameless {
+            inner
+        } else {
+            Rect::new(0.0, 0.0, w, h).inset(border)
+        };
+        if launcher_gap > 0.0 {
+            match config.launcher.side {
+                Side::Bottom => launcher_bounds.h = (launcher_bounds.h - launcher_gap).max(0.0),
+                Side::Top => {
+                    launcher_bounds.y += launcher_gap;
+                    launcher_bounds.h = (launcher_bounds.h - launcher_gap).max(0.0);
+                }
+                Side::Left => {
+                    launcher_bounds.x += launcher_gap;
+                    launcher_bounds.w = (launcher_bounds.w - launcher_gap).max(0.0);
+                }
+                Side::Right => launcher_bounds.w = (launcher_bounds.w - launcher_gap).max(0.0),
+            }
+        }
         let (lw, lh) = launcher::size(ctx, launcher_state);
         let launcher_scale = if config.launcher.menu_size == norbanner_config::LauncherSize::Small {
             // A wide dashboard should never make the small launcher larger.
             let width = if dw < lw { dw } else { lw * 0.85 };
-            (width / lw).min((h - 2. * border) / lh).max(0.01)
+            (width / lw).min(launcher_bounds.h / lh).max(0.01)
         } else {
             1.
         };
         let (lw, lh) = if launcher_scale < 1. {
             (lw * launcher_scale, lh * launcher_scale)
         } else if config.launcher.design.is_list() {
-            (lw.min(w - border * 2.), lh.min(h - border * 2.))
+            (lw.min(launcher_bounds.w), lh.min(launcher_bounds.h))
         } else {
             (lw, lh)
         };
@@ -1182,7 +1307,8 @@ impl Screen {
         let mixer_progress = self.mixer.progress(now);
         self.mixer_from_bar =
             next_mixer_from_bar(self.mixer_from_bar, self.mixer.wanted, mixer_progress);
-        let mixer_place = if self.mixer_pinned || self.mixer_from_bar {
+        let mixer_from_top = self.mixer_pinned || self.mixer_from_bar;
+        let mixer_place = if mixer_from_top {
             let along = hug_along(
                 self.bar_state.audio.map_or(center_along, along_of),
                 across(mh, mw),
@@ -1203,7 +1329,11 @@ impl Screen {
                 k,
             )
         };
-        let dash_edge = Edge::from(config.dashboard.side);
+        let dash_edge = if gnome {
+            Edge::Top
+        } else {
+            Edge::from(config.dashboard.side)
+        };
         let dash_along = edge_center(inner, dash_edge);
         let dash_shared = match dash_edge {
             Edge::Top => self.top_shared,
@@ -1215,6 +1345,7 @@ impl Screen {
             && config.dashboard.enabled
             && config.dashboard.show_on_hover
             && !dash_shared
+            && !(gnome && self.show_bar && bar_w > 1.0)
         {
             let lyrics_fade = if matches!(dash_edge, Edge::Top) {
                 (1.0 - self.lyrics.progress(now) * 2.5).clamp(0.0, 1.0)
@@ -1280,10 +1411,10 @@ impl Screen {
             let open = self.bar_state.folder_open;
             let anchor = open
                 .and_then(|k| self.bar_state.folder_tiles.iter().find(|(_, n)| *n == k))
-                .map_or(center_along, |(r, _)| along_of(*r));
+                .map_or(dock_center_along, |(r, _)| dock_along_of(*r));
             let progress = self.folder.progress(now);
             if open == Some(bar::MORE) {
-                let upright = matches!(bar_edge, Edge::Left | Edge::Right);
+                let upright = matches!(dock_edge, Edge::Left | Edge::Right);
                 // Along all of the bar, clear of the frame's corners and of
                 // the update's bubble, which may stay out for days.
                 let span = |r: Rect| {
@@ -1293,8 +1424,10 @@ impl Screen {
                         (r.x, r.right())
                     }
                 };
-                let (start, mut end) = span(inner.inset(radius));
-                let taken = update_place.blob.map(|_| span(update_place.content));
+                let (start, mut end) = span(dock_inner.inset(radius));
+                let taken = (!gnome)
+                    .then(|| update_place.blob.map(|_| span(update_place.content)))
+                    .flatten();
                 if let Some((from, _)) = taken {
                     end = end.min(from - k);
                 }
@@ -1307,7 +1440,7 @@ impl Screen {
                 let along = from.min(end - size).max(start) + size / 2.0;
                 let at = |progress| {
                     let radius = radius.min(thick / 2.0);
-                    place(inner, bar_edge, along, fw, fh, progress, radius, k)
+                    place(dock_inner, dock_edge, along, fw, fh, progress, radius, k)
                 };
                 (at(progress), Some(at(1.0).content))
             } else {
@@ -1316,9 +1449,9 @@ impl Screen {
                     .map_or(0, |f| f.apps.len());
                 let (fw, fh) = crate::modules::folder::size(ctx, apps);
                 // Centred on its tile.
-                let along = hug_along(anchor, across(fh, fw));
-                let out = place(inner, bar_edge, along, fw, fh, progress, radius, k);
-                (melt(out, inner), None)
+                let along = hug_dock_along(anchor, dock_across(fh, fw));
+                let out = place(dock_inner, dock_edge, along, fw, fh, progress, radius, k);
+                (melt(out, dock_inner), None)
             }
         };
         self.placements = Placements {
@@ -1342,12 +1475,12 @@ impl Screen {
                 let deployed = hole(
                     w,
                     h,
-                    config.bar.side,
+                    effective_side,
                     whole(full_bar),
                     whole(config.frame_depth()),
                 );
                 place(
-                    Rect::new(0.0, 0.0, w, h).inset(border),
+                    launcher_bounds,
                     edge,
                     edge_center(deployed, edge),
                     lw,
@@ -1499,16 +1632,16 @@ impl Screen {
                 let app = self.window_app.as_ref().map(|(_, app)| app);
                 let (ww, wh) = window_list::size(ctx, app);
                 // Centred on the app's tile.
-                let along = hug_along(
+                let along = hug_dock_along(
                     self.window_app
                         .as_ref()
-                        .map_or(center_along, |(r, _)| along_of(*r)),
-                    across(wh, ww),
+                        .map_or(dock_center_along, |(r, _)| dock_along_of(*r)),
+                    dock_across(wh, ww),
                 );
                 melt(
                     place(
-                        inner,
-                        bar_edge,
+                        dock_inner,
+                        dock_edge,
                         along,
                         ww,
                         wh,
@@ -1516,9 +1649,10 @@ impl Screen {
                         radius,
                         k,
                     ),
-                    inner,
+                    dock_inner,
                 )
             },
+            windows_floating: false,
             folder: folder_place,
             osd: osd_place,
             mixer: mixer_place,
@@ -1552,34 +1686,83 @@ impl Screen {
             },
             strip_open,
             bar_width: bar_w,
+            top_bar_height: if gnome { bar_w } else { 0.0 },
+            dock_height: dock_full_h,
+            dock_rect: if gnome { self.placements.dock_rect } else { None },
             inner,
             border,
             size: (w, h),
         };
+        let gnome_top_melted = gnome && self.show_bar && bar_w > 1.0;
+        let launcher_from_top = gnome_top_melted
+            && config.launcher.side == Side::Top
+            && launcher_gap <= 0.5;
         if frameless {
             let p = &mut self.placements;
-            for placement in [
-                &mut p.dashboard,
-                &mut p.launcher,
-                &mut p.session,
-                &mut p.osd,
-                &mut p.mixer,
-                &mut p.lyrics,
-                &mut p.tray,
-                &mut p.update,
-                &mut p.wifi,
-                &mut p.bluetooth,
-                &mut p.battery,
-                &mut p.notifications,
-                &mut p.keyboard,
-                &mut p.windows,
-                &mut p.folder,
-            ] {
-                placement.blob = placement
-                    .blob
-                    .and_then(|blob| clear_of_bar(blob, config.bar.side, inner));
+            if gnome_top_melted {
+                let top_popups = [
+                    (&mut p.dashboard, true),
+                    (&mut p.launcher, launcher_from_top),
+                    (&mut p.session, !session_apart),
+                    (&mut p.osd, false),
+                    (&mut p.mixer, mixer_from_top),
+                    (&mut p.lyrics, true),
+                    (&mut p.tray, true),
+                    (&mut p.update, true),
+                    (&mut p.wifi, true),
+                    (&mut p.bluetooth, true),
+                    (&mut p.battery, true),
+                    (&mut p.notifications, true),
+                    (&mut p.keyboard, true),
+                    (&mut p.windows, false),
+                    (&mut p.folder, false),
+                ];
+                for (placement, melts_top) in top_popups {
+                    if melts_top {
+                        *placement = melt_top(*placement, inner);
+                    } else {
+                        placement.blob = placement
+                            .blob
+                            .and_then(|blob| clear_of_bar(blob, Side::Top, inner));
+                    }
+                    placement.blob = placement
+                        .blob
+                        .and_then(|blob| clear_of_bar(blob, Side::Bottom, dock_inner));
+                }
+            } else {
+                for placement in [
+                    &mut p.dashboard,
+                    &mut p.launcher,
+                    &mut p.session,
+                    &mut p.osd,
+                    &mut p.mixer,
+                    &mut p.lyrics,
+                    &mut p.tray,
+                    &mut p.update,
+                    &mut p.wifi,
+                    &mut p.bluetooth,
+                    &mut p.battery,
+                    &mut p.notifications,
+                    &mut p.keyboard,
+                    &mut p.windows,
+                    &mut p.folder,
+                ] {
+                    placement.blob = placement
+                        .blob
+                        .and_then(|blob| clear_of_bar(blob, effective_side, inner));
+                    if gnome {
+                        placement.blob = placement
+                            .blob
+                            .and_then(|blob| clear_of_bar(blob, Side::Bottom, dock_inner));
+                    }
+                }
             }
         }
+        let windows_floating = match (self.placements.launcher.blob, self.placements.windows.blob) {
+            (Some(lb), Some(wb)) => rects_near(lb.rect, wb.rect, k),
+            _ => false,
+        };
+        self.placements.windows_floating = windows_floating;
         let mut blobs: Vec<Blob> = [
             self.placements.dashboard,
             self.placements.launcher,
@@ -1594,10 +1777,10 @@ impl Screen {
             self.placements.battery,
             self.placements.notifications,
             self.placements.keyboard,
-            self.placements.windows,
             self.placements.folder,
         ]
         .iter()
+        .chain((!windows_floating).then_some(&self.placements.windows))
         .filter_map(|p| p.blob)
         .collect();
         if let Some((blob, _)) = dash_notch {
@@ -1606,15 +1789,22 @@ impl Screen {
         if let Some((blob, _)) = osd_notch {
             blobs.push(blob);
         }
-        let sdf_inner = sdf_hole(inner, config.bar.side, bar_w, border);
+        let use_sdf_frame = !frameless || gnome_top_melted;
+        let sdf_inner = if gnome_top_melted {
+            sdf_hole(inner, Side::Top, bar_w, 0.0)
+        } else {
+            sdf_hole(inner, config.bar.side, bar_w, border)
+        };
         self.scene = Scene {
             screen: Rect::new(0.0, 0.0, w, h),
             // Without a frame its hole is far past the screen on every side,
             // so neither it nor its edge, shadow or light ever shows.
-            inner: if frameless {
-                Rect::new(0.0, 0.0, w, h).inset(-FAR)
-            } else {
+            // GNOME keeps only the top bar edge in the SDF so top-bar popups
+            // melt seamlessly into it.
+            inner: if use_sdf_frame {
                 sdf_inner
+            } else {
+                Rect::new(0.0, 0.0, w, h).inset(-FAR)
             },
             inner_radius: if frameless {
                 0.0
@@ -1774,7 +1964,13 @@ impl Screen {
             tint: 0.6,
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
-            outline: if config.border.highlight && is_dark(palette) {
+            outline: if config.bar.gnome() {
+                if config.bar.gnome_bar_highlight {
+                    palette.outline_variant.fade(1.0 - fs)
+                } else {
+                    palette.outline_variant.fade(0.0)
+                }
+            } else if config.border.highlight && is_dark(palette) {
                 palette.outline_variant.fade(1.0 - fs)
             } else {
                 palette.outline_variant.fade(0.0)
@@ -1821,9 +2017,12 @@ impl Screen {
         let scene_inner = placements.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let bar_tokens = Tokens::for_bar(config, self.scale);
+        let gnome_top_tokens = Tokens::for_gnome_top_bar(config, self.scale);
+        let dock_reveal = (self.dock_reveal.value(now) * (1.0 - fs)).clamp(0.0, 1.0);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
         let mut hits = Vec::new();
+        let mut drawn_dock: Option<Rect> = None;
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
         let notification_offset = self.notification_offset;
@@ -1864,7 +2063,26 @@ impl Screen {
                 Side::Top => Rect::new(0.0, 0.0, w, placements.bar_width),
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
-            if show_bar && placements.bar_width > config.frame_depth() + 1.0 {
+            if config.bar.gnome() {
+                if show_bar {
+                    let top_bar = (placements.top_bar_height > 1.0)
+                        .then(|| Rect::new(0.0, 0.0, w, placements.top_bar_height));
+                    drawn_dock = bar::draw_gnome(
+                        &mut ui,
+                        &gnome_top_tokens,
+                        &bar_tokens,
+                        top_bar,
+                        (w, h),
+                        placements.dock_height,
+                        dock_reveal,
+                        bar_state,
+                        monitor,
+                    );
+                } else {
+                    bar_state.app_tiles.clear();
+                    bar_state.folder_tiles.clear();
+                }
+            } else if show_bar && placements.bar_width > config.frame_depth() + 1.0 {
                 let full = bar::width(
                     bar_tokens.bar_inner,
                     config.frame_depth(),
@@ -1902,9 +2120,17 @@ impl Screen {
                 bar_state.app_tiles.clear();
                 bar_state.folder_tiles.clear();
             }
-            // An app held over the bar: the bar lights up where it lands.
+            // An app held over the bar: the bar (or GNOME dock) lights up where it lands.
             if show_bar && drop_hint == Some(BarDrop::Pins) {
-                let lit = bar_rect.inset(3.0);
+                let target = if config.bar.gnome() {
+                    drawn_dock.unwrap_or_else(|| {
+                        let tw = (w * 0.4).max(200.0);
+                        Rect::new((w - tw) / 2.0, h - placements.dock_height.max(32.0), tw, placements.dock_height.max(32.0))
+                    })
+                } else {
+                    bar_rect
+                };
+                let lit = target.inset(3.0);
                 let radius = lit.w.min(lit.h) / 2.0;
                 ui.p.glow(lit, radius, palette.primary.with_alpha(0.55), 14.0);
                 ui.p.rect(lit, radius, palette.primary.with_alpha(0.14));
@@ -1966,6 +2192,22 @@ impl Screen {
                 crate::modules::keyboard::draw,
             );
             let window_app = window_app.as_ref().map(|(_, app)| app);
+            if placements.windows_floating
+                && let Some(blob) = placements.windows.blob
+                && placements.windows.clip.w >= 1.0
+                && placements.windows.clip.h >= 1.0
+            {
+                let card = placements.windows.clip;
+                let radius = blob.radius.min(card.w.min(card.h) / 2.0);
+                ui.p.glow(card, radius, palette.shadow.with_alpha(0.38), 12.0);
+                ui.p.rect(
+                    card,
+                    radius,
+                    palette.surface.with_alpha(surface_alpha.max(0.96)),
+                );
+                ui.p.outline(card.inset(0.75), radius, 1.5, palette.outline_variant);
+                ui.block(card);
+            }
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app, monitor, destination_scroll);
             });
@@ -1989,7 +2231,7 @@ impl Screen {
                         ui,
                         r,
                         &bar_state.hidden,
-                        matches!(config.bar.side, Side::Left | Side::Right),
+                        !config.bar.gnome() && matches!(config.bar.side, Side::Left | Side::Right),
                     );
                 } else {
                     crate::modules::folder::draw(ui, r, open_folder.as_ref());
@@ -2054,6 +2296,7 @@ impl Screen {
             }
         })?;
         self.hits = hits;
+        self.placements.dock_rect = drawn_dock;
         // A slow present can run past the end of the slide. Draw its final
         // position even if there are no new input events to wake the shell.
         self.tick |= self.bar_state.animating(now);
@@ -2086,7 +2329,12 @@ impl Screen {
             || state
                 .plug
                 .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)
-            || (!folding && p.bar_width <= config.frame_depth() + 1.0);
+            || (!folding
+                && if config.bar.gnome() {
+                    p.top_bar_height <= 1.0 && p.dock_height <= 1.0
+                } else {
+                    p.bar_width <= config.frame_depth() + 1.0
+                });
         if busy {
             return Vec::new();
         }
@@ -2141,9 +2389,15 @@ impl Screen {
         let left = deep(inner.x, Side::Left);
         // The stable island can share the top strip during wave ticks.
         let top = deep(inner.y, Side::Top)
+            .max(if config.bar.gnome() && p.top_bar_height > 1.0 {
+                p.top_bar_height.ceil() + scene.shadow_size / s + 2.0
+            } else {
+                0.0
+            })
             .max(island.map_or(0.0, |blob| blob.rect.bottom() + scene.shadow_size / s + 2.0));
         let right = deep(w - inner.right(), Side::Right);
-        let bottom = deep(h - inner.bottom(), Side::Bottom);
+        let bottom = deep(h - inner.bottom(), Side::Bottom)
+            .max(if config.bar.gnome() { p.dock_height.ceil() } else { 0.0 });
         let px = |v: f32| (v * s).ceil() as i32;
         let (l, t) = (px(left).min(wide), px(top).min(tall));
         let r = (wide - px(right)).max(l);
@@ -2460,6 +2714,24 @@ fn hug_range(start: f32, end: f32, along: f32, size: f32, radius: f32) -> f32 {
 
 /// A side bubble that reaches the frame's top or bottom continues into it,
 /// so the surface joins them with a smooth curve instead of a cut.
+fn melt_top(mut placement: Placement, inner: Rect) -> Placement {
+    const REACH: f32 = 200.0;
+    if let Some(blob) = &mut placement.blob
+        && blob.rect.y <= inner.y + 0.5
+    {
+        blob.rect.y -= REACH;
+        blob.rect.h += REACH;
+    }
+    placement
+}
+
+fn rects_near(a: Rect, b: Rect, pad: f32) -> bool {
+    a.x - pad < b.right()
+        && a.right() + pad > b.x
+        && a.y - pad < b.bottom()
+        && a.bottom() + pad > b.y
+}
+
 fn melt_into_frame(mut placement: Placement, inner: Rect) -> Placement {
     const REACH: f32 = 200.0;
     if let Some(blob) = &mut placement.blob {

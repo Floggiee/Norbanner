@@ -56,7 +56,10 @@ export interface Scale { scale: number }
 export interface FontStyle { minimumWeight: number; italic: boolean }
 
 export type LogoFit = "cover" | "contain";
-export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock";
+export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock" | "gnome";
+export type GnomeDockShape = "island" | "notch";
+export type GnomeDockCorners = "rounded" | "pill";
+export type DesktopsPlacement = "topBar" | "dock";
 
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
@@ -122,6 +125,14 @@ export interface Config {
     drawerIconScale?: number;
     /** One with the frame, or one of the looks that go without it. */
     style?: BarStyle;
+    gnomeTopBarThickness?: number;
+    gnomeDockShape?: GnomeDockShape;
+    gnomeDockCorners?: GnomeDockCorners;
+    gnomeDockAutoHide?: boolean;
+    gnomeDockReserve?: boolean;
+    gnomeBarHighlight?: boolean;
+    gnomeDockMargin?: number;
+    gnomeDesktopsPlacement?: DesktopsPlacement;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     /** Size of its app icons. */
@@ -184,6 +195,7 @@ export interface Config {
     enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
+    barGap?: number;
     design: LauncherDesign;
     showGreeting?: boolean;
     menuSize?: "small" | "standard";

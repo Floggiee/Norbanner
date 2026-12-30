@@ -1107,21 +1107,46 @@ fn bubble_reached(
     let Some((x, y)) = pointer else {
         return false;
     };
+    let (bx, br, by, bb) = match button {
+        Some(r) => (
+            bubble.x.min(r.x),
+            bubble.right().max(r.right()),
+            bubble.y.min(r.y),
+            bubble.bottom().max(r.bottom()),
+        ),
+        None => (bubble.x, bubble.right(), bubble.y, bubble.bottom()),
+    };
     match edge {
-        // The near side (toward the bar) is left open for the crossing.
-        Edge::Left => x <= bubble.right() && y >= bubble.y && y <= bubble.bottom(),
-        Edge::Right => x >= bubble.x && y >= bubble.y && y <= bubble.bottom(),
+        // The near side (toward the bar) is left open for the crossing,
+        // widening across the button's span so icons inset past PANEL_GAP
+        // remain reachable on diagonal drags.
+        Edge::Left => {
+            if x < bubble.x {
+                x <= bubble.right() && y >= by && y <= bb
+            } else {
+                x <= bubble.right() && y >= bubble.y && y <= bubble.bottom()
+            }
+        }
+        Edge::Right => {
+            if x > bubble.right() {
+                x >= bubble.x && y >= by && y <= bb
+            } else {
+                x >= bubble.x && y >= bubble.y && y <= bubble.bottom()
+            }
+        }
         Edge::Top => {
-            x >= bubble.x
-                && x <= bubble.right()
-                && y >= button.map_or(bubble.y, |r| r.y)
-                && y <= bubble.bottom()
+            if y < bubble.y {
+                x >= bx && x <= br && y >= button.map_or(bubble.y, |r| r.y)
+            } else {
+                x >= bubble.x && x <= bubble.right() && y <= bubble.bottom()
+            }
         }
         Edge::Bottom => {
-            x >= bubble.x
-                && x <= bubble.right()
-                && y >= bubble.y
-                && y <= button.map_or(bubble.bottom(), |r| r.bottom())
+            if y > bubble.bottom() {
+                x >= bx && x <= br && y <= button.map_or(bubble.bottom(), |r| r.bottom())
+            } else {
+                x >= bubble.x && x <= bubble.right() && y >= bubble.y
+            }
         }
     }
 }
@@ -2304,35 +2329,62 @@ impl App {
         let enabled = self.config.general.reserve_space;
         let border = self.config.frame_depth();
         for screen in &mut self.screens {
-            let bar = if screen.show_bar && self.config.bar.persistent {
-                bar::width_for(&self.config, screen.scale)
-            } else {
-                border
-            };
             let s = screen.scale;
-            // A bar that hides keeps at least a line of its edge: a maximized
-            // window over all of the screen passes for a full-screen app, and
-            // the bar would never come out over it.
-            let hides = screen.show_bar && !self.config.bar.persistent;
-            let bar = if hides { bar.max(1.0 / s) } else { bar };
             let px = |v: f32| screen::edge_px(v, s);
-            let reserve = enabled.then(|| Reserve {
-                left: px(match self.config.bar.side {
-                    Side::Left => bar,
-                    _ => border,
-                }),
-                top: px(match self.config.bar.side {
-                    Side::Top => bar,
-                    _ => border,
-                }),
-                right: px(match self.config.bar.side {
-                    Side::Right => bar,
-                    _ => border,
-                }),
-                bottom: px(match self.config.bar.side {
-                    Side::Bottom => bar,
-                    _ => border,
-                }),
+            let reserve = enabled.then(|| {
+                if self.config.bar.gnome() {
+                    let hides = screen.show_bar && !self.config.bar.persistent;
+                    let top = if screen.show_bar && self.config.bar.persistent {
+                        bar::gnome_top_bar_height(&self.config, s)
+                    } else if hides {
+                        1.0 / s
+                    } else {
+                        0.0
+                    };
+                    let bottom = if screen.show_bar
+                        && !self.config.bar.gnome_dock_auto_hide
+                        && self.config.bar.gnome_dock_reserve
+                    {
+                        bar::gnome_dock_height(&self.config, s)
+                    } else {
+                        0.0
+                    };
+                    Reserve {
+                        left: 0,
+                        top: px(top),
+                        right: 0,
+                        bottom: px(bottom),
+                    }
+                } else {
+                    let bar = if screen.show_bar && self.config.bar.persistent {
+                        bar::width_for(&self.config, s)
+                    } else {
+                        border
+                    };
+                    // A bar that hides keeps at least a line of its edge: a maximized
+                    // window over all of the screen passes for a full-screen app, and
+                    // the bar would never come out over it.
+                    let hides = screen.show_bar && !self.config.bar.persistent;
+                    let bar = if hides { bar.max(1.0 / s) } else { bar };
+                    Reserve {
+                        left: px(match self.config.bar.side {
+                            Side::Left => bar,
+                            _ => border,
+                        }),
+                        top: px(match self.config.bar.side {
+                            Side::Top => bar,
+                            _ => border,
+                        }),
+                        right: px(match self.config.bar.side {
+                            Side::Right => bar,
+                            _ => border,
+                        }),
+                        bottom: px(match self.config.bar.side {
+                            Side::Bottom => bar,
+                            _ => border,
+                        }),
+                    }
+                }
             });
             screen.exclusive.set(screen.rect, reserve, force);
         }
@@ -8649,10 +8701,24 @@ impl App {
         for screen in &mut self.screens {
             let full_bar = bar::width_for(config, screen.scale);
             let pointer = screen.pointer;
-            let bar_edge = Edge::from(config.bar.side);
+            let bar_edge = if config.bar.gnome() {
+                Edge::Top
+            } else {
+                Edge::from(config.bar.side)
+            };
+            let dock_edge = if config.bar.gnome() {
+                Edge::Bottom
+            } else {
+                bar_edge
+            };
             let p = screen.placements;
             // The buttons of a bar that is away are not there to rest on.
             let on_bar = pointer.filter(|_| config.bar.persistent || screen.bar_hovered);
+            let on_dock = if config.bar.gnome() {
+                pointer.filter(|_| !config.bar.gnome_dock_auto_hide || screen.dock_hovered)
+            } else {
+                on_bar
+            };
             if screen.is_fullscreen {
                 screen.dashboard_dwell = None;
                 screen.osd_dwell = None;
@@ -8829,25 +8895,28 @@ impl App {
             // The bar's own thing under the pointer. An open bubble reaches
             // back over the bar, for the pointer to cross to it; resting on
             // something else there means that thing's bubble instead.
-            let spot = on_bar.and_then(|(x, y)| {
+            let spot = pointer.and_then(|(x, y)| {
                 let on =
                     |r: Option<norbanner_core::geom::Rect>| r.is_some_and(|r| r.contains(x, y));
                 let bar = &screen.bar_state;
-                if on(bar.tray) {
+                let top_ok = on_bar.is_some();
+                let dock_ok = on_dock.is_some();
+                if top_ok && on(bar.tray) {
                     Some(BarSpot::Tray)
-                } else if on(bar.power) {
+                } else if top_ok && on(bar.power) {
                     Some(BarSpot::Power)
-                } else if let Some(panel) = StatusPanel::at(bar, x, y) {
+                } else if let Some(panel) = top_ok.then(|| StatusPanel::at(bar, x, y)).flatten() {
                     Some(BarSpot::Status(panel))
-                } else if on(bar.status_area) {
+                } else if top_ok && on(bar.status_area) {
                     Some(BarSpot::Other)
-                } else if bar
-                    .app_tiles
-                    .iter()
-                    .any(|(r, app)| r.contains(x, y) && !app.windows.is_empty())
+                } else if dock_ok
+                    && bar
+                        .app_tiles
+                        .iter()
+                        .any(|(r, app)| r.contains(x, y) && !app.windows.is_empty())
                 {
                     Some(BarSpot::App)
-                } else if bar.folder_tiles.iter().any(|(r, _)| r.contains(x, y)) {
+                } else if dock_ok && bar.folder_tiles.iter().any(|(r, _)| r.contains(x, y)) {
                     Some(BarSpot::Folder)
                 } else {
                     None
@@ -9048,7 +9117,7 @@ impl App {
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {
-                let mut tile = on_bar.and_then(|(x, y)| {
+                let mut tile = on_dock.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .app_tiles
@@ -9082,7 +9151,7 @@ impl App {
                         pointer,
                         panel,
                         screen.window_app.as_ref().map(|(r, _)| *r),
-                        bar_edge,
+                        dock_edge,
                     );
                 if let Some((rect, app)) = &tile {
                     let changed = screen
@@ -9115,7 +9184,7 @@ impl App {
             // App folder bubble: over a folder's tile (which one follows the
             // pointer), or over the bubble itself.
             {
-                let tile = on_bar.and_then(|(x, y)| {
+                let tile = on_dock.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .folder_tiles
@@ -9138,7 +9207,7 @@ impl App {
                 // between them is part of it.
                 let mut reach = p.folder.content;
                 if let (Some(_), Some(r)) = (p.strip_open, anchor) {
-                    if matches!(bar_edge, Edge::Left | Edge::Right) {
+                    if matches!(dock_edge, Edge::Left | Edge::Right) {
                         let end = reach.bottom().max(r.bottom());
                         reach.y = reach.y.min(r.y);
                         reach.h = end - reach.y;
@@ -9151,7 +9220,7 @@ impl App {
                 let over_bubble = !gone
                     && screen.folder.wanted
                     && free_for(BarSpot::Folder)
-                    && bubble_reached(pointer, reach, anchor, bar_edge);
+                    && bubble_reached(pointer, reach, anchor, dock_edge);
                 let tile = hover_target(
                     tile.map(|(_, k)| k)
                         .filter(|_| !panel_open && !screen.launcher.wanted),
@@ -9195,11 +9264,21 @@ impl App {
             }
             // A non-persistent bar slides out on hover, only where this
             // screen shows the bar at all.
+            let bar_side = if config.bar.gnome() {
+                Side::Top
+            } else {
+                config.bar.side
+            };
+            let top_full = if config.bar.gnome() {
+                bar::gnome_top_bar_height(config, screen.scale)
+            } else {
+                full_bar
+            };
             if screen.show_bar && !config.bar.persistent && config.bar.show_on_hover {
                 let reach = if screen.bar_hovered {
-                    full_bar
+                    top_full
                 } else {
-                    let shared = match config.bar.side {
+                    let shared = match bar_side {
                         Side::Left => screen.left_shared,
                         Side::Right => screen.right_shared,
                         Side::Top => screen.top_shared,
@@ -9209,7 +9288,7 @@ impl App {
                 };
                 let over = pointer.is_some_and(|(x, y)| {
                     let (w, h) = screen.logical_size();
-                    match config.bar.side {
+                    match bar_side {
                         Side::Left => x < reach,
                         Side::Right => x > w - reach,
                         Side::Top => y < reach,
@@ -9225,8 +9304,7 @@ impl App {
                         || screen.battery.wanted
                         || screen.notifications.wanted
                         || screen.keyboard.wanted
-                        || screen.windows.wanted
-                        || screen.folder.wanted
+                        || (!config.bar.gnome() && (screen.windows.wanted || screen.folder.wanted))
                         || screen.drag.is_some()
                         || screen.pressed.is_some());
                 let hovered = if over || busy {
@@ -9249,6 +9327,48 @@ impl App {
                 }
             } else if screen.bar_hovered {
                 screen.bar_hovered = false;
+                screen.dirty = true;
+            }
+            // Independent auto-hide for the GNOME bottom dock.
+            if screen.show_bar && config.bar.gnome() && config.bar.gnome_dock_auto_hide {
+                let over_dock = pointer.is_some_and(|(x, y)| {
+                    let (w, h) = screen.logical_size();
+                    if screen.dock_hovered
+                        && let Some(dock) = screen.placements.dock_rect
+                    {
+                        dock.inset(-8.0).contains(x, y)
+                    } else {
+                        let reach = hidden_bar_reach(0.0, screen.bottom_shared).max(6.0);
+                        let trigger_w = (w * 0.45).max(220.0);
+                        x >= (w - trigger_w) / 2.0
+                            && x <= (w + trigger_w) / 2.0
+                            && y > h - reach
+                    }
+                });
+                let dock_busy = screen.dock_hovered
+                    && (screen.windows.wanted
+                        || screen.folder.wanted
+                        || screen.bar_drop.is_some()
+                        || screen.pressed.is_some());
+                let hovered = if over_dock || dock_busy {
+                    screen.dock_left = None;
+                    true
+                } else if screen.dock_hovered {
+                    let since = *screen.dock_left.get_or_insert_with(|| {
+                        wanted_bar_left = true;
+                        now
+                    });
+                    now.duration_since(since) < BAR_LEFT
+                } else {
+                    false
+                };
+                if hovered != screen.dock_hovered {
+                    screen.dock_hovered = hovered;
+                    screen.dock_left = None;
+                    screen.dirty = true;
+                }
+            } else if screen.dock_hovered {
+                screen.dock_hovered = false;
                 screen.dirty = true;
             }
         }

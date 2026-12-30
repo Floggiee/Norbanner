@@ -556,6 +556,30 @@ impl IconTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GnomeDockShape {
+    #[default]
+    Island,
+    Notch,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GnomeDockCorners {
+    #[default]
+    Rounded,
+    Pill,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopsPlacement {
+    #[default]
+    TopBar,
+    Dock,
+}
+
 section!(
     /// The bar along one screen edge.
     Bar {
@@ -567,9 +591,25 @@ section!(
         /// Shared size of app tiles in the hidden-icons tray and folder drawers.
         drawer_icon_scale: f32 = 1.0,
         /// How it looks: `frame` (the default) is one with the frame around
-        /// the screen; `islands`, `glass`, `float` and `dock` have no frame
-        /// at all, only pieces of their own over the desktop.
+        /// the screen; `islands`, `glass`, `float`, `dock` and `gnome` have no
+        /// frame at all, only pieces of their own over the desktop.
         style: String = "frame".into(),
+        /// Inner height of the top bar in `gnome` style, in logical pixels.
+        gnome_top_bar_thickness: f32 = 32.0,
+        /// Bottom dock shape in `gnome` style: floating `island` or edge `notch`.
+        gnome_dock_shape: GnomeDockShape = GnomeDockShape::default(),
+        /// Bottom dock corner radius in `gnome` style: `rounded` tokens or full `pill`.
+        gnome_dock_corners: GnomeDockCorners = GnomeDockCorners::default(),
+        /// Auto-hide the bottom dock in `gnome` style until hovered.
+        gnome_dock_auto_hide: bool = false,
+        /// Reserve work area for the bottom dock in `gnome` style when not auto-hidden.
+        gnome_dock_reserve: bool = true,
+        /// Thin border highlight along the top bar and bottom dock in `gnome` style.
+        gnome_bar_highlight: bool = true,
+        /// Distance between the `island` bottom dock and the bottom screen edge in `gnome` style.
+        gnome_dock_margin: f32 = 8.0,
+        /// Where the GNOME-style virtual desktop switcher sits in `gnome` style.
+        gnome_desktops_placement: DesktopsPlacement = DesktopsPlacement::default(),
         /// Its items gathered in the middle on a soft glass island (as a
         /// dock) instead of spread along the edge. Without a frame, the
         /// logo and the apps in the middle instead of at the bar's start.
@@ -670,7 +710,13 @@ impl Bar {
     }
 
     /// The looks with no frame around the screen.
-    pub const FRAMELESS: [&str; 4] = ["islands", "glass", "float", "dock"];
+    pub const FRAMELESS: [&str; 5] = ["islands", "glass", "float", "dock", "gnome"];
+
+    /// Whether the bar uses the GNOME-inspired top bar + bottom dock layout.
+    #[must_use]
+    pub fn gnome(&self) -> bool {
+        self.style == "gnome"
+    }
 
     /// Whether the bar's look goes without the frame around the screen.
     #[must_use]
@@ -747,6 +793,8 @@ section!(
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: bottom (the default), top, left or right.
         side: Side = Side::Bottom,
+        /// Distance between the launcher and the bar/dock when they share a screen edge in frameless styles.
+        bar_gap: f32 = 8.0,
         /// Home-page layout: Windows-inspired tiles or a search-first app list.
         design: LauncherDesign = LauncherDesign::Windows,
         icon_theme: IconTheme = IconTheme::default(),
@@ -1701,6 +1749,8 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.thickness = self.bar.thickness.clamp(32.0, 96.0);
+        self.bar.gnome_top_bar_thickness = self.bar.gnome_top_bar_thickness.clamp(24.0, 64.0);
+        self.bar.gnome_dock_margin = self.bar.gnome_dock_margin.clamp(0.0, 48.0);
         self.bar.icon_theme.strength = self.bar.icon_theme.strength.min(100);
         self.launcher.icon_theme.strength = self.launcher.icon_theme.strength.min(100);
         self.bar.drawer_icon_scale = self.bar.drawer_icon_scale.clamp(0.75, 1.5);
@@ -1820,6 +1870,7 @@ impl Config {
             }
         }
         self.launcher.columns = self.launcher.columns.clamp(1, 3);
+        self.launcher.bar_gap = self.launcher.bar_gap.clamp(0.0, 48.0);
         self.launcher.dashboard_width = self.launcher.dashboard_width.clamp(1, 3);
         self.launcher.custom_item_scale = self.launcher.custom_item_scale.clamp(60, 180);
         self.launcher.max_shown = self.launcher.max_shown.clamp(3, 12);
@@ -2552,6 +2603,43 @@ mod tests {
         for style in Bar::FRAMELESS {
             assert_eq!(depth(style), (style.into(), 0.0));
         }
+    }
+
+    #[test]
+    fn gnome_bar_options_default_and_clamp() {
+        let mut config = Config::default();
+        assert!(!config.bar.gnome());
+        assert_eq!(config.bar.gnome_top_bar_thickness, 32.0);
+        assert_eq!(config.bar.gnome_dock_shape, GnomeDockShape::Island);
+        assert_eq!(config.bar.gnome_dock_corners, GnomeDockCorners::Rounded);
+        assert!(!config.bar.gnome_dock_auto_hide);
+        assert!(config.bar.gnome_dock_reserve);
+        assert!(config.bar.gnome_bar_highlight);
+        assert_eq!(config.bar.gnome_dock_margin, 8.0);
+        assert_eq!(config.bar.gnome_desktops_placement, DesktopsPlacement::TopBar);
+
+        config.bar.style = "gnome".into();
+        config.bar.gnome_top_bar_thickness = 10.0;
+        config.bar.gnome_dock_margin = -5.0;
+        let low = config.sanitized();
+        assert!(low.bar.gnome());
+        assert_eq!(low.bar.gnome_top_bar_thickness, 24.0);
+        assert_eq!(low.bar.gnome_dock_margin, 0.0);
+        assert_eq!(low.frame_depth(), 0.0);
+
+        let mut high = Config::default();
+        high.bar.gnome_top_bar_thickness = 120.0;
+        high.bar.gnome_dock_margin = 99.0;
+        let high = high.sanitized();
+        assert_eq!(high.bar.gnome_top_bar_thickness, 64.0);
+        assert_eq!(high.bar.gnome_dock_margin, 48.0);
+        assert_eq!(Config::default().launcher.bar_gap, 8.0);
+        let mut lg = Config::default();
+        lg.launcher.bar_gap = -3.0;
+        assert_eq!(lg.sanitized().launcher.bar_gap, 0.0);
+        let mut lh = Config::default();
+        lh.launcher.bar_gap = 120.0;
+        assert_eq!(lh.sanitized().launcher.bar_gap, 48.0);
     }
 
     #[test]

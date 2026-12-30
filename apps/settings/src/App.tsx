@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { BarPins, reorderGroup, usePins } from "./BarPins";
 import { BarMonitorList } from "./BarMonitors";
@@ -49,7 +49,9 @@ function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
 /** A font family picker (every font installed) with a preview of the one
  * chosen. */
 /** A little screen with the bar at the bottom, in one of its looks. */
-function BarStylePreview({ style, centered = false }: { style: BarStyle; centered?: boolean }) {
+function BarStylePreview({ style, centered = false, dockShape = "island", dockCorners = "rounded" }: {
+  style: BarStyle; centered?: boolean; dockShape?: GnomeDockShape; dockCorners?: GnomeDockCorners;
+}) {
   // The apps start at the end of the bar unless they are centred.
   const at = centered ? 18 : 3;
   const pane = (x: number, w: number, y = 26, h = 7) => (
@@ -61,6 +63,7 @@ function BarStylePreview({ style, centered = false }: { style: BarStyle; centere
     <circle key={x} cx={x} cy={style === "dock" ? 30.5 : 29.5} r={1.4} className="bar-style-app"
       fill={style === "glass" ? "currentColor" : undefined} />
   ));
+  const gnomeRadius = dockCorners === "pill" ? 3.5 : 2;
   return (
     <svg viewBox="0 0 56 36" width="56" height="36">
       <rect x="0.5" y="0.5" width="55" height="35" rx="4" fill="none" stroke="currentColor" strokeOpacity="0.35" />
@@ -74,6 +77,16 @@ function BarStylePreview({ style, centered = false }: { style: BarStyle; centere
       {style === "dock" ? [
         <path key="dock" d={`M${at} 35.5V29a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v6.5Z`} fill="currentColor" fillOpacity="0.9" />,
         pane(42, 11), apps,
+      ] : null}
+      {style === "gnome" ? [
+        <rect key="top" x="0.5" y="0.5" width="55" height="5.5" fill="currentColor" fillOpacity="0.88" />,
+        <rect key="clock" x="23" y="2.2" width="10" height="2.2" rx="1.1" className="bar-style-app" />,
+        dockShape === "notch"
+          ? <path key="gdock" d={`M17 35.5V${29 + gnomeRadius}a${gnomeRadius} ${gnomeRadius} 0 0 1 ${gnomeRadius}-${gnomeRadius}h${22 - gnomeRadius * 2}a${gnomeRadius} ${gnomeRadius} 0 0 1 ${gnomeRadius} ${gnomeRadius}v${6.5 - gnomeRadius}Z`} fill="currentColor" fillOpacity="0.9" />
+          : <rect key="gdock" x="17" y="26.5" width="22" height="7" rx={gnomeRadius} fill="currentColor" fillOpacity="0.9" />,
+        [22, 28, 34].map((x) => (
+          <circle key={x} cx={x} cy={dockShape === "notch" ? 32.3 : 30} r={1.4} className="bar-style-app" />
+        )),
       ] : null}
     </svg>
   );
@@ -1099,28 +1112,83 @@ export function App() {
           <Toggle label={t.showOnHover} checked={config.bar.showOnHover}
             onChange={(showOnHover) => change({ bar: { showOnHover } })} />
         </SubRow>
-        <Row label={t.barSide}>
-          <Segmented label={t.barSide} value={config.bar.side}
-            options={[
-              { value: "left", label: t.barSideLeft },
-              { value: "right", label: t.barSideRight },
-              { value: "top", label: t.barSideTop },
-              { value: "bottom", label: t.barSideBottom },
-            ]}
-            onChange={(side) => change({ bar: { side } })} />
-        </Row>
+        {(config.bar.style ?? "frame") === "gnome" ? (
+          <Row label={t.barSide} hint={t.barSideGnomeHint}>
+            <span className="card-note">{t.barSideTop} + {t.barSideBottom}</span>
+          </Row>
+        ) : (
+          <Row label={t.barSide}>
+            <Segmented label={t.barSide} value={config.bar.side}
+              options={[
+                { value: "left", label: t.barSideLeft },
+                { value: "right", label: t.barSideRight },
+                { value: "top", label: t.barSideTop },
+                { value: "bottom", label: t.barSideBottom },
+              ]}
+              onChange={(side) => change({ bar: { side } })} />
+          </Row>
+        )}
         <div className="bar-styles">
-          <VisualChoices label={t.barStyle} value={config.bar.style ?? "frame"} columns={5}
+          <VisualChoices label={t.barStyle} value={config.bar.style ?? "frame"} columns={3}
             options={[
               { value: "frame", label: t.barStyleFrame, preview: <BarStylePreview style="frame" /> },
               { value: "islands", label: t.barStyleIslands, preview: <BarStylePreview style="islands" centered={config.bar.centered} /> },
               { value: "glass", label: t.barStyleGlass, preview: <BarStylePreview style="glass" centered={config.bar.centered} /> },
               { value: "float", label: t.barStyleFloat, preview: <BarStylePreview style="float" centered={config.bar.centered} /> },
               { value: "dock", label: t.barStyleDock, preview: <BarStylePreview style="dock" centered={config.bar.centered} /> },
+              { value: "gnome", label: t.barStyleGnome, preview: <BarStylePreview style="gnome" dockShape={config.bar.gnomeDockShape} dockCorners={config.bar.gnomeDockCorners} /> },
             ]}
             onChange={(style) => change({ bar: { style } })} />
           <p className="card-note">{t.barStyleHint}</p>
         </div>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome"} label={t.gnomeTopBarThickness}>
+          <Slider label={t.gnomeTopBarThickness} min={24} max={64} value={config.bar.gnomeTopBarThickness ?? 32}
+            onChange={(gnomeTopBarThickness) => change({ bar: { gnomeTopBarThickness } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome"} label={t.gnomeDockShape}>
+          <Segmented<GnomeDockShape> label={t.gnomeDockShape} value={config.bar.gnomeDockShape ?? "island"}
+            options={[
+              { value: "island", label: t.gnomeDockIsland },
+              { value: "notch", label: t.gnomeDockNotch },
+            ]}
+            onChange={(gnomeDockShape) => change({ bar: { gnomeDockShape } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome"} label={t.gnomeDockCorners}>
+          <Segmented<GnomeDockCorners> label={t.gnomeDockCorners} value={config.bar.gnomeDockCorners ?? "rounded"}
+            options={[
+              { value: "rounded", label: t.gnomeDockRounded },
+              { value: "pill", label: t.gnomeDockPill },
+            ]}
+            onChange={(gnomeDockCorners) => change({ bar: { gnomeDockCorners } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome" && (config.bar.gnomeDockShape ?? "island") === "island"}
+          label={t.gnomeDockMargin} hint={t.gnomeDockMarginHint}>
+          <Slider label={t.gnomeDockMargin} min={0} max={48} value={config.bar.gnomeDockMargin ?? 8}
+            onChange={(gnomeDockMargin) => change({ bar: { gnomeDockMargin } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome"} label={t.gnomeDockAutoHide} hint={t.gnomeDockAutoHideHint}>
+          <Toggle label={t.gnomeDockAutoHide} checked={config.bar.gnomeDockAutoHide ?? false}
+            onChange={(gnomeDockAutoHide) => change({ bar: { gnomeDockAutoHide } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome" && config.general.reserveSpace && !(config.bar.gnomeDockAutoHide ?? false)}
+          label={t.gnomeDockReserve} hint={t.gnomeDockReserveHint}>
+          <Toggle label={t.gnomeDockReserve} checked={config.bar.gnomeDockReserve ?? true}
+            onChange={(gnomeDockReserve) => change({ bar: { gnomeDockReserve } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome"}
+          label={t.gnomeBarHighlight} hint={t.gnomeBarHighlightHint}>
+          <Toggle label={t.gnomeBarHighlight} checked={config.bar.gnomeBarHighlight ?? true}
+            onChange={(gnomeBarHighlight) => change({ bar: { gnomeBarHighlight } })} />
+        </SubRow>
+        <SubRow open={(config.bar.style ?? "frame") === "gnome" && config.bar.entries.some((e) => e.id === "desktops" && e.enabled)}
+          label={t.gnomeDesktopsPlacement}>
+          <Segmented<DesktopsPlacement> label={t.gnomeDesktopsPlacement} value={config.bar.gnomeDesktopsPlacement ?? "topBar"}
+            options={[
+              { value: "topBar", label: t.gnomeDesktopsTopBar },
+              { value: "dock", label: t.gnomeDesktopsDock },
+            ]}
+            onChange={(gnomeDesktopsPlacement) => change({ bar: { gnomeDesktopsPlacement } })} />
+        </SubRow>
         <Row label={t.barThickness}>
           <Slider label={t.barThickness} min={32} max={96} value={config.bar.thickness ?? 44}
             onChange={(thickness) => change({ bar: { thickness } })} />
@@ -1636,6 +1704,15 @@ export function App() {
             ]}
             onChange={(side) => change({ launcher: { side } })} />
         </Row>
+        <SubRow
+          open={((config.bar.style ?? "frame") === "gnome" && (config.launcher.side === "bottom" || config.launcher.side === "top"))
+            || ((config.bar.style ?? "frame") !== "frame" && config.launcher.side === config.bar.side)}
+          label={t.launcherBarGap}
+          hint={t.launcherBarGapHint}
+        >
+          <Slider label={t.launcherBarGap} min={0} max={48} value={config.launcher.barGap ?? 8}
+            onChange={(barGap) => change({ launcher: { barGap } })} />
+        </SubRow>
         <SubRow open={config.launcher.design === "typebar"} label={t.maxShown}>
           <Stepper label={t.maxShown} min={3} max={12} value={config.launcher.maxShown}
             onChange={(maxShown) => change({ launcher: { maxShown } })} />

@@ -13,7 +13,8 @@
 use std::time::Instant;
 
 use norbanner_config::{
-    ActiveWindowOverflow, Config, OpenIndicatorStyle, Side, WorkspaceIndicatorScope, Workspaces,
+    ActiveWindowOverflow, Config, DesktopsPlacement, GnomeDockCorners, GnomeDockShape,
+    OpenIndicatorStyle, Side, WorkspaceIndicatorScope, Workspaces,
 };
 use norbanner_core::{
     anim::{Anim, Curve, logo_key},
@@ -180,6 +181,23 @@ impl BarState {
         self.desktop_pill.value(now)
     }
 
+    pub fn clear_for_draw(&mut self) {
+        self.app_tiles.clear();
+        self.folder_tiles.clear();
+        self.hidden.clear();
+        self.add_folder = None;
+        self.tray = None;
+        self.audio = None;
+        self.network = None;
+        self.bluetooth = None;
+        self.keyboard = None;
+        self.battery = None;
+        self.notifications = None;
+        self.status_area = None;
+        self.power = None;
+        self.logo = None;
+    }
+
     /// Forgets where its items were last drawn: for a screen whose bar is
     /// hidden, so none of its hover spots or drop targets linger.
     pub fn clear(&mut self) {
@@ -198,6 +216,372 @@ impl BarState {
         self.folder_open = None;
         self.hidden.clear();
     }
+}
+
+/// Height of the slimmer top bar in `gnome` style.
+pub fn gnome_top_bar_height(config: &Config, screen_scale: f32) -> f32 {
+    let t = crate::tokens::Tokens::for_gnome_top_bar(config, screen_scale);
+    t.bar_inner + t.padding.extra_small * 2.0
+}
+
+/// Height of the bottom dock area in `gnome` style, including any gap
+/// between an `Island` dock and the bottom screen edge.
+pub fn gnome_dock_height(config: &Config, screen_scale: f32) -> f32 {
+    let t = crate::tokens::Tokens::for_bar(config, screen_scale);
+    match config.bar.gnome_dock_shape {
+        GnomeDockShape::Island => {
+            t.bar_inner + (config.bar.gnome_dock_margin * t.density).max(0.0)
+        }
+        GnomeDockShape::Notch => t.bar_inner + t.padding.small,
+    }
+}
+
+fn gnome_dock_radius(t: &crate::tokens::Tokens, config: &Config, dock_height: f32) -> f32 {
+    match config.bar.gnome_dock_corners {
+        GnomeDockCorners::Pill => dock_height / 2.0,
+        GnomeDockCorners::Rounded => match config.bar.gnome_dock_shape {
+            GnomeDockShape::Notch => t.rounding.large_increased,
+            GnomeDockShape::Island => t.rounding.large,
+        },
+    }
+}
+
+fn gnome_top_zones(entries: &[Entry], placement: DesktopsPlacement) -> (Vec<Entry>, bool, Vec<Entry>) {
+    let mut left = Vec::new();
+    let mut has_clock = false;
+    let mut right = Vec::new();
+    for &e in entries {
+        match e {
+            Entry::Spacer | Entry::Workspaces => {}
+            Entry::Desktops if placement == DesktopsPlacement::TopBar => left.push(e),
+            Entry::Desktops => {}
+            Entry::Logo | Entry::ActiveWindow => left.push(e),
+            Entry::Clock => has_clock = true,
+            _ => right.push(e),
+        }
+    }
+    (left, has_clock, right)
+}
+
+fn gnome_dock_entries(entries: &[Entry], placement: DesktopsPlacement) -> Vec<Entry> {
+    entries
+        .iter()
+        .copied()
+        .filter(|e| {
+            matches!(e, Entry::Workspaces)
+                || (*e == Entry::Desktops && placement == DesktopsPlacement::Dock)
+        })
+        .collect()
+}
+
+fn gnome_dock_geometry(
+    screen_w: f32,
+    screen_h: f32,
+    dock_area_h: f32,
+    inner: f32,
+    content_len: f32,
+    pad: f32,
+    radius: f32,
+    shape: GnomeDockShape,
+    bottom_margin: f32,
+    reveal: f32,
+) -> (Rect, Rect, f32) {
+    let dock_w = (content_len + pad * 2.0).min(screen_w);
+    let x = (screen_w - dock_w) / 2.0;
+    let slide = (1.0 - reveal.clamp(0.0, 1.0)) * dock_area_h;
+    match shape {
+        GnomeDockShape::Island => {
+            let y = screen_h - bottom_margin.max(0.0) - inner + slide;
+            let rect = Rect::new(x, y, dock_w, inner);
+            (rect, rect, y)
+        }
+        GnomeDockShape::Notch => {
+            let extra = (dock_area_h - inner).max(0.0);
+            let y = screen_h - inner - extra + slide;
+            let pane_rect = Rect::new(x, y, dock_w, inner + extra + radius);
+            let visible_rect = Rect::new(x, y, dock_w, (screen_h - y).max(0.0));
+            (pane_rect, visible_rect, y + extra / 2.0)
+        }
+    }
+}
+
+fn gnome_clock_text(ui: &Ui) -> String {
+    let clock = ui.state.clock;
+    let twelve = ui.config.services.use_twelve_hour_clock;
+    let mut time = format!("{}:{:02}", clock.hour_text(twelve), clock.minute);
+    if ui.config.bar.clock.show_seconds {
+        time.push_str(&format!(":{:02}", clock.second));
+    }
+    if twelve {
+        time.push_str(if clock.hour >= 12 { " PM" } else { " AM" });
+    }
+    if ui.config.bar.clock.show_date {
+        let date = crate::state::format_date(clock.year, clock.month, clock.day, "ddd d MMM")
+            .replace('.', "");
+        format!("{date}  {time}")
+    } else {
+        time
+    }
+}
+
+fn gnome_clock_length(ui: &mut Ui) -> f32 {
+    let text = gnome_clock_text(ui);
+    let widest: String = text
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    let style = TextStyle::new(ui.t.font.normal).weight(600.0).center();
+    ui.p.measure(&widest, style).0 + ui.t.padding.medium * 2.0
+}
+
+fn gnome_clock(ui: &mut Ui, rect: Rect) {
+    let pal = *ui.pal;
+    ui.button(
+        rect,
+        rect.h / 2.0,
+        pal.on_surface,
+        Action::ToggleDashboard,
+    );
+    let text = gnome_clock_text(ui);
+    let style = TextStyle::new(ui.t.font.normal).weight(600.0).center();
+    ui.p.text(&text, rect, style, pal.on_surface);
+}
+
+/// Draws the GNOME-inspired dual bar: a slimmer full-width top bar (left
+/// logo/switcher/active title, centered date+time opening Dashboard, right
+/// status/info/power) and a centered, content-sized bottom dock (notch or
+/// floating island, rounded or pill corners, with full workspace arrangements).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gnome(
+    ui: &mut Ui,
+    top_tokens: &crate::tokens::Tokens,
+    dock_tokens: &crate::tokens::Tokens,
+    top_bar: Option<Rect>,
+    screen_size: (f32, f32),
+    dock_area_h: f32,
+    dock_reveal: f32,
+    state: &mut BarState,
+    monitor: isize,
+) -> Option<Rect> {
+    state.clear_for_draw();
+    let entries = visible_entries(ui.config);
+    let placement = ui.config.bar.gnome_desktops_placement;
+
+    // 1. Top bar
+    if let Some(bar_rect) = top_bar {
+        let mut top_ui = Ui {
+            p: &mut *ui.p,
+            pal: ui.pal,
+            t: top_tokens,
+            config: ui.config,
+            state: ui.state,
+            hits: &mut *ui.hits,
+            pointer: ui.pointer,
+            pressed: ui.pressed,
+            now: ui.now,
+            layer: ui.layer,
+        };
+        let t = *top_ui.t;
+        let inner = t.bar_inner.min(bar_rect.h);
+        let cross = bar_rect.y + (bar_rect.h - inner) / 2.0;
+        let pad_x = t.padding.small.max(6.0);
+        let gap = t.spacing.small;
+
+        // The SDF surface draws the top bar's fill and border highlight so
+        // top-bar popups melt seamlessly into it.
+        top_ui.block(bar_rect);
+        let (first_half, second_half) = halves(bar_rect, Along::Horizontal);
+        let scroll = &top_ui.config.bar.scroll_actions;
+        if scroll.volume {
+            top_ui.scroll(first_half, Action::VolumeStep(0));
+        }
+        if scroll.brightness {
+            top_ui.scroll(second_half, Action::BrightnessStep(monitor, 0));
+        }
+
+        let (left_entries, has_clock, right_entries) = gnome_top_zones(&entries, placement);
+        let sizes = Sizes::of(&mut top_ui, &entries, Along::Horizontal, monitor);
+        let fit = Fit {
+            max_tiles: top_ui.config.bar.workspaces.max_window_icons as usize,
+            no_weekday: false,
+        };
+
+        let start = bar_rect.x + pad_x;
+        let available = (bar_rect.w - pad_x * 2.0).max(0.0);
+        let clock_w = if has_clock {
+            gnome_clock_length(&mut top_ui)
+        } else {
+            0.0
+        };
+
+        // Measure fixed items on left and right first so activeWindow only
+        // takes the remaining room before the centered clock.
+        let right_items: Vec<(Entry, f32)> = right_entries
+            .into_iter()
+            .filter_map(|e| Some((e, sizes.length(&top_ui, e, fit, Along::Horizontal)?)))
+            .filter(|(_, len)| *len > 0.0)
+            .collect();
+        let right_len: f32 = right_items.iter().map(|(_, len)| len).sum::<f32>()
+            + gap * right_items.len().saturating_sub(1) as f32;
+
+        let left_fixed_len: f32 = left_entries
+            .iter()
+            .filter(|e| **e != Entry::ActiveWindow)
+            .filter_map(|e| sizes.length(&top_ui, *e, fit, Along::Horizontal))
+            .filter(|&len| len > 0.0)
+            .map(|len| len + gap)
+            .sum();
+
+        let clock_centered_x = bar_rect.x + (bar_rect.w - clock_w) / 2.0;
+        let max_clock_x = (start + available
+            - right_len
+            - if right_len > 0.0 { gap } else { 0.0 }
+            - clock_w)
+            .max(start);
+        let clock_x = if has_clock {
+            clock_centered_x
+                .min(max_clock_x)
+                .max(start + left_fixed_len)
+        } else {
+            start + available - right_len
+        };
+
+        let left_budget = if has_clock {
+            (clock_x - gap - start - left_fixed_len).max(0.0)
+        } else {
+            (start + available - right_len - gap - start - left_fixed_len).max(0.0)
+        };
+
+        let mut x = start;
+        for entry in left_entries {
+            if entry == Entry::ActiveWindow {
+                let style = TextStyle::new(t.font.normal).weight(600.0);
+                let natural = top_ui.p.measure(&active_label(&top_ui), style).0 + 6.0;
+                let len = natural.min(left_budget);
+                if len >= 20.0 {
+                    active_window(&mut top_ui, Rect::new(x, cross, len, inner), Along::Horizontal);
+                    x += len + gap;
+                }
+            } else if let Some(len) = sizes.length(&top_ui, entry, fit, Along::Horizontal)
+                && len > 0.0
+            {
+                let rect = Rect::new(x, cross, len, inner);
+                item(
+                    &mut top_ui,
+                    entry,
+                    rect,
+                    state,
+                    &sizes,
+                    fit,
+                    Along::Horizontal,
+                    monitor,
+                );
+                x += len + gap;
+            }
+        }
+
+        if has_clock {
+            gnome_clock(&mut top_ui, Rect::new(clock_x, cross, clock_w, inner));
+        }
+
+        let mut rx = start + available - right_len;
+        for (entry, len) in right_items {
+            let rect = Rect::new(rx, cross, len, inner);
+            item(
+                &mut top_ui,
+                entry,
+                rect,
+                state,
+                &sizes,
+                fit,
+                Along::Horizontal,
+                monitor,
+            );
+            rx += len + gap;
+        }
+    }
+
+    // 2. Bottom dock (content-sized, centered)
+    if dock_reveal <= 0.01 || dock_area_h <= 1.0 {
+        return None;
+    }
+    let dock_entries = gnome_dock_entries(&entries, placement);
+    if dock_entries.is_empty() {
+        return None;
+    }
+    let mut dock_ui = Ui {
+        p: &mut *ui.p,
+        pal: ui.pal,
+        t: dock_tokens,
+        config: ui.config,
+        state: ui.state,
+        hits: &mut *ui.hits,
+        pointer: ui.pointer,
+        pressed: ui.pressed,
+        now: ui.now,
+        layer: ui.layer,
+    };
+    let (screen_w, screen_h) = screen_size;
+    let t = *dock_ui.t;
+    let inner = t.bar_inner;
+    let gap = t.spacing.small;
+    let pad = t.padding.extra_small;
+    let sizes = Sizes::of(&mut dock_ui, &dock_entries, Along::Horizontal, monitor);
+    let available = (screen_w - t.padding.large * 2.0 - pad * 2.0).max(0.0);
+    let measure = |fit: Fit| {
+        let items: Vec<(Entry, f32)> = dock_entries
+            .iter()
+            .filter_map(|&e| Some((e, sizes.length(&dock_ui, e, fit, Along::Horizontal)?)))
+            .filter(|(_, len)| *len > 0.0)
+            .collect();
+        let content_len = items.iter().map(|(_, len)| len).sum::<f32>()
+            + gap * items.len().saturating_sub(1) as f32;
+        (items, content_len)
+    };
+    let levels = Fit::levels(dock_ui.config.bar.workspaces.max_window_icons as usize);
+    let (fit, (items, content_len)) = levels
+        .iter()
+        .map(|&f| (f, measure(f)))
+        .find(|(_, (_, len))| *len <= available)
+        .unwrap_or_else(|| {
+            let f = levels[levels.len() - 1];
+            (f, measure(f))
+        });
+    if items.is_empty() {
+        return None;
+    }
+    let radius = gnome_dock_radius(&t, dock_ui.config, inner);
+    let bottom_margin = (dock_ui.config.bar.gnome_dock_margin * t.density).max(0.0);
+    let (pane_rect, visible_rect, content_y) = gnome_dock_geometry(
+        screen_w,
+        screen_h,
+        dock_area_h,
+        inner,
+        content_len,
+        pad,
+        radius,
+        dock_ui.config.bar.gnome_dock_shape,
+        bottom_margin,
+        dock_reveal,
+    );
+    gnome_pane(&mut dock_ui, pane_rect, radius);
+    dock_ui.block(visible_rect);
+    let mut x = pane_rect.x + pad;
+    for (entry, len) in items {
+        let rect = Rect::new(x, content_y, len, inner);
+        item(
+            &mut dock_ui,
+            entry,
+            rect,
+            state,
+            &sizes,
+            fit,
+            Along::Horizontal,
+            monitor,
+        );
+        x += len + gap;
+    }
+    Some(visible_rect)
 }
 
 /// The bar's full width for these tokens and border.
@@ -454,20 +838,7 @@ fn halves(bar: Rect, along: Along) -> (Rect, Rect) {
 }
 
 pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
-    state.app_tiles.clear();
-    state.folder_tiles.clear();
-    state.hidden.clear();
-    state.add_folder = None;
-    state.tray = None;
-    state.audio = None;
-    state.network = None;
-    state.bluetooth = None;
-    state.keyboard = None;
-    state.battery = None;
-    state.notifications = None;
-    state.status_area = None;
-    state.power = None;
-    state.logo = None;
+    state.clear_for_draw();
     if let Some(style) = Pieces::of(ui.config) {
         draw_pieces(ui, bar, state, monitor, style);
         return;
@@ -612,6 +983,8 @@ enum Pieces {
     Float,
     /// The apps on a dock that stands on the edge; the rest beside it.
     Dock,
+    /// Full-width slim top bar plus a centered content-sized bottom dock.
+    Gnome,
 }
 
 /// What an item goes with in the looks without a frame.
@@ -634,15 +1007,19 @@ impl Pieces {
             "glass" => Self::Glass,
             "float" => Self::Float,
             "dock" => Self::Dock,
+            "gnome" => Self::Gnome,
             _ => return None,
         })
     }
 
     /// The items keep the user's order inside their zone. The name of the
-    /// app in front and the spacers have no place in these.
+    /// app in front and the spacers have no place in the single-strip looks;
+    /// `Gnome` places `activeWindow` in the top bar's left zone instead.
     fn zone(self, entry: Entry) -> Option<Zone> {
         Some(match (entry, self) {
-            (Entry::Spacer | Entry::ActiveWindow, _) => return None,
+            (Entry::Spacer, _) => return None,
+            (Entry::ActiveWindow, Self::Gnome) => Zone::Apps,
+            (Entry::ActiveWindow, _) => return None,
             (Entry::Logo | Entry::Workspaces, _) => Zone::Apps,
             (Entry::Weather | Entry::Music | Entry::ClaudeQuota, Self::Float) => Zone::End,
             (Entry::Weather | Entry::Music | Entry::ClaudeQuota, _) => Zone::Info,
@@ -721,6 +1098,36 @@ fn pane(ui: &mut Ui, r: Rect, radius: f32, style: Pieces) {
     } else {
         ui.p.rect(r, radius, pal.surface.with_alpha(0.92));
         ui.p.outline(r.inset(0.5), radius, 1.0, pal.outline_variant.fade(0.5));
+    }
+}
+
+/// Bottom dock pane for `bar.style = "gnome"`, matching the framed bar's
+/// background color with an optional border highlight.
+fn gnome_pane(ui: &mut Ui, r: Rect, radius: f32) {
+    let pal = *ui.pal;
+    let transparency = &ui.config.appearance.transparency;
+    let alpha = if transparency.enabled {
+        transparency.base
+    } else {
+        1.0
+    };
+    let bg = pal.surface.with_alpha(alpha);
+    let radius = radius.min(r.w.min(r.h) / 2.0);
+    if ui.config.theme.liquid_glass {
+        if !ui.p.lens(r, radius) {
+            ui.p.rect(r, radius, bg);
+        }
+    } else {
+        ui.p.rect(r, radius, bg);
+    }
+    if ui.config.bar.gnome_bar_highlight {
+        let stroke = 1.5;
+        let line = if ui.config.theme.liquid_glass {
+            pal.on_surface.with_alpha(0.26)
+        } else {
+            pal.outline_variant
+        };
+        ui.p.outline(r.inset(stroke / 2.0), radius, stroke, line);
     }
 }
 
@@ -1978,7 +2385,12 @@ fn workspaces(
 fn mark(config: &Config, rect: Rect, along: Along, middle: f32, long: f32) -> Rect {
     const THICK: f32 = APP_MARKER_THICKNESS;
     let (from, depth) = along.cross(rect);
-    let far = config.bar.frameless() && matches!(config.bar.side, Side::Right | Side::Bottom);
+    let side = if config.bar.gnome() {
+        Side::Bottom
+    } else {
+        config.bar.side
+    };
+    let far = config.bar.frameless() && matches!(side, Side::Right | Side::Bottom);
     let cross = if far {
         from + depth - 1.5 - THICK
     } else {
@@ -2053,10 +2465,15 @@ fn more_button(
         pal.surface_container_highest.fade(0.85),
     );
     // Down is the arrow up turned: the font has only that one.
-    let (glyph, turn) = match (along, ui.config.bar.side) {
+    let edge = if ui.config.bar.gnome() {
+        Side::Bottom
+    } else {
+        ui.config.bar.side
+    };
+    let (glyph, turn) = match (along, edge) {
         (Along::Vertical, Side::Right) => (icons::CHEVRON_LEFT, false),
         (Along::Vertical, _) => (icons::CHEVRON_RIGHT, false),
-        (Along::Horizontal, side) => (icons::EXPAND_LESS, matches!(side, Side::Top)),
+        (Along::Horizontal, edge) => (icons::EXPAND_LESS, matches!(edge, Side::Top)),
     };
     let (x, y) = tile.center();
     let size = side * 0.62;
@@ -3181,8 +3598,101 @@ mod tests {
         assert_eq!(y(&config), 1029.5);
         config.bar.style = "dock".into();
         assert_eq!(y(&config), 1067.5);
+        config.bar.style = "gnome".into();
+        config.bar.side = Side::Top;
+        assert_eq!(y(&config), 1067.5);
+        config.bar.style = "dock".into();
         config.bar.side = Side::Top;
         assert_eq!(y(&config), 1029.5);
+    }
+
+    #[test]
+    fn gnome_zones_split_top_bar_and_bottom_dock_and_follow_switcher_placement() {
+        let entries = [
+            Entry::Logo,
+            Entry::Workspaces,
+            Entry::Desktops,
+            Entry::Spacer,
+            Entry::ActiveWindow,
+            Entry::Music,
+            Entry::Clock,
+            Entry::StatusIcons,
+            Entry::Power,
+        ];
+        let (left, has_clock, right) = gnome_top_zones(&entries, DesktopsPlacement::TopBar);
+        assert_eq!(left, vec![Entry::Logo, Entry::Desktops, Entry::ActiveWindow]);
+        assert!(has_clock);
+        assert_eq!(right, vec![Entry::Music, Entry::StatusIcons, Entry::Power]);
+        assert_eq!(
+            gnome_dock_entries(&entries, DesktopsPlacement::TopBar),
+            vec![Entry::Workspaces]
+        );
+
+        let (left, _, _) = gnome_top_zones(&entries, DesktopsPlacement::Dock);
+        assert_eq!(left, vec![Entry::Logo, Entry::ActiveWindow]);
+        assert_eq!(
+            gnome_dock_entries(&entries, DesktopsPlacement::Dock),
+            vec![Entry::Workspaces, Entry::Desktops]
+        );
+    }
+
+    #[test]
+    fn gnome_dock_geometry_supports_island_notch_and_pill_corners() {
+        let t = tokens();
+        let mut cfg = Config::default();
+        cfg.bar.style = "gnome".into();
+        cfg.bar.gnome_dock_shape = GnomeDockShape::Island;
+        cfg.bar.gnome_dock_corners = GnomeDockCorners::Rounded;
+        let r_island = gnome_dock_radius(&t, &cfg, 44.0);
+        let (pane, vis, _) = gnome_dock_geometry(
+            1920.0,
+            1080.0,
+            52.0,
+            44.0,
+            200.0,
+            4.0,
+            r_island,
+            GnomeDockShape::Island,
+            8.0,
+            1.0,
+        );
+        assert_eq!(pane.w, 208.0);
+        assert_eq!(pane.x, (1920.0 - 208.0) / 2.0);
+        assert_eq!(pane.bottom(), 1072.0);
+        assert_eq!(pane, vis);
+
+        let (flush_pane, flush_vis, _) = gnome_dock_geometry(
+            1920.0,
+            1080.0,
+            44.0,
+            44.0,
+            200.0,
+            4.0,
+            r_island,
+            GnomeDockShape::Island,
+            0.0,
+            1.0,
+        );
+        assert_eq!(flush_pane.bottom(), 1080.0);
+        assert_eq!(flush_pane, flush_vis);
+
+        cfg.bar.gnome_dock_shape = GnomeDockShape::Notch;
+        cfg.bar.gnome_dock_corners = GnomeDockCorners::Pill;
+        assert_eq!(gnome_dock_radius(&t, &cfg, 44.0), 22.0);
+        let (notch_pane, notch_vis, _) = gnome_dock_geometry(
+            1920.0,
+            1080.0,
+            52.0,
+            44.0,
+            200.0,
+            4.0,
+            22.0,
+            GnomeDockShape::Notch,
+            0.0,
+            1.0,
+        );
+        assert!(notch_pane.bottom() > 1080.0);
+        assert_eq!(notch_vis.bottom(), 1080.0);
     }
 
     #[test]
