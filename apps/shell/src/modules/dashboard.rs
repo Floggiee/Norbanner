@@ -721,12 +721,6 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
                 btn_s,
                 btn_s,
             );
-            let edit_r = Rect::new(
-                right_r.x - btn_s - 2.0,
-                header.center().1 - btn_s / 2.0,
-                btn_s,
-                btn_s,
-            );
             if let Some(id) = desktop_id {
                 if index > 0 && btn_s >= 14.0 {
                     ui.icon_button(
@@ -756,25 +750,55 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
                         },
                     );
                 }
-                if btn_s >= 14.0 {
-                    ui.icon_button(
-                        edit_r,
-                        icons::EDIT,
-                        btn_s * 0.56,
-                        1.0,
-                        None,
-                        ink.with_alpha(0.65),
-                        Action::StartRenameDesktop(id),
-                    );
-                }
             }
             let title_x = left_r.right() + 2.0;
-            let title_w = (edit_r.x - 2.0 - title_x).max(0.0);
+            let title_w = (right_r.x - 2.0 - title_x).max(0.0);
             ui.p.text(
                 &name,
                 Rect::new(title_x, header.y, title_w, header.h),
                 TextStyle::new(t.font.normal).weight(600.0).center(),
                 ink,
+            );
+        }
+        let footer_s = (t.font.normal * 1.7).min((card.w * 0.2).max(0.0));
+        let footer_reserve = if desktop_id.is_some() && footer_s >= 14.0 {
+            footer_s + t.padding.small
+        } else {
+            0.0
+        };
+        if let Some(id) = desktop_id
+            && footer_s >= 14.0
+            && renaming_here.is_none()
+        {
+            let fy = card.bottom() - t.padding.small - footer_s;
+            let mut rx = card.right() - t.padding.small - footer_s;
+            if desktop_count > 1 {
+                let del_r = Rect::new(rx, fy, footer_s, footer_s);
+                let del_ink = if ui.hovered(del_r) {
+                    pal.error
+                } else {
+                    ink.with_alpha(0.6)
+                };
+                ui.icon_button(
+                    del_r,
+                    icons::DELETE,
+                    footer_s * 0.58,
+                    1.0,
+                    None,
+                    del_ink,
+                    Action::RemoveDesktop(id),
+                );
+                rx -= footer_s + 2.0;
+            }
+            let edit_r = Rect::new(rx, fy, footer_s, footer_s);
+            ui.icon_button(
+                edit_r,
+                icons::EDIT,
+                footer_s * 0.56,
+                1.0,
+                None,
+                ink.with_alpha(0.65),
+                Action::StartRenameDesktop(id),
             );
         }
         let icon = t.icon.large * 1.2;
@@ -783,7 +807,7 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
             .floor()
             .max(1.0) as usize;
         let start_y = header.bottom() + t.padding.small;
-        let rows = ((card.bottom() - t.padding.large - start_y) / (icon + tile_gap))
+        let rows = ((card.bottom() - t.padding.small - footer_reserve - start_y) / (icon + tile_gap))
             .floor()
             .max(0.0) as usize;
         for (n, app) in apps.into_iter().take(cols.saturating_mul(rows)).enumerate() {

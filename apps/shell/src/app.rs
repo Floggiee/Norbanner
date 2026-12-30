@@ -6511,6 +6511,13 @@ impl App {
                 }
                 self.reconcile_desktops();
             }
+            Action::RemoveDesktop(id) => {
+                self.cancel_desktop_rename();
+                if let Err(error) = desktops::remove(id) {
+                    norbanner_shell::log::line(&format!("Could not remove desktop: {error}"));
+                }
+                self.reconcile_desktops();
+            }
             Action::MoveToDesktop { windows, target } => {
                 if let Err(error) = desktops::move_windows(&windows, target) {
                     norbanner_shell::log::line(&format!(

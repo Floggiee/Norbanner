@@ -7,7 +7,7 @@
 //! System shortcuts cover builds where Explorer exposes a different service.
 
 mod switcher;
-pub use switcher::{DesktopSharing, move_windows, rename, reorder};
+pub use switcher::{DesktopSharing, move_windows, remove, rename, reorder};
 
 use std::{
     sync::{Mutex, PoisonError},

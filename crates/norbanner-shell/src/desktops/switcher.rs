@@ -24,6 +24,7 @@ struct Layout {
     monitor_parameter: bool,
     create: usize,
     move_desktop: Option<usize>,
+    remove_desktop: Option<usize>,
     set_name: Option<usize>,
     animated_switch: Option<usize>,
 }
@@ -35,47 +36,75 @@ impl Layout {
         // Explorer's private interfaces vary by release. The service must
         // return the matching IID before we call through any of these slots.
         // See MScholtes/VirtualDesktop for the interface layouts by release.
-        let (iid, desktop_iid, monitor_parameter, create, move_desktop, set_name, animated_switch) =
-            match build {
-                18362 | 18363 | 19041..=19045 => (
-                    GUID::from_u128(0xf31574d6_b682_4cdc_bd56_1827860abec6),
-                    GUID::from_u128(0xff72ffdd_be7e_43fc_9c03_ad81681e88e4),
-                    false,
-                    10,
-                    None,
-                    None,
-                    None,
-                ),
-                20348 => (
-                    GUID::from_u128(0x094afe11_44f2_4ba0_976f_29a97e263ee0),
-                    GUID::from_u128(0x62fdf88b_11ca_4afb_8bd8_2296dfae49e2),
-                    true,
-                    10,
-                    None,
-                    None,
-                    None,
-                ),
-                22000 => (
-                    GUID::from_u128(0xb2f925b9_5a0f_4d2e_9f4d_2b1507593c10),
-                    GUID::from_u128(0x536d3495_b208_4cc9_ae26_de8111275bf8),
-                    true,
-                    10,
-                    Some(11),
-                    Some(15),
-                    None,
-                ),
-                22621 | 22631 => (modern, desktop_11, false, 10, Some(11), Some(15), Some(21)),
-                26100 | 26200 | 26300 => {
-                    (modern, desktop_11, false, 11, Some(12), Some(16), Some(22))
-                }
-                _ => return None,
-            };
+        let (
+            iid,
+            desktop_iid,
+            monitor_parameter,
+            create,
+            move_desktop,
+            remove_desktop,
+            set_name,
+            animated_switch,
+        ) = match build {
+            18362 | 18363 | 19041..=19045 => (
+                GUID::from_u128(0xf31574d6_b682_4cdc_bd56_1827860abec6),
+                GUID::from_u128(0xff72ffdd_be7e_43fc_9c03_ad81681e88e4),
+                false,
+                10,
+                None,
+                None,
+                None,
+                None,
+            ),
+            20348 => (
+                GUID::from_u128(0x094afe11_44f2_4ba0_976f_29a97e263ee0),
+                GUID::from_u128(0x62fdf88b_11ca_4afb_8bd8_2296dfae49e2),
+                true,
+                10,
+                None,
+                None,
+                None,
+                None,
+            ),
+            22000 => (
+                GUID::from_u128(0xb2f925b9_5a0f_4d2e_9f4d_2b1507593c10),
+                GUID::from_u128(0x536d3495_b208_4cc9_ae26_de8111275bf8),
+                true,
+                10,
+                Some(11),
+                Some(12),
+                Some(15),
+                None,
+            ),
+            22621 | 22631 => (
+                modern,
+                desktop_11,
+                false,
+                10,
+                Some(11),
+                Some(12),
+                Some(15),
+                Some(21),
+            ),
+            26100 | 26200 | 26300 => (
+                modern,
+                desktop_11,
+                false,
+                11,
+                Some(12),
+                Some(13),
+                Some(16),
+                Some(22),
+            ),
+            _ => return None,
+        };
         Some(Self {
             iid,
             desktop_iid,
             monitor_parameter,
             create,
             move_desktop,
+            remove_desktop,
             set_name,
             animated_switch,
         })
@@ -340,6 +369,53 @@ pub fn reorder(target: GUID, index: usize) -> Result<()> {
         let move_desktop: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
             transmute((*this.cast::<*const *const c_void>()).add(slot).read());
         move_desktop(this, desktop.as_raw(), clamped).ok()
+    }
+}
+
+/// Removes virtual desktop `target` via Explorer's internal service on
+/// supported Windows 11 builds, moving its windows to the adjacent fallback
+/// desktop (never removing the last remaining desktop).
+pub fn remove(target: GUID) -> Result<()> {
+    use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE};
+    let manager = Manager::open().ok_or(E_NOINTERFACE)?;
+    let slot = manager.layout.remove_desktop.ok_or(E_NOINTERFACE)?;
+    let desktops = manager.output::<IObjectArray>(7)?;
+    // SAFETY: Returned by Explorer's `GetDesktops`.
+    let count = unsafe { desktops.GetCount()? } as usize;
+    if count <= 1 {
+        return Err(E_FAIL.into());
+    }
+    let mut target_index = None;
+    let mut target_obj = None;
+    // SAFETY: Reads `IVirtualDesktop::GetId` on each version-checked desktop.
+    unsafe {
+        for i in 0..count {
+            let item = manager.existing(&desktops, i)?;
+            let raw = item.as_raw();
+            let get_id: unsafe extern "system" fn(*mut c_void, *mut GUID) -> HRESULT =
+                transmute((*raw.cast::<*const *const c_void>()).add(4).read());
+            let mut id = GUID::default();
+            get_id(raw, &mut id).ok()?;
+            if id == target {
+                target_index = Some(i);
+                target_obj = Some(item);
+                break;
+            }
+        }
+    }
+    let index = target_index.ok_or(E_FAIL)?;
+    let desktop = target_obj.ok_or(E_FAIL)?;
+    let fallback_index = if index > 0 { index - 1 } else { 1 };
+    let fallback = manager.existing(&desktops, fallback_index)?;
+    let this = manager.interface.as_raw();
+    // SAFETY: `RemoveDesktop` takes `(IVirtualDesktop* remove, IVirtualDesktop* fallback)`.
+    unsafe {
+        let remove_desktop: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> HRESULT = transmute((*this.cast::<*const *const c_void>()).add(slot).read());
+        remove_desktop(this, desktop.as_raw(), fallback.as_raw()).ok()
     }
 }
 

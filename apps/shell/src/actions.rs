@@ -94,6 +94,8 @@ pub enum Action {
         id: windows::core::GUID,
         index: usize,
     },
+    /// Deletes virtual desktop `id` (moving its windows to an adjacent desktop).
+    RemoveDesktop(windows::core::GUID),
     ScrollDestinations {
         hwnd: isize,
         workspaces: bool,
