@@ -1705,6 +1705,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "wifi_blocked",
+        [
+            "Windows did not let Norbanner see the Wi-Fi adapter. Its own settings can still use it.",
+            "Windows no dejó que Norbanner viera el adaptador Wi-Fi. Desde su propia configuración sí puedes usarlo.",
+            "Windows n'a pas laissé Norbanner voir l'adaptateur Wi-Fi. Ses propres paramètres peuvent l'utiliser.",
+            "O Windows não deixou o Norbanner ver o adaptador Wi-Fi. As configurações dele ainda podem usá-lo.",
+        ],
+    ),
+    (
         "wifi_no_adapter",
         [
             "No Wi-Fi adapter",
@@ -1945,9 +1954,9 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "weather_partly_cloudy",
         [
             "Partly cloudy",
-            "Parcialmente nublado",
-            "Partiellement nuageux",
-            "Parcialmente nublado",
+            "Algo nublado",
+            "Peu nuageux",
+            "Pouco nublado",
         ],
     ),
     (

@@ -749,6 +749,17 @@ page::before {
 .google-fonts-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .google-fonts-name small, .google-fonts-done { opacity: .6; font-size: 12px; }
 
+/* ---- The weather's city ----------------------------------------------- */
+.place-now { max-width: 260px; margin-inline-end: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; opacity: .8; }
+.place-search { display: flex; flex-direction: column; gap: 8px; padding: 4px 20px 14px; }
+.place-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.place-list button {
+  width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; font: inherit; font-size: 13px; text-align: start;
+  color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent); cursor: pointer;
+}
+.place-list button:hover, .place-list button:focus-visible { background: color-mix(in srgb, var(--m3-primary) 16%, transparent); outline: none; }
+.place-note { margin: 0; font-size: 13px; opacity: .75; }
+
 /* ---- Plugins ---------------------------------------------------------- */
 .plugins-add, .plugins-list { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px; }
 .plugins-add form { display: flex; flex-wrap: wrap; gap: 8px; }

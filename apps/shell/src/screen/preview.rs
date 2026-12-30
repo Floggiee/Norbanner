@@ -1237,6 +1237,7 @@ fn control_centre() -> Result<()> {
     state.brightness.insert(monitor, 0.35);
     state.wifi.report = Some(norbanner_shell::wifi::Report {
         adapter: true,
+        blocked: false,
         on: true,
         location: true,
         networks: vec![norbanner_shell::wifi::Network {
@@ -2031,6 +2032,204 @@ fn notification_centre() -> Result<()> {
         );
         let image = screen.surface.pixels(&gpu)?;
         std::fs::write(folder.join(format!("bar-inbox-{name}.bgra")), &image.bgra)?;
+    }
+    Ok(())
+}
+
+/// The background apps bubble, with apps and with none, and what the Wi-Fi
+/// panel says when Windows keeps the adapter or its networks back: written as
+/// `bw-*.bgra`, with where the panel is in the name.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn tray_and_wifi() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let mut config = norbanner_config::Config::default();
+    config.appearance.neon_frame = false;
+    config.appearance.anim_scale = 0.0;
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1600,
+        bottom: 900,
+    };
+    let missing = |blocked| norbanner_shell::wifi::Report {
+        adapter: true,
+        blocked,
+        on: true,
+        location: blocked,
+        networks: Vec::new(),
+    };
+    let apps: Vec<_> = norbanner_shell::tray_apps::running()
+        .into_iter()
+        .map(|app| crate::state::TrayEntry {
+            key: crate::state::image_key(&app.path),
+            path: app.path,
+            icon: app.icon.map(Arc::new),
+        })
+        .collect();
+    for name in [
+        "tray",
+        "tray-empty",
+        "wifi-blocked",
+        "wifi-location",
+        "wifi-real",
+    ] {
+        let mut state = SystemState {
+            clock: Clock::now(),
+            ..Default::default()
+        };
+        if name == "tray" {
+            state.tray.clone_from(&apps);
+        }
+        state.wifi.report = Some(if name == "wifi-real" {
+            // What this computer finds around it.
+            norbanner_shell::wifi::scan()
+        } else {
+            missing(name == "wifi-blocked")
+        });
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        let tray = name.starts_with("tray");
+        screen.tray.set(tray, 0.0, Instant::now());
+        screen.wifi.set(!tray, 0.0, Instant::now());
+        for _ in 0..6 {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let p = &screen.placements;
+        let r = if tray { p.tray.content } else { p.wifi.content };
+        let image = screen.surface.pixels(&gpu)?;
+        let at = format!("{:.0}-{:.0}-{:.0}-{:.0}", r.x, r.y, r.w, r.h);
+        std::fs::write(folder.join(format!("bw-{name}@{at}.bgra")), &image.bgra)?;
+    }
+    Ok(())
+}
+
+/// The weather card and page with short and long places, conditions and
+/// temperatures: nothing may be cut.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn weather_cards() -> Result<()> {
+    use crate::modules::dashboard::Page;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1600,
+        bottom: 900,
+    };
+    let long = "San Cristóbal de las Casas, Chiapas, México";
+    for (name, place, code, now, high, low, fahrenheit) in [
+        (
+            "short",
+            "Medellín, Antioquia, Colombia",
+            3,
+            20.0,
+            29.0,
+            17.0,
+            false,
+        ),
+        (
+            "cold",
+            "Ushuaia, Tierra del Fuego, Argentina",
+            71,
+            -12.0,
+            -10.0,
+            -18.0,
+            false,
+        ),
+        ("long", long, 2, 39.0, 41.0, 38.0, true),
+    ] {
+        for page in [Page::Dashboard, Page::Weather] {
+            let mut config = norbanner_config::Config::default();
+            config.appearance.neon_frame = false;
+            config.appearance.anim_scale = 0.0;
+            config.services.use_fahrenheit = fahrenheit;
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut state = SystemState {
+                clock: Clock::now(),
+                ..Default::default()
+            };
+            state.weather.report = Some(crate::weather::Report {
+                location: place.into(),
+                temperature: now,
+                code,
+                is_day: true,
+                feels_like: now,
+                humidity: 70,
+                wind_kmh: 9.0,
+                rain_chance: 80,
+                sunrise: "06:00".into(),
+                sunset: "18:00".into(),
+                hourly: Vec::new(),
+                forecast: vec![crate::weather::Day {
+                    year: 2026,
+                    month: 12,
+                    day: 29,
+                    code,
+                    high,
+                    low,
+                }],
+            });
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.dashboard.set(true, 0.0, Instant::now());
+            screen.dash_state.select(page, Instant::now());
+            for _ in 0..6 {
+                screen.dirty = true;
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &LauncherState::default(),
+                    &SessionState::default(),
+                    Instant::now() + Duration::from_secs(5),
+                )?;
+            }
+            let r = screen.placements.dashboard.content;
+            let image = screen.surface.pixels(&gpu)?;
+            let at = format!("{:.0}-{:.0}-{:.0}-{:.0}", r.x, r.y, r.w, r.h);
+            let what = format!("wc-{name}-{page:?}@{at}.bgra");
+            std::fs::write(folder.join(what), &image.bgra)?;
+        }
     }
     Ok(())
 }

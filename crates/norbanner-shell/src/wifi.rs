@@ -8,6 +8,8 @@
 //! Every call blocks on Windows (a scan takes a few seconds): call them off
 //! the UI thread, on a thread with COM initialized.
 
+use std::sync::atomic::{AtomicI32, Ordering};
+
 use windows::{
     Devices::{
         Radios::{Radio, RadioKind, RadioState},
@@ -16,7 +18,7 @@ use windows::{
     Networking::Connectivity::NetworkAuthenticationType,
     Security::Credentials::PasswordCredential,
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{E_ACCESSDENIED, HANDLE},
         NetworkManagement::WiFi::{
             WLAN_INTERFACE_INFO_LIST, WLAN_PROFILE_INFO_LIST, WlanCloseHandle, WlanDeleteProfile,
             WlanEnumInterfaces, WlanFreeMemory, WlanGetProfileList, WlanOpenHandle,
@@ -25,7 +27,7 @@ use windows::{
             HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
         },
     },
-    core::{GUID, HSTRING, w},
+    core::{GUID, HRESULT, HSTRING, w},
 };
 
 /// A network in range.
@@ -46,6 +48,9 @@ pub struct Network {
 pub struct Report {
     /// There is a Wi-Fi adapter.
     pub adapter: bool,
+    /// There is one, but Windows would not hand it over for a reason that is
+    /// not the location permission: its networks cannot be told.
+    pub blocked: bool,
     /// Its radio is on.
     pub on: bool,
     /// Windows lets desktop apps see the networks (it ties that to the
@@ -67,13 +72,48 @@ pub enum Outcome {
     Failed,
 }
 
-fn adapter() -> Option<WiFiAdapter> {
-    let _ = WiFiAdapter::RequestAccessAsync().ok()?.join();
-    let list = WiFiAdapter::FindAllAdaptersAsync().ok()?.join().ok()?;
-    if list.Size().ok()? == 0 {
-        return None;
+/// The first Wi-Fi adapter, if Windows gives one. An error is not the same as
+/// having none.
+fn find_adapter() -> windows::core::Result<Option<WiFiAdapter>> {
+    let _ = WiFiAdapter::RequestAccessAsync()?.join();
+    let list = WiFiAdapter::FindAllAdaptersAsync()?.join()?;
+    if list.Size()? == 0 {
+        return Ok(None);
     }
-    list.GetAt(0).ok()
+    list.GetAt(0).map(Some)
+}
+
+fn adapter() -> Option<WiFiAdapter> {
+    find_adapter().ok().flatten()
+}
+
+/// What can be said of the Wi-Fi without its adapter: `error` is why Windows
+/// did not hand it over, `present` whether its older interface, which asks
+/// for no permission, has one.
+fn without_adapter(error: Option<HRESULT>, present: bool, location: bool, on: bool) -> Report {
+    // Some computers give the adapter with location off: it is to blame only
+    // when access is what was denied.
+    let location = location || error != Some(E_ACCESSDENIED);
+    Report {
+        adapter: present,
+        blocked: present && location,
+        on: present && on,
+        location,
+        networks: Vec::new(),
+    }
+}
+
+/// Notes in the log why the adapter could not be had, once for each reason:
+/// the panel looks again every few seconds.
+fn note_missing(error: Option<HRESULT>, present: bool) {
+    static LAST: AtomicI32 = AtomicI32::new(i32::MIN);
+    let code = error.map_or(0, |e| e.0);
+    if present && LAST.swap(code, Ordering::Relaxed) != code {
+        crate::log::line(&match error {
+            Some(error) => format!("wifi: Windows did not give the adapter: {error}"),
+            None => "wifi: there is an adapter that Windows does not list for apps".into(),
+        });
+    }
 }
 
 fn wifi_radio() -> Option<Radio> {
@@ -137,12 +177,19 @@ fn is_secured(network: &WiFiAvailableNetwork) -> bool {
 /// Looks for networks (a few seconds) and reports them.
 #[must_use]
 pub fn scan() -> Report {
-    let mut report = Report {
-        location: location_allowed(),
-        ..Report::default()
+    let location = location_allowed();
+    let adapter = match find_adapter() {
+        Ok(Some(adapter)) => adapter,
+        other => {
+            let error = other.err().map(|e| e.code());
+            let present = Wlan::open().is_some_and(|wlan| !wlan.interfaces().is_empty());
+            note_missing(error, present);
+            return without_adapter(error, present, location, present && radio_on());
+        }
     };
-    let Some(adapter) = adapter() else {
-        return report;
+    let mut report = Report {
+        location,
+        ..Report::default()
     };
     report.adapter = true;
     report.on = radio_on();
@@ -365,6 +412,29 @@ fn read_string(root: HKEY, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn an_adapter_windows_keeps_back_is_not_a_missing_one() {
+        // Location is off, and access is what Windows denies.
+        let denied = without_adapter(Some(E_ACCESSDENIED), true, false, true);
+        assert!(denied.adapter && denied.on && !denied.location && !denied.blocked);
+        // Location has nothing to do with it: it is on, or the error is another.
+        let stopped = HRESULT(0x8007_0422_u32.cast_signed());
+        for (error, location) in [
+            (Some(E_ACCESSDENIED), true),
+            (Some(stopped), true),
+            (Some(stopped), false),
+            (None, false),
+        ] {
+            let other = without_adapter(error, true, location, true);
+            assert!(other.adapter && other.location && other.blocked);
+        }
+        // A computer without Wi-Fi.
+        let none = without_adapter(None, false, true, false);
+        assert!(!none.adapter && !none.on && !none.blocked);
+    }
+
     /// Scans the real adapter (read-only); run by hand with `--ignored`.
     #[test]
     #[ignore = "needs a Wi-Fi adapter"]
@@ -376,10 +446,11 @@ mod tests {
                 windows::Win32::System::Com::COINIT_MULTITHREADED,
             )
         };
-        let report = super::scan();
+        let report = scan();
         println!(
-            "adapter {} on {} location {} networks {}",
+            "adapter {} blocked {} on {} location {} networks {}",
             report.adapter,
+            report.blocked,
             report.on,
             report.location,
             report.networks.len()
