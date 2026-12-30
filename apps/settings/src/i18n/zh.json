@@ -645,5 +645,25 @@
     "settings": "设置",
     "lock": "锁定",
     "sleep": "睡眠"
-  }
+  },
+  "hotkeyCustomSuper": "轻按 Super 键",
+  "superKey": "Super 键",
+  "superKeyHint": "将重映射的组合键作为 Norbanner 专属 Super 键。在全屏游戏中稳定可靠，并可作为 Super + 按键的修饰键。",
+  "superKeyEnable": "启用自定义 Super 键",
+  "superKeyEnableHint": "将键盘的 Win 键重映射为所选组合键，由 Norbanner 处理单击、双击和 Super + 按键快捷键。",
+  "superKeyChord": "Super 键组合",
+  "superKeyChordHint": "低冲突组合键，保留 Ctrl 键用于 Ctrl + Super + 数字。",
+  "superDoubleTap": "双击 Super 键",
+  "superDoubleTapHint": "快速双击 Super 键以触发第二个操作。",
+  "superDoubleTapCommands": "打开启动器命令 (>)",
+  "superDoubleTapDashboard": "打开仪表板",
+  "superDoubleTapMs": "双击判定时间",
+  "superDoubleTapMsHint": "在执行单击操作前等待第二次按键的时间。",
+  "superNumbers": "Super + 数字",
+  "superNumbersHint": "使用 Super + 1–9 和 Ctrl + Super + 1–9 切换应用和桌面。",
+  "superNumbersMode": "Super + 数字风格",
+  "superNumbersAppsHint": "Super + 数字打开或显示栏中对应应用。Ctrl + Super + 数字切换到对应桌面。",
+  "superNumbersDesktopsHint": "Super + 数字立即切换到对应桌面（若为下一个则新建）。Ctrl + Super + 数字打开或显示对应应用。",
+  "shortcutsHintSuper": "点击命令并按下组合键，或点击 Super + 后轻按任意键。按退格键清除。",
+  "shortcutSuperHint": "使用自定义 Super 键作为此快捷键的前缀"
 }

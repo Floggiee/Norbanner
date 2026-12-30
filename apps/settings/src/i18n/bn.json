@@ -645,5 +645,25 @@
     "settings": "সেটিংস",
     "lock": "লক",
     "sleep": "স্লিপ"
-  }
+  },
+  "hotkeyCustomSuper": "Super কী ট্যাপ করুন",
+  "superKey": "Super কী",
+  "superKeyHint": "রিম্যাপ করা কম্বিনেশনকে Norbanner-এর নিজস্ব Super কী হিসেবে ব্যবহার করুন। ফুলস্ক্রিন গেমে নির্ভরযোগ্য এবং Super + কী শর্টকাটের মডিফায়ার হিসেবে কাজ করে।",
+  "superKeyEnable": "কাস্টম Super কী চালু করুন",
+  "superKeyEnableHint": "কীবোর্ডের Win কী-কে নির্বাচিত কম্বিনেশনে রিম্যাপ করুন যাতে Norbanner ট্যাপ, ডাবল-ট্যাপ ও Super + কী পরিচালনা করতে পারে।",
+  "superKeyChord": "Super কী কম্বিনেশন",
+  "superKeyChordHint": "কম সংঘাতপূর্ণ কম্বিনেশন যা Ctrl + Super + সংখ্যার জন্য Ctrl মুক্ত রাখে।",
+  "superDoubleTap": "Super ডাবল-ট্যাপ",
+  "superDoubleTapHint": "দ্বিতীয় কাজ চালানোর জন্য দ্রুত দুইবার Super কী ট্যাপ করুন।",
+  "superDoubleTapCommands": "লঞ্চার কমান্ড খুলুন (>)",
+  "superDoubleTapDashboard": "ড্যাশবোর্ড খুলুন",
+  "superDoubleTapMs": "ডাবল-ট্যাপ সময়সীমা",
+  "superDoubleTapMsHint": "সিঙ্গেল-ট্যাপ কাজ চালানোর আগে দ্বিতীয় ট্যাপের জন্য অপেক্ষার সময়।",
+  "superNumbers": "Super + সংখ্যা",
+  "superNumbersHint": "অ্যাপ ও ডেস্কটপ বদলাতে Super + 1–9 এবং Ctrl + Super + 1–9 ব্যবহার করুন।",
+  "superNumbersMode": "Super + সংখ্যা ধরন",
+  "superNumbersAppsHint": "Super + সংখ্যা বারের সেই অ্যাপ খোলে বা দেখায়। Ctrl + Super + সংখ্যা সেই ডেস্কটপে যায়।",
+  "superNumbersDesktopsHint": "Super + সংখ্যা সঙ্গে সঙ্গে সেই ডেস্কটপে যায় এবং পরবর্তী হলে তৈরি করে। Ctrl + Super + সংখ্যা সেই অ্যাপ খোলে।",
+  "shortcutsHintSuper": "কমান্ডে ক্লিক করে কী চাপুন, অথবা Super + ক্লিক করে যেকোনো কী ট্যাপ করুন। Backspace দিয়ে মুছুন।",
+  "shortcutSuperHint": "এই শর্টকাটের প্রিফিক্স হিসেবে আপনার কাস্টম Super কী ব্যবহার করুন"
 }

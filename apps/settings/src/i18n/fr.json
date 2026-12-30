@@ -645,5 +645,25 @@
     "settings": "Réglages",
     "lock": "Verrouiller",
     "sleep": "Veille"
-  }
+  },
+  "hotkeyCustomSuper": "Appuyer sur la touche Super",
+  "superKey": "Touche Super",
+  "superKeyHint": "Utilisez une combinaison remappée comme touche Super de Norbanner. Fiable dans les jeux plein écran et utilisable comme modificateur pour les raccourcis Super + touche.",
+  "superKeyEnable": "Activer la touche Super personnalisée",
+  "superKeyEnableHint": "Remappez la touche Win de votre clavier sur la combinaison choisie pour gérer appui simple, double appui et Super + touche.",
+  "superKeyChord": "Combinaison de la touche Super",
+  "superKeyChordHint": "Combinaisons peu conflictuelles qui laissent Ctrl libre pour Ctrl + Super + chiffre.",
+  "superDoubleTap": "Double appui sur Super",
+  "superDoubleTapHint": "Appuyez rapidement deux fois sur la touche Super pour déclencher une seconde action.",
+  "superDoubleTapCommands": "Ouvrir les commandes du lanceur (>)",
+  "superDoubleTapDashboard": "Ouvrir le tableau de bord",
+  "superDoubleTapMs": "Délai du double appui",
+  "superDoubleTapMsHint": "Temps d’attente pour un second appui avant d’exécuter l’action simple.",
+  "superNumbers": "Super + chiffre",
+  "superNumbersHint": "Utilisez Super + 1–9 et Ctrl + Super + 1–9 pour changer d’application ou de bureau.",
+  "superNumbersMode": "Style de Super + chiffre",
+  "superNumbersAppsHint": "Super + chiffre ouvre ou affiche cette application de la barre. Ctrl + Super + chiffre va sur ce bureau.",
+  "superNumbersDesktopsHint": "Super + chiffre va immédiatement sur ce bureau et le crée s’il suit. Ctrl + Super + chiffre ouvre ou affiche cette application.",
+  "shortcutsHintSuper": "Cliquez sur une commande et appuyez sur les touches, ou cliquez sur Super + puis sur une touche. Retour arrière supprime.",
+  "shortcutSuperHint": "Utiliser votre touche Super personnalisée comme préfixe"
 }

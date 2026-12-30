@@ -645,5 +645,25 @@
     "settings": "Ajustes",
     "lock": "Bloquear",
     "sleep": "Suspender"
-  }
+  },
+  "hotkeyCustomSuper": "Pulsar la tecla Super",
+  "superKey": "Tecla Super",
+  "superKeyHint": "Usa una combinación remapeada como tecla Super propia de Norbanner. Fiable en juegos a pantalla completa y sirve como modificador para atajos Super + tecla.",
+  "superKeyEnable": "Activar tecla Super personalizada",
+  "superKeyEnableHint": "Remapea la tecla Win de tu teclado a la combinación elegida para que Norbanner gestione toque, doble toque y atajos Super + tecla.",
+  "superKeyChord": "Combinación de la tecla Super",
+  "superKeyChordHint": "Combinaciones con poca interferencia que dejan Ctrl libre para Ctrl + Super + número.",
+  "superDoubleTap": "Doble toque de Super",
+  "superDoubleTapHint": "Pulsa rápidamente dos veces la tecla Super para ejecutar una segunda acción.",
+  "superDoubleTapCommands": "Abrir comandos del lanzador (>)",
+  "superDoubleTapDashboard": "Abrir panel",
+  "superDoubleTapMs": "Margen de doble toque",
+  "superDoubleTapMsHint": "Tiempo de espera para un segundo toque antes de ejecutar la acción de un solo toque.",
+  "superNumbers": "Super + número",
+  "superNumbersHint": "Usa Super + 1–9 y Ctrl + Super + 1–9 para cambiar entre aplicaciones y escritorios.",
+  "superNumbersMode": "Estilo de Super + número",
+  "superNumbersAppsHint": "Super + número abre o muestra esa aplicación de la barra. Ctrl + Super + número va a ese escritorio.",
+  "superNumbersDesktopsHint": "Super + número va a ese escritorio al instante y lo crea si es el siguiente. Ctrl + Super + número abre o muestra esa aplicación de la barra.",
+  "shortcutsHintSuper": "Haz clic en un comando y pulsa las teclas, o pulsa Super + y cualquier tecla. Retroceso lo elimina.",
+  "shortcutSuperHint": "Usar tu tecla Super personalizada como prefijo para este atajo"
 }

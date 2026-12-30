@@ -223,10 +223,17 @@ export interface Config {
     highlightCommands?: boolean;
     /** Apps pinned to the launcher's home screen, in display order. */
     pins?: string[];
-    /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
+    /** Keys that run a command (`wallpaper` → `ctrl+shift+w` or `super+d`). */
     shortcuts?: Record<string, string>;
     /** What Win+1 … Win+9 do; Ctrl+Win+number does the other. */
     winNumbers?: "apps" | "desktops";
+    /** Opt-in custom Super key chord (e.g. `alt+space`, `f13`). */
+    superKeyEnabled?: boolean;
+    superKey?: string;
+    superDoubleTap?: "none" | "commands" | "dashboard";
+    superDoubleTapMs?: number;
+    superNumbersEnabled?: boolean;
+    superNumbers?: "apps" | "desktops";
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };

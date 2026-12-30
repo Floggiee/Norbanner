@@ -831,11 +831,23 @@ section!(
         greeting: String = String::new(),
         max_shown: u32 = 7,
         action_prefix: String = ">".into(),
-        /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
+        /// `super` (tap the Windows key), `custom_super` (tap the Norbanner Super key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
+        /// Whether a custom chord acts as Norbanner's own Super key.
+        super_key_enabled: bool = false,
+        /// The chord emitted by the remapped Super key (e.g. `alt+space`, `f13`).
+        super_key: String = "alt+space".into(),
+        /// What quickly double-tapping the Super key does: `none`, `commands` (`>`), or `dashboard`.
+        super_double_tap: String = "none".into(),
+        /// Maximum time between two Super taps to trigger the double-tap action, in ms.
+        super_double_tap_ms: u32 = 250,
+        /// Whether Super+1…9 and Ctrl+Super+1…9 switch apps/desktops.
+        super_numbers_enabled: bool = false,
+        /// What Super+1 … Super+9 do: `apps` (Standard) or `desktops` (Linux style).
+        super_numbers: String = "apps".into(),
         /// Shortcuts that run a launcher command from anywhere: the
         /// command's id (`wallpaper`, `neon`…) and its keys
-        /// (`ctrl+shift+w`).
+        /// (`ctrl+shift+w` or `super+d`).
         shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// What Win+1 … Win+9 do: `apps` (that app of the bar) or
         /// `desktops` (go to that desktop). Ctrl+Win+number does the other.
@@ -1899,6 +1911,17 @@ impl Config {
         }
         if self.launcher.win_numbers != "desktops" {
             self.launcher.win_numbers = "apps".into();
+        }
+        self.launcher.super_key = self.launcher.super_key.trim().to_ascii_lowercase();
+        if self.launcher.super_key.is_empty() {
+            self.launcher.super_key = "alt+space".into();
+        }
+        if !matches!(self.launcher.super_double_tap.as_str(), "commands" | "dashboard") {
+            self.launcher.super_double_tap = "none".into();
+        }
+        self.launcher.super_double_tap_ms = self.launcher.super_double_tap_ms.clamp(100, 600);
+        if self.launcher.super_numbers != "desktops" {
+            self.launcher.super_numbers = "apps".into();
         }
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)

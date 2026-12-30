@@ -645,5 +645,25 @@
     "settings": "सेटिंग्स",
     "lock": "लॉक करें",
     "sleep": "स्लीप"
-  }
+  },
+  "hotkeyCustomSuper": "Super कुंजी टैप करें",
+  "superKey": "Super कुंजी",
+  "superKeyHint": "रीमैप किए गए कॉर्ड को Norbanner की अपनी Super कुंजी के रूप में उपयोग करें। फ़ुलस्क्रीन गेम में विश्वसनीय और Super + कुंजी शॉर्टकट के लिए मॉडिफ़ायर के रूप में काम करता है।",
+  "superKeyEnable": "कस्टम Super कुंजी सक्षम करें",
+  "superKeyEnableHint": "अपने कीबोर्ड की Win कुंजी को चुने गए कॉर्ड पर रीमैप करें ताकि Norbanner टैप, डबल-टैप और Super + कुंजी संभाल सके।",
+  "superKeyChord": "Super कुंजी कॉर्ड",
+  "superKeyChordHint": "कम टकराव वाले कॉर्ड जो Ctrl + Super + नंबर के लिए Ctrl को मुक्त रखते हैं।",
+  "superDoubleTap": "Super डबल-टैप",
+  "superDoubleTapHint": "दूसरी क्रिया चलाने के लिए Super कुंजी को जल्दी दो बार टैप करें।",
+  "superDoubleTapCommands": "लॉन्चर कमांड खोलें (>)",
+  "superDoubleTapDashboard": "डैशबोर्ड खोलें",
+  "superDoubleTapMs": "डबल-टैप समय सीमा",
+  "superDoubleTapMsHint": "सिंगल-टैप क्रिया चलाने से पहले दूसरे टैप की प्रतीक्षा अवधि।",
+  "superNumbers": "Super + नंबर",
+  "superNumbersHint": "ऐप्स और डेस्कटॉप बदलने के लिए Super + 1–9 और Ctrl + Super + 1–9 उपयोग करें।",
+  "superNumbersMode": "Super + नंबर शैली",
+  "superNumbersAppsHint": "Super + नंबर बार का वह ऐप खोलता या दिखाता है। Ctrl + Super + नंबर उस डेस्कटॉप पर जाता है।",
+  "superNumbersDesktopsHint": "Super + नंबर तुरंत उस डेस्कटॉप पर जाता है और अगला होने पर उसे जोड़ता है। Ctrl + Super + नंबर वह ऐप खोलता है।",
+  "shortcutsHintSuper": "कमांड पर क्लिक करें और कुंजियाँ दबाएँ, या Super + क्लिक करके कोई भी कुंजी दबाएँ। Backspace इसे हटाता है।",
+  "shortcutSuperHint": "इस शॉर्टकट के उपसर्ग के रूप में अपनी कस्टम Super कुंजी उपयोग करें"
 }

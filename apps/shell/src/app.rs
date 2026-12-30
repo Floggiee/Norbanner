@@ -163,6 +163,8 @@ const TIMER_BAR: usize = 70;
 const BAR_LEFT: Duration = Duration::from_millis(350);
 /// The visualizer's eye is about to blink.
 pub(crate) const TIMER_BLINK: usize = 45;
+/// Grace window waiting for a second tap of the custom Super key.
+const TIMER_SUPER_TAP: usize = 46;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -1461,6 +1463,8 @@ pub struct App {
     last_app: isize,
     /// When the launcher took the place of Start (see `START_GRACE`).
     start_replaced: Option<Instant>,
+    /// A single custom Super tap is waiting for a possible second tap.
+    super_tap_pending: bool,
     /// The keyboard language just asked for, and the window it was asked of.
     language_asked: Option<(norbanner_shell::keyboard::Context, isize)>,
     /// When each app and window was first seen, so the bar keeps them in
@@ -1690,6 +1694,7 @@ impl App {
             start_checks: 0,
             last_app: 0,
             start_replaced: None,
+            super_tap_pending: false,
             language_asked: None,
             first_seen: std::collections::HashMap::new(),
             window_seen: std::collections::HashMap::new(),
@@ -3073,9 +3078,17 @@ impl App {
         } else if was_off {
             start_menu::give_back();
         }
-        let taken = self
-            .hooks
-            .configure(&launcher.hotkey, &self.config.session.hotkey, &keys);
+        let taken = self.hooks.configure(
+            &launcher.hotkey,
+            &self.config.session.hotkey,
+            &keys,
+            hotkeys::CustomSuper {
+                enabled: launcher.super_key_enabled,
+                chord: &launcher.super_key,
+                numbers_enabled: launcher.super_numbers_enabled,
+                number_desktops: launcher.super_numbers == "desktops",
+            },
+        );
         // Once for each: saving other settings must not repeat it.
         if !taken.is_empty() && taken != self.shortcuts_taken {
             self.tell(
@@ -5273,6 +5286,51 @@ impl App {
         }
     }
 
+    fn custom_super_opens_launcher(&self) -> bool {
+        let l = &self.config.launcher;
+        l.super_key_enabled
+            && (l.hotkey == "custom_super"
+                || l.hotkey.trim().eq_ignore_ascii_case(l.super_key.trim()))
+    }
+
+    fn handle_custom_super_tap(&mut self) {
+        let action = self.config.launcher.super_double_tap.as_str();
+        if action == "none" {
+            if self.custom_super_opens_launcher() {
+                self.toggle_launcher();
+            }
+            return;
+        }
+        if self.super_tap_pending {
+            self.super_tap_pending = false;
+            // SAFETY: Stops the pending single-tap timer on our own window.
+            unsafe {
+                let _ = KillTimer(Some(self.control), TIMER_SUPER_TAP);
+            }
+            match action {
+                "commands" => {
+                    let prefix = self.config.launcher.action_prefix.clone();
+                    if self.screens.iter().any(|s| s.launcher.wanted)
+                        && self.launcher.query == prefix
+                    {
+                        self.toggle_launcher();
+                    } else {
+                        self.open_launcher_at("");
+                    }
+                }
+                "dashboard" => self.toggle_dashboard(),
+                _ => {}
+            }
+        } else {
+            self.super_tap_pending = true;
+            let grace = self.config.launcher.super_double_tap_ms.clamp(100, 600);
+            // SAFETY: One-shot timer on our own window.
+            unsafe {
+                SetTimer(Some(self.control), TIMER_SUPER_TAP, grace, None);
+            }
+        }
+    }
+
     /// Share a recent scan between the control centre and the Wi-Fi drawer.
     fn refresh_wifi_if_stale(&mut self, max_age: Duration) {
         if !self.state.wifi.scanning
@@ -6996,6 +7054,9 @@ impl App {
             // not reach the UI behind it. Enter and Escape are handled by
             // `key`, and pointer events land on the modal's own hits.
             Event::SuperTap
+            | Event::CustomSuperTap
+            | Event::CustomSuperKey(_)
+            | Event::CustomSuperCommand(_)
             | Event::Hotkey(_)
             | Event::Workspace(_)
             | Event::AppKey { .. }
@@ -7707,12 +7768,42 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
                 }
-                // They are what the Windows key opens: not while it goes to
-                // desktops.
-                self.show_app_numbers(hotkeys::win_held() && !hotkeys::number_desktops());
+                // They are what the Windows / custom Super key opens: not while
+                // it goes to desktops.
+                let win = hotkeys::win_held() && !hotkeys::number_desktops();
+                let custom = hotkeys::custom_super_held()
+                    && hotkeys::super_numbers_enabled()
+                    && !hotkeys::super_number_desktops();
+                self.show_app_numbers(win || custom);
+            }
+            Event::Timer(TIMER_SUPER_TAP) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_SUPER_TAP);
+                }
+                if std::mem::take(&mut self.super_tap_pending)
+                    && self.custom_super_opens_launcher()
+                {
+                    self.toggle_launcher();
+                }
             }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
+            Event::CustomSuperTap => self.handle_custom_super_tap(),
+            Event::CustomSuperCommand(place) => self.run_shortcut(place),
+            Event::CustomSuperKey(down) => {
+                // SAFETY: One-shot timer on our own window.
+                unsafe {
+                    if down && hotkeys::super_numbers_enabled() {
+                        SetTimer(Some(self.control), TIMER_NUMBERS, 350, None);
+                    } else {
+                        let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
+                    }
+                }
+                if !down {
+                    self.show_app_numbers(false);
+                }
+            }
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
             Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);

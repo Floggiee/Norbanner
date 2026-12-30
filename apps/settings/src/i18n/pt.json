@@ -645,5 +645,25 @@
     "settings": "Configurações",
     "lock": "Bloquear",
     "sleep": "Suspender"
-  }
+  },
+  "hotkeyCustomSuper": "Tocar na tecla Super",
+  "superKey": "Tecla Super",
+  "superKeyHint": "Use um atalho remapeado como tecla Super própria do Norbanner. Confiável em jogos em tela cheia e funciona como modificador para Super + tecla.",
+  "superKeyEnable": "Ativar tecla Super personalizada",
+  "superKeyEnableHint": "Remapeie a tecla Win do teclado para o atalho escolhido para o Norbanner gerenciar toque, toque duplo e Super + tecla.",
+  "superKeyChord": "Combinação da tecla Super",
+  "superKeyChordHint": "Combinações com baixa interferência que mantêm Ctrl livre para Ctrl + Super + número.",
+  "superDoubleTap": "Toque duplo em Super",
+  "superDoubleTapHint": "Toque duas vezes rapidamente na tecla Super para executar uma segunda ação.",
+  "superDoubleTapCommands": "Abrir comandos do lançador (>)",
+  "superDoubleTapDashboard": "Abrir painel",
+  "superDoubleTapMs": "Intervalo do toque duplo",
+  "superDoubleTapMsHint": "Tempo de espera por um segundo toque antes de executar a ação de toque único.",
+  "superNumbers": "Super + número",
+  "superNumbersHint": "Use Super + 1–9 e Ctrl + Super + 1–9 para alternar entre aplicativos e áreas de trabalho.",
+  "superNumbersMode": "Estilo de Super + número",
+  "superNumbersAppsHint": "Super + número abre ou mostra esse aplicativo da barra. Ctrl + Super + número vai para essa área de trabalho.",
+  "superNumbersDesktopsHint": "Super + número vai para essa área de trabalho na hora e a cria se for a próxima. Ctrl + Super + número abre ou mostra esse aplicativo.",
+  "shortcutsHintSuper": "Clique em um comando e pressione as teclas, ou clique em Super + e toque em qualquer tecla. Backspace remove.",
+  "shortcutSuperHint": "Usar sua tecla Super personalizada como prefixo deste atalho"
 }

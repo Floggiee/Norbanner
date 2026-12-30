@@ -276,6 +276,16 @@ const withCurrent = (options: readonly string[], current: string) =>
   options.includes(current) ? options : [current, ...options];
 
 const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
+const SUPER_CHORDS = [
+  "alt+space",
+  "alt+shift+space",
+  "f13",
+  "f24",
+  "alt+f13",
+  "alt+f24",
+  "alt+shift+f13",
+  "alt+shift+f24",
+] as const;
 
 export function App() {
   const [config, setConfigState] = useState<Config | null>(null);
@@ -558,7 +568,10 @@ export function App() {
   const entryNames = t.entryNames as Record<string, string>;
   const statusNames = t.statusNames as Record<string, string>;
   const hotkeyLabel = (value: string) =>
-    value === "super" ? t.hotkeySuper : value === "none" ? t.hotkeyNone : showShortcut(value);
+    value === "super" ? t.hotkeySuper
+    : value === "custom_super" ? t.hotkeyCustomSuper
+    : value === "none" ? t.hotkeyNone
+    : showShortcut(value);
 
   // Everything the search can jump to. Keywords carry both English and
   // Spanish names so a query still finds the setting in either language.
@@ -733,6 +746,9 @@ export function App() {
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
     { section: "shortcuts", label: t.session, target: "shortcut-main", keywords: "hotkey shortcut atajo sesion session" },
     { section: "shortcuts", label: t.winNumbers, target: "shortcut-main", keywords: "linux win windows number numero 1 2 3 4 desktop escritorio workspace app ventana atajo shortcut" },
+    { section: "shortcuts", label: t.superKey, hint: t.superKeyHint, target: "shortcut-super", keywords: "super key chord alt space f13 f24 double tap grace period number workspace app tecla super" },
+    { section: "shortcuts", label: t.superDoubleTap, hint: t.superDoubleTapHint, target: "shortcut-super", keywords: "double tap super dashboard commands launcher doble toque" },
+    { section: "shortcuts", label: t.superNumbers, target: "shortcut-super", keywords: "super number linux desktop workspace app 1 2 3 4" },
     ...Object.entries(t.commandNames as Record<string, string>).map(([id, label]) => ({
       section: "shortcuts" as Section, label, target: "shortcut-commands", keywords: `shortcut hotkey command atajo tecla comando ${id}`,
     })),
@@ -1844,7 +1860,12 @@ export function App() {
       <Card id="shortcut-main" title={t.navShortcuts}>
         <Row label={t.launcher}>
           <Select label={t.launcher} value={config.launcher.hotkey}
-            options={withCurrent(HOTKEYS, config.launcher.hotkey).map((value) => ({ value, label: hotkeyLabel(value) }))}
+            options={withCurrent(
+              config.launcher.superKeyEnabled || config.launcher.hotkey === "custom_super"
+                ? ["custom_super", ...HOTKEYS]
+                : HOTKEYS,
+              config.launcher.hotkey,
+            ).map((value) => ({ value, label: hotkeyLabel(value) }))}
             onChange={(hotkey) => change({ launcher: { hotkey } })} />
         </Row>
         <Row label={t.session}>
@@ -1857,6 +1878,50 @@ export function App() {
             options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
             onChange={(winNumbers) => change({ launcher: { winNumbers } })} />
         </Row>
+      </Card>
+      <Card id="shortcut-super" title={t.superKey} hint={t.superKeyHint}>
+        <Row label={t.superKeyEnable} hint={t.superKeyEnableHint}>
+          <Toggle label={t.superKeyEnable} checked={!!config.launcher.superKeyEnabled}
+            onChange={(superKeyEnabled) => change({ launcher: { superKeyEnabled } })} />
+        </Row>
+        {config.launcher.superKeyEnabled ? <>
+          <Row label={t.superKeyChord} hint={t.superKeyChordHint}>
+            <Select label={t.superKeyChord} value={config.launcher.superKey ?? "alt+space"}
+              options={withCurrent(SUPER_CHORDS, config.launcher.superKey ?? "alt+space").map((value) => ({
+                value, label: showShortcut(value),
+              }))}
+              onChange={(superKey) => change({ launcher: { superKey } })} />
+          </Row>
+          <Row label={t.superDoubleTap} hint={t.superDoubleTapHint}>
+            <Select label={t.superDoubleTap} value={config.launcher.superDoubleTap ?? "none"}
+              options={[
+                { value: "none", label: t.hotkeyNone },
+                { value: "commands", label: t.superDoubleTapCommands },
+                { value: "dashboard", label: t.superDoubleTapDashboard },
+              ]}
+              onChange={(superDoubleTap) => change({ launcher: { superDoubleTap: superDoubleTap as "none" | "commands" | "dashboard" } })} />
+          </Row>
+          {(config.launcher.superDoubleTap ?? "none") !== "none" ? (
+            <Row label={t.superDoubleTapMs} hint={t.superDoubleTapMsHint}>
+              <Stepper label={t.superDoubleTapMs} min={100} max={600} step={25}
+                value={config.launcher.superDoubleTapMs ?? 250}
+                format={(v) => `${v} ms`}
+                onChange={(superDoubleTapMs) => change({ launcher: { superDoubleTapMs } })} />
+            </Row>
+          ) : null}
+          <Row label={t.superNumbers} hint={t.superNumbersHint}>
+            <Toggle label={t.superNumbers} checked={!!config.launcher.superNumbersEnabled}
+              onChange={(superNumbersEnabled) => change({ launcher: { superNumbersEnabled } })} />
+          </Row>
+          {config.launcher.superNumbersEnabled ? (
+            <Row label={t.superNumbersMode}
+              hint={config.launcher.superNumbers === "desktops" ? t.superNumbersDesktopsHint : t.superNumbersAppsHint}>
+              <Segmented<"apps" | "desktops"> label={t.superNumbersMode} value={config.launcher.superNumbers ?? "apps"}
+                options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
+                onChange={(superNumbers) => change({ launcher: { superNumbers } })} />
+            </Row>
+          ) : null}
+        </> : null}
       </Card>
       <CommandShortcuts t={t} config={config} change={change} />
     </>,

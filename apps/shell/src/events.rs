@@ -61,6 +61,12 @@ pub enum Event {
     Timer(usize),
     /// The Windows key was tapped on its own.
     SuperTap,
+    /// The custom Norbanner Super chord was tapped on its own.
+    CustomSuperTap,
+    /// The custom Norbanner Super chord went down or up.
+    CustomSuperKey(bool),
+    /// A `super+<key>` command shortcut fired while the custom Super chord was held.
+    CustomSuperCommand(usize),
     /// Win+digit, if the settings say so: go to this desktop (0-based) while
     /// the Windows key is still held.
     Hop(usize),

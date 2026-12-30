@@ -33,8 +33,8 @@
 use std::{
     env,
     sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
+        OnceLock, RwLock,
+        atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering},
     },
     thread,
     time::Duration,
@@ -48,9 +48,10 @@ use windows::Win32::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
             MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_A,
-            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_N,
-            VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
-            VK_VOLUME_MUTE, VK_VOLUME_UP,
+            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT,
+            VK_LWIN, VK_MENU, VK_N, VK_NUMLOCK, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
+            VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE,
+            VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -107,10 +108,105 @@ static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 /// with the Win key still held). 0 = none.
 static PENDING_WORKSPACE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// The digit key whose release must be swallowed too.
-static SWALLOWED: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+static SWALLOWED: AtomicU16 = AtomicU16::new(0);
+
+/// Custom Norbanner Super key state (opt-in chord such as `alt+space` or `f13`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SuperCommand {
+    place: usize,
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CustomSuper<'a> {
+    pub enabled: bool,
+    pub chord: &'a str,
+    pub numbers_enabled: bool,
+    pub number_desktops: bool,
+}
+
+static CUSTOM_SUPER_ENABLED: AtomicBool = AtomicBool::new(false);
+static CUSTOM_SUPER_VK: AtomicU16 = AtomicU16::new(0);
+/// Bitmask of modifiers that are part of the custom Super chord: 1=ctrl, 2=alt, 4=shift.
+static CUSTOM_SUPER_MODS: AtomicU8 = AtomicU8::new(0);
+static CUSTOM_SUPER_NUMBERS: AtomicBool = AtomicBool::new(false);
+static CUSTOM_SUPER_NUMBER_DESKTOPS: AtomicBool = AtomicBool::new(false);
+static CUSTOM_SUPER_HELD: AtomicBool = AtomicBool::new(false);
+static CUSTOM_SUPER_USED: AtomicBool = AtomicBool::new(false);
+static CUSTOM_SUPER_SWALLOWED: AtomicU16 = AtomicU16::new(0);
+static CUSTOM_SUPER_COMMANDS: OnceLock<RwLock<Vec<SuperCommand>>> = OnceLock::new();
+
+fn super_commands() -> &'static RwLock<Vec<SuperCommand>> {
+    CUSTOM_SUPER_COMMANDS.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+pub fn custom_super_held() -> bool {
+    CUSTOM_SUPER_HELD.load(Ordering::Relaxed)
+}
+
+pub fn super_numbers_enabled() -> bool {
+    CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed) && CUSTOM_SUPER_NUMBERS.load(Ordering::Relaxed)
+}
+
+pub fn super_number_desktops() -> bool {
+    CUSTOM_SUPER_NUMBER_DESKTOPS.load(Ordering::Relaxed)
+}
+
+fn modifier_bits(modifiers: HOT_KEY_MODIFIERS) -> u8 {
+    let mut bits = 0u8;
+    if modifiers.0 & MOD_CONTROL.0 != 0 {
+        bits |= 1;
+    }
+    if modifiers.0 & MOD_ALT.0 != 0 {
+        bits |= 2;
+    }
+    if modifiers.0 & MOD_SHIFT.0 != 0 {
+        bits |= 4;
+    }
+    bits
+}
+
+fn is_modifier_vk(vk: VIRTUAL_KEY) -> bool {
+    matches!(
+        vk,
+        VK_CONTROL
+            | VK_LCONTROL
+            | VK_RCONTROL
+            | VK_MENU
+            | VK_LMENU
+            | VK_RMENU
+            | VK_SHIFT
+            | VK_LSHIFT
+            | VK_RSHIFT
+            | VK_LWIN
+            | VK_RWIN
+    )
+}
+
+fn super_mods_match(
+    super_mods: u8,
+    cmd_ctrl: bool,
+    cmd_alt: bool,
+    cmd_shift: bool,
+    held_ctrl: bool,
+    held_alt: bool,
+    held_shift: bool,
+) -> bool {
+    let ctrl_ok = (super_mods & 1 != 0) || (held_ctrl == cmd_ctrl);
+    let alt_ok = (super_mods & 2 != 0) || (held_alt == cmd_alt);
+    let shift_ok = (super_mods & 4 != 0) || (held_shift == cmd_shift);
+    ctrl_ok && alt_ok && shift_ok
+}
 
 pub const HOTKEY_LAUNCHER: i32 = 1;
 pub const HOTKEY_SESSION: i32 = 2;
+pub const HOTKEY_SUPER: i32 = 3;
+const HOTKEY_SUPER_CTRL: i32 = 4;
+const HOTKEY_SUPER_SHIFT: i32 = 5;
+const HOTKEY_SUPER_CTRL_SHIFT: i32 = 6;
 /// Shortcuts of launcher commands have ids from here on, in the order they
 /// were given to [`Hooks::configure`].
 pub const HOTKEY_COMMANDS: i32 = 100;
@@ -495,6 +591,110 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
             }
             return (LRESULT(1), true);
         }
+        // Custom Norbanner Super key: RegisterHotKey catches the trigger key
+        // on down (granting foreground rights and swallowing it from games),
+        // while this hook tracks hold chords (`super+<key>`, `super+1..9`)
+        // and emits tap on release.
+        if !injected && CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed) {
+            let super_vk = CUSTOM_SUPER_VK.load(Ordering::Relaxed);
+            let super_mods = CUSTOM_SUPER_MODS.load(Ordering::Relaxed);
+            if CUSTOM_SUPER_HELD.load(Ordering::Relaxed)
+                && down
+                && vk.0 != super_vk
+                && !held(VIRTUAL_KEY(super_vk))
+            {
+                CUSTOM_SUPER_HELD.store(false, Ordering::Relaxed);
+                CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
+                CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
+                events::push(Event::CustomSuperKey(false));
+            }
+            if up && vk.0 != 0 && CUSTOM_SUPER_SWALLOWED.load(Ordering::Relaxed) == vk.0 {
+                CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
+                return (LRESULT(1), true);
+            }
+            if down && vk.0 == super_vk {
+                let mods_down = (super_mods & 1 == 0 || held(VK_CONTROL))
+                    && (super_mods & 2 == 0 || held(VK_MENU))
+                    && (super_mods & 4 == 0 || held(VK_SHIFT))
+                    && !win_down;
+                if mods_down {
+                    if !CUSTOM_SUPER_HELD.swap(true, Ordering::Relaxed) {
+                        CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
+                        events::push(Event::CustomSuperKey(true));
+                        // Pass the first down to RegisterHotKey so Windows
+                        // swallows it from the foreground app and grants
+                        // Norbanner foreground permission.
+                        // SAFETY: Passes the event on unchanged.
+                        return (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false);
+                    }
+                    // Swallow key-repeat while held.
+                    return (LRESULT(1), true);
+                }
+            } else if up
+                && vk.0 == super_vk
+                && CUSTOM_SUPER_HELD.swap(false, Ordering::Relaxed)
+            {
+                events::push(Event::CustomSuperKey(false));
+                if !CUSTOM_SUPER_USED.swap(false, Ordering::Relaxed)
+                    && !NUMBERS_SHOWN.load(Ordering::Relaxed)
+                {
+                    events::push(Event::CustomSuperTap);
+                }
+                return (LRESULT(1), true);
+            } else if CUSTOM_SUPER_HELD.load(Ordering::Relaxed) && down && !is_modifier_vk(vk) {
+                if CUSTOM_SUPER_SWALLOWED.load(Ordering::Relaxed) == vk.0 {
+                    return (LRESULT(1), true);
+                }
+                let (h_ctrl, h_alt, h_shift) =
+                    (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT));
+                let matched_cmd = super_commands()
+                    .read()
+                    .ok()
+                    .and_then(|cmds| {
+                        cmds.iter()
+                            .find(|c| {
+                                c.vk == vk.0
+                                    && super_mods_match(
+                                        super_mods, c.ctrl, c.alt, c.shift, h_ctrl, h_alt,
+                                        h_shift,
+                                    )
+                            })
+                            .map(|c| c.place)
+                    });
+                if let Some(place) = matched_cmd {
+                    CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
+                    CUSTOM_SUPER_SWALLOWED.store(vk.0, Ordering::Relaxed);
+                    events::push(Event::CustomSuperCommand(place));
+                    return (LRESULT(1), true);
+                }
+                if (0x31..=0x39).contains(&vk.0)
+                    && CUSTOM_SUPER_NUMBERS.load(Ordering::Relaxed)
+                {
+                    let extra_alt = (super_mods & 2 == 0) && h_alt;
+                    if !extra_alt {
+                        let ctrl = (super_mods & 1 == 0) && h_ctrl;
+                        let shift = (super_mods & 4 == 0) && h_shift;
+                        CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
+                        CUSTOM_SUPER_SWALLOWED.store(vk.0, Ordering::Relaxed);
+                        let number = usize::from(vk.0 - 0x30);
+                        let linux = CUSTOM_SUPER_NUMBER_DESKTOPS.load(Ordering::Relaxed);
+                        let desktop = to_desktop(linux, ctrl, shift);
+                        if desktop && linux {
+                            events::push(Event::Hop(number - 1));
+                        } else if desktop {
+                            events::push(Event::Workspace(number - 1));
+                        } else {
+                            events::push(Event::AppKey {
+                                index: number - 1,
+                                new: shift,
+                            });
+                        }
+                        return (LRESULT(1), true);
+                    }
+                }
+                CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
+            }
+        }
         // The hidden taskbar and overlay must never consume a modified
         // Space. Route our own focused windows before their local key handlers.
         let mut plain_action = false;
@@ -659,6 +859,34 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
     (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false)
 }
 
+fn parse_key_name(part: &str) -> Option<u32> {
+    match part {
+        "space" => Some(0x20),
+        "enter" | "return" => Some(0x0D),
+        "end" => Some(0x23),
+        "home" => Some(0x24),
+        "delete" | "del" => Some(0x2E),
+        "insert" | "ins" => Some(0x2D),
+        "escape" | "esc" => Some(0x1B),
+        "tab" => Some(0x09),
+        "left" => Some(VK_LEFT.0 as u32),
+        "right" => Some(VK_RIGHT.0 as u32),
+        "up" => Some(VK_UP.0 as u32),
+        "down" => Some(VK_DOWN.0 as u32),
+        f if f.len() >= 2
+            && f.starts_with('f')
+            && f[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
+        {
+            f[1..].parse::<u32>().ok().map(|n| 0x6F + n)
+        }
+        c if c.len() == 1 => {
+            let ch = c.chars().next()?.to_ascii_uppercase();
+            ch.is_ascii_alphanumeric().then_some(ch as u32)
+        }
+        _ => None,
+    }
+}
+
 /// Parses `ctrl+alt+end` style shortcuts.
 fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     let mut modifiers = MOD_NOREPEAT;
@@ -669,34 +897,48 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "alt" => modifiers |= MOD_ALT,
             "shift" => modifiers |= MOD_SHIFT,
             "win" | "super" | "meta" => modifiers |= MOD_WIN,
-            "space" => key = Some(0x20),
-            "enter" | "return" => key = Some(0x0D),
-            "end" => key = Some(0x23),
-            "home" => key = Some(0x24),
-            "delete" | "del" => key = Some(0x2E),
-            "insert" | "ins" => key = Some(0x2D),
-            "escape" | "esc" => key = Some(0x1B),
-            "tab" => key = Some(0x09),
-            "left" => key = Some(VK_LEFT.0 as u32),
-            "right" => key = Some(VK_RIGHT.0 as u32),
-            "up" => key = Some(VK_UP.0 as u32),
-            "down" => key = Some(VK_DOWN.0 as u32),
-            f if f.len() >= 2
-                && f.starts_with('f')
-                && f[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
-            {
-                key = f[1..].parse::<u32>().ok().map(|n| 0x6F + n);
+            other => {
+                key = Some(parse_key_name(other)?);
             }
-            c if c.len() == 1 => {
-                let ch = c.chars().next()?.to_ascii_uppercase();
-                if ch.is_ascii_alphanumeric() {
-                    key = Some(ch as u32);
-                }
-            }
-            _ => return None,
         }
     }
     key.map(|key| (modifiers, key))
+}
+
+/// Parses a `super+<key>` shortcut for Norbanner's custom Super key.
+/// Returns `None` if `spec` does not include `super` or cannot be parsed.
+fn parse_super_command(spec: &str, place: usize) -> Option<SuperCommand> {
+    let mut has_super = false;
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut key = None;
+    for part in spec.to_ascii_lowercase().split('+').map(str::trim) {
+        match part {
+            "super" => has_super = true,
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "win" | "meta" => return None,
+            other => {
+                key = Some(parse_key_name(other)? as u16);
+            }
+        }
+    }
+    (has_super && key.is_some()).then(|| SuperCommand {
+        place,
+        vk: key.unwrap_or(0),
+        ctrl,
+        alt,
+        shift,
+    })
+}
+
+fn has_super_token(spec: &str) -> bool {
+    spec.to_ascii_lowercase()
+        .split('+')
+        .map(str::trim)
+        .any(|part| part == "super")
 }
 
 /// Windows' own window and desktop navigation must not be claimed by a
@@ -724,7 +966,13 @@ impl Hooks {
     /// Registers the launcher's and the session menu's shortcuts and those
     /// of `commands` (see [`HOTKEY_COMMANDS`]). Returns the ones that could
     /// not be: another program or Windows has them.
-    pub fn configure(&mut self, launcher: &str, session: &str, commands: &[&str]) -> Vec<String> {
+    pub fn configure(
+        &mut self,
+        launcher: &str,
+        session: &str,
+        commands: &[&str],
+        custom_super: CustomSuper<'_>,
+    ) -> Vec<String> {
         for id in self.registered.drain(..) {
             // SAFETY: Unregisters a hotkey this window registered.
             unsafe {
@@ -734,7 +982,78 @@ impl Hooks {
         let launcher = launcher.trim().to_ascii_lowercase();
         LAUNCHER_SPACE.store(0, Ordering::Relaxed);
         SUPER_TAP.store(launcher == "super", Ordering::Relaxed);
+
+        CUSTOM_SUPER_ENABLED.store(false, Ordering::Relaxed);
+        CUSTOM_SUPER_VK.store(0, Ordering::Relaxed);
+        CUSTOM_SUPER_MODS.store(0, Ordering::Relaxed);
+        CUSTOM_SUPER_NUMBERS.store(false, Ordering::Relaxed);
+        CUSTOM_SUPER_NUMBER_DESKTOPS.store(false, Ordering::Relaxed);
+        CUSTOM_SUPER_HELD.store(false, Ordering::Relaxed);
+        CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
+        CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
+        let mut super_cmds = Vec::new();
         let mut taken = Vec::new();
+
+        let mut custom_super_chord: Option<(HOT_KEY_MODIFIERS, u32)> = None;
+        if custom_super.enabled {
+            let chord = custom_super.chord.trim().to_ascii_lowercase();
+            match parse(&chord) {
+                Some((modifiers, key))
+                    if types_nothing(modifiers, key) && !is_windows_navigation(modifiers, key) =>
+                {
+                    // SAFETY: Registers the custom Super chord for this window.
+                    let ok = unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_SUPER, modifiers, key) };
+                    match ok {
+                        Ok(()) => {
+                            self.registered.push(HOTKEY_SUPER);
+                            custom_super_chord = Some((modifiers, key));
+                            CUSTOM_SUPER_VK.store(key as u16, Ordering::Relaxed);
+                            CUSTOM_SUPER_MODS.store(modifier_bits(modifiers), Ordering::Relaxed);
+                            CUSTOM_SUPER_NUMBERS
+                                .store(custom_super.numbers_enabled, Ordering::Relaxed);
+                            CUSTOM_SUPER_NUMBER_DESKTOPS
+                                .store(custom_super.number_desktops, Ordering::Relaxed);
+                            CUSTOM_SUPER_ENABLED.store(true, Ordering::Relaxed);
+                            // Best-effort registrations for Ctrl/Shift + Super so
+                            // holding Ctrl or Shift before Super still swallows
+                            // the trigger key and grants foreground rights.
+                            let variants = [
+                                (HOTKEY_SUPER_CTRL, MOD_CONTROL),
+                                (HOTKEY_SUPER_SHIFT, MOD_SHIFT),
+                                (HOTKEY_SUPER_CTRL_SHIFT, MOD_CONTROL | MOD_SHIFT),
+                            ];
+                            for (vid, extra) in variants {
+                                if modifiers.0 & extra.0 == 0 {
+                                    // SAFETY: Registers a modifier variant for this window.
+                                    if unsafe {
+                                        RegisterHotKey(Some(self.hwnd), vid, modifiers | extra, key)
+                                    }
+                                    .is_ok()
+                                    {
+                                        self.registered.push(vid);
+                                    }
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            norbanner_shell::log::line(&format!(
+                                "custom super shortcut `{chord}` is taken by another app"
+                            ));
+                            taken.push(chord);
+                        }
+                    }
+                }
+                _ => {
+                    norbanner_shell::log::line(&format!(
+                        "custom super shortcut `{chord}` could not be used"
+                    ));
+                    if !chord.is_empty() {
+                        taken.push(chord);
+                    }
+                }
+            }
+        }
+
         let commands = (HOTKEY_COMMANDS..).zip(commands.iter().copied());
         for (id, spec) in [
             (HOTKEY_LAUNCHER, launcher.as_str()),
@@ -743,10 +1062,24 @@ impl Hooks {
         .into_iter()
         .chain(commands)
         {
-            if spec == "super" || spec == "none" || spec.is_empty() {
+            if spec == "super" || spec == "custom_super" || spec == "none" || spec.is_empty() {
+                continue;
+            }
+            if id >= HOTKEY_COMMANDS && has_super_token(spec) {
+                if CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed)
+                    && let Some(cmd) =
+                        parse_super_command(spec, (id - HOTKEY_COMMANDS) as usize)
+                {
+                    super_cmds.push(cmd);
+                }
                 continue;
             }
             let registered = match parse(spec) {
+                // Skip duplicate registration when launcher uses the exact
+                // same chord as the active custom Super key.
+                Some(chord) if id == HOTKEY_LAUNCHER && custom_super_chord == Some(chord) => {
+                    continue;
+                }
                 // A key alone (or with Shift) would be taken from typing.
                 Some((modifiers, key)) if !types_nothing(modifiers, key) => Err("types text"),
                 Some((modifiers, key)) if is_windows_navigation(modifiers, key) => {
@@ -777,6 +1110,9 @@ impl Hooks {
                 }
             }
         }
+        if let Ok(mut guard) = super_commands().write() {
+            *guard = super_cmds;
+        }
         taken
     }
 }
@@ -789,7 +1125,7 @@ fn types_nothing(modifiers: HOT_KEY_MODIFIERS, key: u32) -> bool {
 
 impl Drop for Hooks {
     fn drop(&mut self) {
-        self.configure("none", "none", &[]);
+        self.configure("none", "none", &[], CustomSuper::default());
         if let Some(hook) = self.hook.take() {
             // SAFETY: Removes the hook installed in `new`.
             unsafe {
@@ -900,5 +1236,48 @@ mod tests {
             let (a, c, s, w) = modifiers;
             assert_eq!(space_modifier(a, c, s, w), 0);
         }
+    }
+
+    #[test]
+    fn parses_custom_super_commands() {
+        assert_eq!(
+            parse_super_command("super+d", 3),
+            Some(SuperCommand {
+                place: 3,
+                vk: u16::from(b'D'),
+                ctrl: false,
+                alt: false,
+                shift: false,
+            })
+        );
+        assert_eq!(
+            parse_super_command("ctrl+super+shift+w", 1),
+            Some(SuperCommand {
+                place: 1,
+                vk: u16::from(b'W'),
+                ctrl: true,
+                alt: false,
+                shift: true,
+            })
+        );
+        assert_eq!(parse_super_command("ctrl+shift+w", 0), None);
+        assert_eq!(parse_super_command("super+win+d", 0), None);
+    }
+
+    #[test]
+    fn custom_super_modifier_matching_ignores_super_chord_modifiers() {
+        // Super = Alt+Space (alt bit = 2).
+        let alt_super = modifier_bits(MOD_ALT);
+        // `super+d` matches while Alt is held.
+        assert!(super_mods_match(alt_super, false, false, false, false, true, false));
+        // `super+d` does NOT match if extra Shift is held.
+        assert!(!super_mods_match(alt_super, false, false, false, false, true, true));
+        // `super+shift+d` requires Shift in addition to Alt.
+        assert!(super_mods_match(alt_super, false, false, true, false, true, true));
+        // Super = F13 (no modifiers = 0).
+        let f13_super = modifier_bits(MOD_NOREPEAT);
+        assert!(super_mods_match(f13_super, false, false, false, false, false, false));
+        assert!(!super_mods_match(f13_super, false, false, false, true, false, false));
+        assert!(super_mods_match(f13_super, true, false, false, true, false, false));
     }
 }

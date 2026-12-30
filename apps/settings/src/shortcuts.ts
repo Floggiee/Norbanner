@@ -41,6 +41,19 @@ export function shortcutOf(event: Keys): { keys: string } | "pending" | "typing"
   };
 }
 
+/** A key press prefixed with Norbanner's custom Super key (`super+d`, `super+shift+w`). */
+export function shortcutWithSuper(event: Keys, superChord = ""): { keys: string } | "pending" {
+  const key = keyName(event.keyCode);
+  if (!key) return "pending";
+  const chordParts = new Set(superChord.toLowerCase().split("+").map((p) => p.trim()));
+  const ctrl = event.ctrlKey && !chordParts.has("ctrl") && !chordParts.has("control");
+  const alt = event.altKey && !chordParts.has("alt");
+  const shift = event.shiftKey && !chordParts.has("shift");
+  return {
+    keys: [ctrl && "ctrl", alt && "alt", shift && "shift", "super", key].filter(Boolean).join("+"),
+  };
+}
+
 /** `ctrl+shift+w` as `Ctrl + Shift + W`. */
 export const showShortcut = (keys: string) =>
   keys.split("+").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" + ");
