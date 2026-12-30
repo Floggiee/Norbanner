@@ -2082,7 +2082,13 @@ fn tray_and_wifi() -> Result<()> {
             icon: app.icon.map(Arc::new),
         })
         .collect();
-    for name in ["tray", "tray-empty", "wifi-blocked", "wifi-location"] {
+    for name in [
+        "tray",
+        "tray-empty",
+        "wifi-blocked",
+        "wifi-location",
+        "wifi-real",
+    ] {
         let mut state = SystemState {
             clock: Clock::now(),
             ..Default::default()
@@ -2090,7 +2096,12 @@ fn tray_and_wifi() -> Result<()> {
         if name == "tray" {
             state.tray.clone_from(&apps);
         }
-        state.wifi.report = Some(missing(name == "wifi-blocked"));
+        state.wifi.report = Some(if name == "wifi-real" {
+            // What this computer finds around it.
+            norbanner_shell::wifi::scan()
+        } else {
+            missing(name == "wifi-blocked")
+        });
         let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
         let tray = name.starts_with("tray");
         screen.tray.set(tray, 0.0, Instant::now());
