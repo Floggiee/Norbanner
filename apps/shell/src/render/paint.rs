@@ -456,6 +456,11 @@ pub fn with_cache<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
     CACHE.with(|cache| f(&mut cache.borrow_mut()))
 }
 
+/// Drops the picture kept under `key`: it shows how things were.
+pub fn forget_kept(key: u64) {
+    with_cache(|cache| cache.kept.remove(&key));
+}
+
 fn color(c: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: c.r,

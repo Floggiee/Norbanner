@@ -600,6 +600,11 @@ pub struct Logo {
 }
 
 impl Logo {
+    /// Whether it moves by itself.
+    pub fn animated(&self) -> bool {
+        self.delays.len() > 1
+    }
+
     /// The frame shown at `now`, and the milliseconds until the next one.
     pub fn frame(&self, now: Instant) -> (usize, u32) {
         let elapsed = now.saturating_duration_since(self.start).as_millis();

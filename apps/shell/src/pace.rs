@@ -50,6 +50,30 @@ pub fn in_background() {
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
+/// How long the interface may take over one thing before the log says so.
+const LONG: Duration = Duration::from_secs(1);
+
+/// Times something the interface waits for, until dropped: nothing answers
+/// meanwhile, so what took long is written down.
+pub struct Timed(&'static str, Instant);
+
+pub fn timed(what: &'static str) -> Timed {
+    Timed(what, Instant::now())
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let took = self.1.elapsed();
+        if took >= LONG {
+            norbanner_shell::log::line(&format!(
+                "the interface did not answer for {:.1} s: {}",
+                took.as_secs_f32(),
+                self.0
+            ));
+        }
+    }
+}
+
 /// Watches the calling thread, the one that draws, from a thread of its own
 /// for as long as the shell runs. Only drawing counts: fewer frames would
 /// not make the rest (listing the apps, reading icons) any lighter.

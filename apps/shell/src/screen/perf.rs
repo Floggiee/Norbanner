@@ -319,23 +319,6 @@ fn frame_cost() -> Result<()> {
         song.timeline = crate::media::Timeline::starting(Duration::from_secs(60), 0.0);
     }
     let still = Instant::now();
-    for (pane, neon) in [("pane", true), ("soft", true), ("clear", false)] {
-        let mut config = config.clone();
-        config.theme.glass_frame = pane.into();
-        config.appearance.neon_frame = neon;
-        let mut pictures = Vec::new();
-        for fresh in [true, false] {
-            screen.dirty = true;
-            for _ in 0..7 {
-                screen.draw(
-                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, still,
-                )?;
-                screen.dirty = fresh;
-            }
-            pictures.push(screen.surface.pixels(&gpu)?);
-        }
-        println!("bar {pane}: differs by {:?}", apart(&pictures));
-    }
     let mut pictures = Vec::new();
     for whole in [true, false] {
         for n in 0..6 {
@@ -395,6 +378,63 @@ fn frame_cost() -> Result<()> {
         )?;
     }
     println!("desktop: differs by {:?}", apart(&pictures));
+    Ok(())
+}
+
+/// The bar kept as a picture while only the neon light moves looks and
+/// answers as one painted anew, a moving logo included.
+#[test]
+#[ignore = "needs a GPU and the user's settings"]
+fn the_kept_bar_is_the_same() -> Result<()> {
+    let gpu = Gpu::new()?;
+    let Stage {
+        config,
+        palette,
+        launcher,
+        mut state,
+    } = stage()?;
+    let (w, h) = SIZE;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let session = SessionState::default();
+    let still = Instant::now();
+    state.logo = Some((1, Arc::new(moving_logo(still))));
+    for (pane, neon) in [
+        ("pane", true),
+        ("soft", true),
+        ("clear", false),
+        ("none", true),
+    ] {
+        let mut config = config.clone();
+        config.theme.liquid_glass = pane != "none";
+        config.theme.glass_frame = pane.into();
+        config.appearance.neon_frame = neon;
+        config.bar.side = Side::Left;
+        let mut pictures = Vec::new();
+        let mut clicks = Vec::new();
+        for fresh in [true, false] {
+            screen.dirty = true;
+            for _ in 0..7 {
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, still,
+                )?;
+                screen.dirty = fresh;
+            }
+            pictures.push(screen.surface.pixels(&gpu)?);
+            clicks.push(screen.hits.clone());
+            assert_eq!(screen.bar_kept.is_some(), pane == "none" && !fresh);
+        }
+        let (most, _) = apart(&pictures);
+        println!("bar {pane}: differs by {:?}", apart(&pictures));
+        assert!(most <= 2, "{pane}: the kept bar looks different");
+        assert_eq!(clicks[0], clicks[1], "the kept bar answers the same clicks");
+    }
     Ok(())
 }
 
@@ -553,6 +593,21 @@ fn apart(pictures: &[norbanner_shell::icons::IconImage]) -> (u8, usize) {
         pairs().map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0),
         pairs().filter(|(a, b)| a.abs_diff(**b) > 2).count(),
     )
+}
+
+/// A logo of two pictures, one after the other.
+fn moving_logo(start: Instant) -> crate::state::Logo {
+    let picture = |shade: u8| norbanner_shell::icons::IconImage {
+        width: 64,
+        height: 64,
+        bgra: [shade, 90, 255 - shade, 255].repeat(64 * 64),
+    };
+    crate::state::Logo {
+        frames: vec![picture(20), picture(230)],
+        delays: vec![100, 100],
+        start,
+        own: false,
+    }
 }
 
 /// A song as the visualizers hear it: strong lows, a voice, soft highs.
@@ -1243,6 +1298,55 @@ fn music_wall() -> Result<()> {
         cost(&gpu, &format!("musical wallpaper, {name}"), |_| {
             let _ = paint(&mut screen, Some(7), at);
         });
+    }
+    Ok(())
+}
+/// What a step of the neon light costs at its real pace, the bar kept.
+#[test]
+#[ignore = "measures; needs a GPU and the user's settings"]
+fn light_step_cost() -> Result<()> {
+    let gpu = Gpu::new()?;
+    let Stage {
+        mut config,
+        palette,
+        launcher,
+        mut state,
+    } = stage()?;
+    config.appearance.anim_scale = 0.0;
+    config.appearance.neon_frame = true;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let session = SessionState::default();
+    state.logo = Some((1, Arc::new(moving_logo(Instant::now()))));
+    for (name, painted) in [("painted anew", true), ("kept", false)] {
+        screen.dirty = true;
+        let (mut used, frames) = (0.0, 60);
+        for i in 0..frames + 4 {
+            state.spectrum.level = 0.3 + 0.02 * (i % 20) as f32;
+            screen.dirty |= painted;
+            let before = mega_cycles();
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            )?;
+            if i >= 4 {
+                used += mega_cycles() - before;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("bar {name:<13} {:.2} Mcycles", used / f64::from(frames));
     }
     Ok(())
 }

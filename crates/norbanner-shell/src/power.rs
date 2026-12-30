@@ -224,6 +224,56 @@ pub fn run_as_background_process() {
 /// No polling, extra timer or application-owned worker thread.
 pub struct SaverWatch(Vec<SaverRegistration>);
 
+/// Whether the screens are on, told by Windows as it changes (and once at the
+/// start) with a `WM_POWERBROADCAST` that [`display_on`] reads.
+pub struct DisplayWatch(windows::Win32::System::Power::HPOWERNOTIFY);
+
+/// `GUID_CONSOLE_DISPLAY_STATE`: 0 off, 1 on, 2 dimmed.
+const DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+impl DisplayWatch {
+    #[must_use]
+    pub fn new(hwnd: isize) -> Option<Self> {
+        use windows::Win32::{
+            Foundation::HANDLE, System::Power::RegisterPowerSettingNotification,
+            UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE,
+        };
+        // SAFETY: `hwnd` is the caller's live window.
+        unsafe {
+            RegisterPowerSettingNotification(
+                HANDLE(hwnd as *mut c_void),
+                &DISPLAY_STATE,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            )
+        }
+        .ok()
+        .map(Self)
+    }
+}
+
+impl Drop for DisplayWatch {
+    fn drop(&mut self) {
+        // SAFETY: Registered in `new` and released once.
+        let _ =
+            unsafe { windows::Win32::System::Power::UnregisterPowerSettingNotification(self.0) };
+    }
+}
+
+/// Whether the screens are on, if this `WM_POWERBROADCAST` tells it.
+///
+/// # Safety
+/// The parameters must be those of a `WM_POWERBROADCAST` being handled.
+#[must_use]
+pub unsafe fn display_on(wparam: usize, lparam: isize) -> Option<bool> {
+    use windows::Win32::{Foundation::LPARAM, UI::WindowsAndMessaging::PBT_POWERSETTINGCHANGE};
+    if wparam != PBT_POWERSETTINGCHANGE as usize {
+        return None;
+    }
+    // SAFETY: Windows hands the setting with this message.
+    let (setting, value) = unsafe { setting_notification(LPARAM(lparam)) }?;
+    (setting == DISPLAY_STATE).then_some(value != 0)
+}
+
 struct SaverRegistration {
     handle: windows::Win32::System::Power::HPOWERNOTIFY,
     callback: bool,
@@ -479,6 +529,62 @@ mod tests {
         trim_memory_over(64 * MB);
         assert!(memory_in_use() + 64 * MB < before);
         assert_eq!(filled[77 * MB], 1);
+    }
+
+    #[test]
+    fn windows_tells_at_once_whether_the_screens_are_on() -> windows::core::Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_MESSAGE, MSG, PM_REMOVE,
+            PeekMessageW, RegisterClassW, WINDOW_EX_STYLE, WM_POWERBROADCAST, WNDCLASSW, WS_POPUP,
+        };
+        use windows::{
+            Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            core::w,
+        };
+        static TOLD: AtomicU8 = AtomicU8::new(UNKNOWN);
+        unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_POWERBROADCAST
+                && let Some(on) = unsafe { display_on(w.0, l.0) }
+            {
+                TOLD.store(u8::from(on), Ordering::Relaxed);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(hear),
+            lpszClassName: w!("NorbannerDisplayTest"),
+            ..Default::default()
+        };
+        // SAFETY: A hidden window of this test's own, as the shell's.
+        unsafe {
+            RegisterClassW(&raw const class);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class.lpszClassName,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )?;
+            let watch = DisplayWatch::new(hwnd.0 as isize);
+            assert!(watch.is_some());
+            let began = std::time::Instant::now();
+            let mut message = MSG::default();
+            while TOLD.load(Ordering::Relaxed) == UNKNOWN && began.elapsed().as_secs() < 3 {
+                let _ = PeekMessageW(&mut message, None, 0, 0, PM_REMOVE);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            drop(watch);
+            DestroyWindow(hwnd)?;
+        }
+        assert_ne!(TOLD.load(Ordering::Relaxed), UNKNOWN);
+        Ok(())
     }
 
     #[test]

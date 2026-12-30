@@ -247,6 +247,7 @@ fn run(recovered: Option<u32>) -> Result<()> {
             }
         }
         while let Some(event) = events::pop() {
+            let _timed = event.chore().map(pace::timed);
             app.handle(event);
         }
         if app.quit {

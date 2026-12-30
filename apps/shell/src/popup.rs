@@ -401,6 +401,8 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
         };
         (look, colour)
     });
+    // A menu runs its own loop, at the monitor's pace.
+    gpu.new_round();
     let _ = gpu.frame_clear(&mut level.surface, 96.0 * s, |p| {
         p.glass = glass;
         p.faded(ease, |p| {

@@ -60,8 +60,8 @@ use windows::{
                 KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
                 SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
                 WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE,
-                WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
-                WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                WM_ENDSESSION, WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -346,6 +346,13 @@ unsafe extern "system" fn control_proc(
         WM_DISPLAYCHANGE => {
             events::push(Event::DisplayChange);
             LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            // SAFETY: This is a WM_POWERBROADCAST being handled.
+            if let Some(on) = unsafe { norbanner_shell::power::display_on(wparam.0, lparam.0) } {
+                events::push(Event::ScreensOn(on));
+            }
+            LRESULT(1)
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION | WM_CLOSE => {
@@ -1153,6 +1160,10 @@ fn copy_to_clipboard(owner: HWND, text: &str) {
 pub struct App {
     gpu: Gpu,
     control: HWND,
+    /// Tells when the screens are turned on or off, and since when they are
+    /// off: nothing is drawn meanwhile (see `rests_in_the_dark`).
+    _displays: Option<norbanner_shell::power::DisplayWatch>,
+    dark: Option<Instant>,
     screens: Vec<Screen>,
     /// Norbanner's desktop, one layer per screen (see `desk`).
     desks: Vec<crate::desktop::DesktopLayer>,
@@ -1480,6 +1491,8 @@ impl App {
             session: SessionState::default(),
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
             _network: NetworkWatch::new(control.0 as isize, WM_NETWORK),
+            _displays: norbanner_shell::power::DisplayWatch::new(control.0 as isize),
+            dark: None,
             _brightness: norbanner_shell::power::BrightnessWatch::new(
                 control.0 as isize,
                 WM_BRIGHTNESS,
@@ -2069,6 +2082,30 @@ impl App {
         }
         self.reserve_space();
         self.mark_all_dirty();
+    }
+
+    /// The screens are on: everything is drawn again, over the monitors as
+    /// they are now.
+    fn lights_on(&mut self) {
+        let Some(since) = self.dark.take() else {
+            return;
+        };
+        norbanner_shell::log::line(&format!(
+            "the screens were off for {} s; drawing again",
+            since.elapsed().as_secs()
+        ));
+        self.repair_screens();
+        self.mark_all_dirty();
+    }
+
+    /// Whether to draw nothing because the screens are off: frames nobody
+    /// sees would only pile up for when they come back. What has to end by
+    /// itself (the goodbye before shutting down) goes on.
+    fn rests_in_the_dark(&self) -> bool {
+        self.dark.is_some()
+            && self.state.overlay.is_none()
+            && self.after_overlay.is_none()
+            && self.state.confirm_power.is_none()
     }
 
     /// Puts our windows back over their whole monitors if Windows moved or
@@ -6654,6 +6691,8 @@ impl App {
                 }
             }
             Event::DisplayChange => self.follow_displays(),
+            Event::ScreensOn(false) => self.dark = Some(Instant::now()),
+            Event::ScreensOn(true) => self.lights_on(),
             Event::FilesOver(over) => {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
@@ -6665,6 +6704,8 @@ impl App {
             Event::DeskDropped { hwnd, at, files } => self.desk_dropped(hwnd, at, &files),
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
+                // Someone is there, whatever Windows said of the screens.
+                self.lights_on();
                 let now = Instant::now();
                 self.pointer_seen = now;
                 if self
@@ -7593,13 +7634,7 @@ impl App {
     /// Whether the bar shows the music item: only along the top or the
     /// bottom, as a side bar has no room for it.
     fn bar_music(&self) -> bool {
-        matches!(self.config.bar.side, Side::Top | Side::Bottom)
-            && self
-                .config
-                .bar
-                .entries
-                .iter()
-                .any(|e| e.enabled && e.id == "music")
+        self.config.bar.shows_music()
     }
 
     /// Whether the neon light is on and has an edge to be on: without a
@@ -8456,6 +8491,7 @@ impl App {
 
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
+        self.gpu.new_round();
         let media_dashboard_visible = self.screens.iter().any(|s| {
             s.dashboard.wanted
                 && matches!(
@@ -8715,6 +8751,9 @@ impl App {
     }
 
     pub fn wants_frame(&self) -> bool {
+        if self.rests_in_the_dark() {
+            return false;
+        }
         let now = Instant::now();
         self.screens
             .iter()
