@@ -4,7 +4,7 @@ use std::{fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
 use norbanner_mascot::{
-    Gait, Mascot, STAGE,
+    Cast, Gait, Mascot, STAGE,
     poses::Pose,
     words::{About, Lang},
 };
@@ -148,6 +148,15 @@ impl Easel {
     }
 }
 
+impl Settings {
+    pub(super) fn of(cast: Cast) -> Self {
+        Self {
+            character: cast.key().into(),
+            ..Self::default()
+        }
+    }
+}
+
 fn posed(pose: Pose) -> Mascot {
     let mut her = Mascot::new(5);
     her.keep(Some(pose));
@@ -216,7 +225,7 @@ fn she_stays_in_her_part() -> Result<()> {
 fn her_words_fit() -> Result<()> {
     let easel = Easel::new()?;
     for lang in [Lang::En, Lang::Es, Lang::Fr, Lang::Pt] {
-        let words = Words::new(&easel.gpu, About::Morning.line(lang, 0.0), 1.5)?;
+        let words = Words::new(&easel.gpu, About::Morning.line(Cast::Shark, lang, 0.0), 1.5)?;
         let size = words.size();
         let whole = (size.0 + 40, size.1 + 30);
         let texture = texture(&easel.gpu, whole, false)?;
@@ -278,13 +287,14 @@ fn portrait() -> Result<()> {
     Ok(())
 }
 
-/// How she looks and moves:
-/// `MASCOT_PICTURES=<folder> cargo test her_moves -- --ignored`.
+/// Everybody, and how they move:
+/// `MASCOT_PICTURES=<folder> cargo test cast_sheets -- --ignored`.
 #[test]
 #[ignore = "saves pictures"]
-fn her_moves() -> Result<()> {
+fn cast_sheets() -> Result<()> {
     let easel = Easel::new()?;
-    let unit = 300.0 / STAGE.3;
+    let tall: f64 = std::env::var("MASCOT_TALL").map_or(Ok(300.0), |t| t.parse())?;
+    let unit = tall / STAGE.3;
     let size = (
         (STAGE.2 * unit).ceil() as u32 + 1,
         (STAGE.3 * unit).ceil() as u32 + 1,
@@ -296,29 +306,33 @@ fn her_moves() -> Result<()> {
             at: POINT::default(),
             size,
         };
-        easel.paint(her, &canvas, unit, &Settings::default())?;
+        easel.paint(her, &canvas, unit, &Settings::of(her.cast))?;
         save(name, size, &pixels(&easel.gpu, &texture, size)?)
     };
-    {
-        for (i, pose) in [
-            Pose::Normal,
-            Pose::Waving,
-            Pose::Special,
-            Pose::Sitting,
-            Pose::Dancing,
-            Pose::Sleeping,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+    for (n, cast) in Cast::CHOICES.into_iter().enumerate() {
+        if std::env::var("MASCOT_WHO").is_ok_and(|who| who != cast.key()) {
+            continue;
+        }
+        for (i, &pose) in Pose::ALL.iter().enumerate() {
+            // What is only done with a leek or a bread, the others never do.
+            let carried = pose == Pose::Puffing
+                || [Cast::Miku, Cast::Teto].iter().any(|&c| {
+                    norbanner_mascot::poses::own(c)
+                        .iter()
+                        .any(|&(own, _)| own == pose)
+                });
+            if carried && !cast.carries() {
+                continue;
+            }
             let mut her = Mascot::new(5);
+            her.cast = cast;
             her.keep(Some(pose));
             for _ in 0..125 {
                 her.pass(1.0 / 60.0);
             }
-            shoot(&format!("her-{i}"), &mut her)?;
+            shoot(&format!("cast-{n}-{i:02}"), &mut her)?;
         }
-        // A whole stride, as it is lived: at its own speed.
+        // A whole stride of each, as it is lived: at its own speed.
         for (pose, turns) in [
             (Pose::Running, 2.15),
             (Pose::Climbing, 1.7),
@@ -326,6 +340,7 @@ fn her_moves() -> Result<()> {
             (Pose::Slipping, 1.0),
         ] {
             let mut her = Mascot::new(5);
+            her.cast = cast;
             for frame in 0..120 {
                 let phase = if pose == Pose::Hauling {
                     (f64::from(frame) - 84.0).max(0.0) / 36.0
@@ -340,7 +355,63 @@ fn her_moves() -> Result<()> {
                 }));
                 her.pass(1.0 / 60.0);
                 if frame >= 84 && (frame - 84) % 5 == 0 && frame < 114 {
-                    shoot(&format!("move-{pose:?}-{}", (frame - 84) / 5), &mut her)?;
+                    shoot(&format!("move-{pose:?}-{n}-{}", (frame - 84) / 5), &mut her)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What each does with what it carries, moment by moment.
+#[test]
+#[ignore = "only to look at the pictures"]
+fn own_actions() -> Result<()> {
+    let easel = Easel::new()?;
+    let unit = 340.0 / STAGE.3;
+    let size = (
+        (STAGE.2 * unit).ceil() as u32 + 1,
+        (STAGE.3 * unit).ceil() as u32 + 1,
+    );
+    for cast in Cast::CHOICES.into_iter().filter(|c| c.carries()) {
+        for (n, pose) in [
+            Pose::Snacking,
+            Pose::Twirling,
+            Pose::Slashing,
+            Pose::Hugging,
+            Pose::Puffing,
+            Pose::Leeking,
+            Pose::Serenading,
+            Pose::Strolling,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut her = Mascot::new(5);
+            her.cast = cast;
+            if pose == Pose::Strolling {
+                // Plump, whatever she does.
+                her.play(Pose::Puffing, 3.0);
+                her.pass(0.2);
+                for _ in 0..120 {
+                    her.pass(1.0 / 60.0);
+                }
+                assert_eq!(her.guise() == Cast::Gordita, cast == Cast::Teto);
+            }
+            her.play(pose, 60.0);
+            for frame in 0..220 {
+                her.pass(1.0 / 60.0);
+                let every = [30, 6, 11, 30, 9, 8, 24, 20][n];
+                if frame >= 30 && (frame - 30) % every == 0 && (frame - 30) / every < 6 {
+                    let texture = texture(&easel.gpu, size, false)?;
+                    let canvas = Canvas {
+                        texture: &texture,
+                        at: POINT::default(),
+                        size,
+                    };
+                    easel.paint(&mut her, &canvas, unit, &Settings::of(cast))?;
+                    let name = format!("own-{}-{n}-{}", cast.key(), (frame - 30) / every);
+                    save(&name, size, &pixels(&easel.gpu, &texture, size)?)?;
                 }
             }
         }
@@ -421,11 +492,13 @@ fn memory() -> (f64, f64) {
 }
 
 /// What a frame of hers takes: `cargo test --release her_cost -- --ignored
-/// --nocapture`.
+/// --nocapture`, with `MASCOT_WHO` for another of them.
 #[test]
 #[ignore = "measures; run it in release"]
 fn her_cost() -> Result<()> {
     let easel = Easel::new()?;
+    let who = std::env::var("MASCOT_WHO").unwrap_or_default();
+    let settings = Settings::of(Cast::named(&who));
     println!("before: {:.1?} MB working/private", memory());
     for (tall, pose) in [
         (200.0, Pose::Normal),
@@ -447,12 +520,13 @@ fn her_cost() -> Result<()> {
             size,
         };
         let mut her = posed(pose);
-        easel.paint(&mut her, &canvas, unit, &Settings::default())?;
+        her.cast = settings.cast();
+        easel.paint(&mut her, &canvas, unit, &settings)?;
         let (from, began) = (cycles(), Instant::now());
         const FRAMES: u32 = 240;
         for _ in 0..FRAMES {
             her.pass(1.0 / 60.0);
-            easel.paint(&mut her, &canvas, unit, &Settings::default())?;
+            easel.paint(&mut her, &canvas, unit, &settings)?;
             // SAFETY: Plain call.
             unsafe { easel.gpu.ctx.Flush() };
         }

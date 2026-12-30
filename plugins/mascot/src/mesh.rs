@@ -3,6 +3,7 @@
 
 use crate::{
     art::{Art, Piece},
+    cast::Cast,
     rig::{Draw, Pass, Stage},
 };
 
@@ -39,6 +40,8 @@ pub struct Frame {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
     pub calls: Vec<Call>,
+    /// Whose pieces they are.
+    pub cast: Cast,
 }
 
 /// How much the white border and the dark contour add around a piece.
@@ -83,7 +86,7 @@ fn near(v: f64) -> f32 {
 impl Stage for Frame {
     fn draw(&mut self, draw: Draw) {
         let art = Art::get();
-        let Some(id) = art.find(draw.piece) else {
+        let Some(id) = art.of(self.cast, draw.piece) else {
             debug_assert!(false, "no piece called {}", draw.piece);
             return;
         };
@@ -97,7 +100,7 @@ impl Stage for Frame {
             (cells(w), cells(h))
         };
         let mask = draw.mask.and_then(|mask| {
-            let id = art.find(mask.piece)?;
+            let id = art.of(self.cast, mask.piece)?;
             Some((mask, id, picture_box(&art.pieces[id], Pass::Whole)))
         });
         let corners = (nx + 1) * (ny + 1);

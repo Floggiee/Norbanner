@@ -2,7 +2,10 @@
 //! the bar's own colour, as if it had been made with it.
 
 use anyhow::Result;
-use norbanner_mascot::roam::{Area, Nook, Side};
+use norbanner_mascot::{
+    Cast,
+    roam::{Area, Nook, Side},
+};
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED},
     ID2D1PathGeometry,
@@ -202,15 +205,16 @@ impl Tab {
 
     /// Where her head's middle, (330, 260) of her own units, goes in the
     /// layer's texture.
-    pub fn head(&self, canvas: &Canvas) -> Place {
+    pub fn head(&self, canvas: &Canvas, cast: Cast) -> Place {
         let sunk = self.ducks() * (OUT + 6.0);
         let middle = self.place(LONG / 2.0, self.out() - OUT / 2.0 - 1.0 - sunk);
-        let unit = HEAD / 330.0 * self.scale;
+        let unit = HEAD / 330.0 * self.scale * cast.close() as f32;
         Place {
             scale: unit,
             offset: (
                 canvas.at.x as f32 + middle.X * self.scale - 330.0 * unit,
-                canvas.at.y as f32 + middle.Y * self.scale - 262.0 * unit,
+                canvas.at.y as f32 + middle.Y * self.scale
+                    - (if cast.dressed() { 262.0 } else { 232.0 }) * unit,
             ),
             hard: true,
         }
@@ -309,16 +313,17 @@ mod tests {
         }
     }
 
-    /// Her face in it, at every edge: `MASCOT_PICTURES=<folder>`
+    /// Everybody's face in it, at every edge: `MASCOT_PICTURES=<folder>`
     /// keeps them.
     #[test]
     fn her_face_looks_out_of_it() -> Result<()> {
         let gpu = Gpu::new()?;
         let pipeline = Pipeline::new(&gpu.d3d, &gpu.factory, &gpu.dc)?;
         let theme = Theme::load();
-        {
-            let settings = Settings::default();
-            let her = Mascot::new(5);
+        for (n, cast) in Cast::CHOICES.into_iter().enumerate() {
+            let settings = Settings::of(cast);
+            let mut her = Mascot::new(5);
+            her.cast = cast;
             for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
                 let tab = tab(side, [900.0, 700.0]);
                 let size = tab.size();
@@ -336,11 +341,11 @@ mod tests {
                 let bare = tests::pixels(&gpu, &texture, whole)?;
                 pipeline.dye(settings.dyes());
                 let face = her.bust(settings.outfit(), settings.accessory());
-                pipeline.over(&gpu, &canvas, &face, tab.head(&canvas))?;
+                pipeline.over(&gpu, &canvas, &face, tab.head(&canvas, cast))?;
                 let all = tests::pixels(&gpu, &texture, whole)?;
-                tests::save(&format!("tab-{side:?}"), whole, &all)?;
+                tests::save(&format!("tab-{n}-{side:?}"), whole, &all)?;
                 let changed = all.iter().zip(&bare).filter(|(a, b)| a != b).count();
-                assert!(changed > 1500, "{side:?}: {changed}");
+                assert!(changed > 1500, "{cast:?} {side:?}: {changed}");
                 let r = canvas.rect();
                 for (i, pixel) in all.iter().enumerate() {
                     let (x, y) = ((i % whole.0 as usize) as i32, (i / whole.0 as usize) as i32);

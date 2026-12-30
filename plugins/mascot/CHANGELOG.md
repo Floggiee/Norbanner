@@ -2,6 +2,32 @@
 
 The release workflow copies the section of the version being published.
 
+## [0.3.0]
+
+### English
+
+- New: choose who lives on your screen. *Wardrobe* is now *Character*, with a face for each.
+- **Nila** plays records at night: lilac hair in two buns, a huge yellow jacket and a record in her hand.
+- **Miga** bakes: mint curls, a puffy hat, sleeves like two loaves and a rolling pin.
+- **Hatsune Miku** carries her leek: she twirls it, sings to it, eats it and waves it as in the video.
+- **Kasane Teto** carries her bread: she eats it, hugs it, slashes with it, and turns plump for a while.
+- All of them do everything the shark girl does and say their own things.
+- The shark girl stays as she was, with her clothes and her colours.
+
+Miku and Teto are unofficial fan drawings, free and only for non-commercial use; they are not under the MIT licence of the code. This program features an adaptation of Hatsune Miku, © Crypton Future Media, INC. 2007, licensed under a [CC BY-NC](https://creativecommons.org/licenses/by-nc/3.0/). Kasane Teto © 線 (Sen) / Mayo Oyamano / TWINDRILL.
+
+### Español
+
+- Nuevo: elige quién vive en tu pantalla. *Vestuario* ahora es *Personaje*, con la cara de cada una.
+- **Nila** pone discos de noche: pelo lila en dos moños, una chaqueta amarilla enorme y un disco en la mano.
+- **Miga** hornea: rizos menta, un gorro esponjoso, mangas como dos panes y un rodillo.
+- **Hatsune Miku** lleva su puerro: lo hace girar, le canta, se lo come y lo agita como en el video.
+- **Kasane Teto** lleva su pan: se lo come, lo abraza, da tajos con él y se pone gordita un rato.
+- Todas hacen lo mismo que la chica tiburón y dicen sus propias cosas.
+- La chica tiburón sigue igual, con su ropa y sus colores.
+
+Miku y Teto son dibujos de fan no oficiales, gratuitos y solo para uso no comercial; no están bajo la licencia MIT del código. Este programa incluye una adaptación de Hatsune Miku, © Crypton Future Media, INC. 2007, con licencia [CC BY-NC](https://creativecommons.org/licenses/by-nc/3.0/deed.es). Kasane Teto © 線 (Sen) / Mayo Oyamano / TWINDRILL.
+
 ## [0.2.0]
 
 ### English

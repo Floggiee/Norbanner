@@ -6,13 +6,15 @@ use std::{f32::consts::TAU, time::Instant};
 
 use anyhow::Result;
 use norbanner_mascot::{
+    Cast,
     dye::Zone,
     poses::Pose,
     roam::Wish,
-    words::{Lang, word},
+    words::{Lang, about, word},
 };
 
 use super::{
+    faces::Faces,
     gpu::{Canvas, Gpu},
     paper::{Paper, Rect, Style},
     settings::{CLOTHES, HAIR, MOODS, SIZES, Settings},
@@ -25,6 +27,9 @@ const PAD: f32 = 14.0;
 const INNER: f32 = WIDTH - 2.0 * PAD;
 const ROW: f32 = 28.0;
 const WHEEL: f32 = 124.0;
+/// A face to choose, and the circle it is in.
+const FACES: f32 = 58.0;
+const CIRCLE: f32 = 40.0;
 /// Room for its shadow.
 pub const SHADOW: f32 = 18.0;
 /// The darkest the slider goes: in full black the hue would be lost.
@@ -58,6 +63,20 @@ const ASKS: [(&str, char, Choice); 16] = [
     ("sleep", '\u{f159}', Choice::Do(Pose::Sleeping, 300.0)),
 ];
 
+/// And what is only theirs, with what they carry.
+const LEEK: [(&str, char, Choice); 4] = [
+    ("twirl", '\u{ebd5}', Choice::Do(Pose::Twirling, 10.0)),
+    ("video", '\u{f06a}', Choice::Do(Pose::Leeking, 12.0)),
+    ("serenade", '\u{e31d}', Choice::Do(Pose::Serenading, 12.0)),
+    ("snack", '\u{e56c}', Choice::Do(Pose::Snacking, 3.5)),
+];
+const BREAD: [(&str, char, Choice); 4] = [
+    ("snack", '\u{ea53}', Choice::Do(Pose::Snacking, 3.5)),
+    ("slash", '\u{f889}', Choice::Do(Pose::Slashing, 5.5)),
+    ("hug", '\u{ea70}', Choice::Do(Pose::Hugging, 8.0)),
+    ("plump", '\u{ea61}', Choice::Do(Pose::Puffing, 3.6)),
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
     Do(Pose, f64),
@@ -83,7 +102,7 @@ enum Tab {
 
 const TABS: [(Tab, &str, char); 3] = [
     (Tab::Ask, "tab_ask", '\u{ea28}'),
-    (Tab::Dress, "tab_dress", '\u{f19e}'),
+    (Tab::Dress, "tab_dress", '\u{f0d3}'),
     (Tab::More, "tab_more", '\u{e8b8}'),
 ];
 
@@ -111,6 +130,8 @@ enum Kind {
     Tab(&'static str, char, bool),
     Ask(&'static str, char),
     Chip(&'static str, bool),
+    /// One of them, by its place in [`Cast::CHOICES`].
+    Face(usize, &'static str, bool),
     Zone(&'static str, [u8; 3], bool),
     Switch(&'static str, bool),
     Button(&'static str, char),
@@ -150,6 +171,7 @@ pub struct Panel {
     pub stale: bool,
     wheel: Vec<[u8; 4]>,
     wheel_side: u32,
+    pub faces: Faces,
 }
 
 /// Where it may be, all in pixels of the desktop: the screen's free part and
@@ -180,11 +202,15 @@ impl Panel {
             stale: true,
             wheel: Vec::new(),
             wheel_side: 0,
+            faces: Faces::default(),
         };
+        // As tall as with the whole wardrobe: somebody else may be chosen.
+        let who = std::mem::take(&mut panel.settings.character);
         panel.tallest = TABS
             .iter()
             .map(|(tab, ..)| panel.lay(*tab).1)
             .fold(0.0, f32::max);
+        panel.settings.character = who;
         panel.pick(Zone::Hair);
         panel.arrange();
         let [left, top, right, bottom] = room.screen;
@@ -233,6 +259,12 @@ impl Panel {
 
     pub fn holds(&self, at: [f64; 2]) -> bool {
         self.held.is_some() || Rect::new(0.0, 0.0, WIDTH, self.height).holds(self.inside(at))
+    }
+
+    /// How large the faces have to be, if they are missing.
+    pub fn wants_faces(&self) -> Option<u32> {
+        let side = (CIRCLE * self.scale).ceil() as u32;
+        (self.tab == Tab::Dress && self.faces.side != side).then_some(side)
     }
 
     /// Whether something of it is pressed.
@@ -383,11 +415,21 @@ impl Panel {
         all.y += 12.0;
         match tab {
             Tab::Ask => {
-                let cells = ASKS
-                    .into_iter()
-                    .map(|(key, glyph, choice)| (Kind::Ask(say(key), glyph), Press::Choose(choice)))
-                    .collect();
-                all.grid(4, 56.0, 6.0, cells);
+                let cell = |(key, glyph, choice): (&str, char, Choice)| {
+                    (Kind::Ask(say(key), glyph), Press::Choose(choice))
+                };
+                let cast = self.settings.cast();
+                let own = match cast {
+                    Cast::Miku => Some(("with_leek", LEEK)),
+                    Cast::Teto => Some(("with_bread", BREAD)),
+                    _ => None,
+                };
+                if let Some((title, own)) = own {
+                    all.name(say(title));
+                    all.grid(4, 56.0, 6.0, own.into_iter().map(cell).collect());
+                    all.y += 8.0;
+                }
+                all.grid(4, 56.0, 6.0, ASKS.into_iter().map(cell).collect());
                 all.y += 4.0;
                 let bye = Rect::new(PAD, all.y, INNER, 30.0);
                 all.put(bye, Kind::Bye, Some(Press::Choose(Choice::Bye)));
@@ -447,6 +489,24 @@ impl Panel {
             set(&mut next);
             Press::Choose(Choice::Change(next, Sure::Kept))
         };
+        all.name(say("who"));
+        let casts = Cast::CHOICES
+            .into_iter()
+            .enumerate()
+            .map(|(n, cast)| {
+                let kind = Kind::Face(n, about(cast, self.lang).0, cast == now.cast());
+                (kind, change(&|s| s.character = cast.key().into()))
+            })
+            .collect();
+        all.grid(Cast::CHOICES.len(), FACES, 2.0, casts);
+        all.y += 8.0;
+        if !now.cast().dressed() {
+            // Only the shark girl changes clothes.
+            let hint = Rect::new(PAD, all.y, INNER, 30.0);
+            all.put(hint, Kind::Hint(about(now.cast(), self.lang).1), None);
+            all.y += 30.0;
+            return;
+        }
         all.name(say("clothes"));
         let clothes = CLOTHES.map(|(key, _)| {
             let kind = Kind::Segment(say(key), *key == now.clothes);
@@ -570,7 +630,10 @@ impl Panel {
             Kind::Title => {
                 paper.icon(FACE, (r.x + 10.0, cy), 20.0, t.primary)?;
                 paper.text(
-                    word("name", self.lang),
+                    match self.settings.cast() {
+                        Cast::Shark => word("name", self.lang),
+                        other => about(other, self.lang).0,
+                    },
                     Rect::new(r.x + 28.0, r.y, r.w - 28.0, r.h),
                     self.style(15.5, 700.0),
                     t.ink,
@@ -629,6 +692,21 @@ impl Panel {
                 paper.rect(r, round, bg)?;
                 layer(round, fg)?;
                 paper.text(name, r, centered(12.0), fg)
+            }
+            Kind::Face(n, name, on) => {
+                let circle = Rect::new(cx - CIRCLE / 2.0, r.y, CIRCLE, CIRCLE);
+                let radius = CIRCLE / 2.0;
+                paper.rect(circle, radius, faded(t.ink, 0.12 + hover))?;
+                if let Some(face) = self.faces.all.get(n) {
+                    paper.round_picture(face, self.faces.side, circle)?;
+                }
+                let words = Rect::new(r.x - 2.0, r.y + CIRCLE + 2.0, r.w + 4.0, 15.0);
+                let mut fg = t.soft_ink;
+                if on {
+                    paper.outline(circle.grown(2.5), radius + 2.5, 2.0, t.primary)?;
+                    fg = t.ink;
+                }
+                paper.text(name, words, centered(10.0), fg)
             }
             Kind::Zone(name, color, on) => {
                 paper.rect(r, round, quiet)?;
@@ -805,7 +883,7 @@ mod tests {
     use windows::Win32::Foundation::POINT;
 
     use super::{
-        super::{paper, tests},
+        super::{paper, puppet::Pipeline, tests},
         *,
     };
 
@@ -842,9 +920,25 @@ mod tests {
     #[test]
     fn every_page_is_drawn() -> Result<()> {
         let gpu = Gpu::new()?;
+        let pipeline = Pipeline::new(&gpu.d3d, &gpu.factory, &gpu.dc)?;
         let mut panel = opened([0.0; 4], 1.5);
-        for (n, (tab, ..)) in TABS.into_iter().enumerate() {
+        let tabs = TABS.map(|(tab, ..)| (tab, Cast::Shark));
+        let miga = [
+            (Tab::Dress, Cast::Miga),
+            (Tab::Ask, Cast::Miku),
+            (Tab::Ask, Cast::Teto),
+        ];
+        for (n, (tab, cast)) in tabs.into_iter().chain(miga).enumerate() {
             panel.tab = tab;
+            panel.settings = Settings::of(cast);
+            if let Some(side) = panel.wants_faces() {
+                panel.faces = Faces::paint(&gpu, &pipeline, &panel.settings, side)?;
+                assert!(panel.wants_faces().is_none());
+                for face in &panel.faces.all {
+                    assert_eq!(face.len(), (side * side) as usize);
+                    assert!(face.iter().filter(|p| p[3] > 200).count() > face.len() / 2);
+                }
+            }
             panel.pick(Zone::Tips);
             panel.arrange();
             // The second, or whatever is there, with the pointer on it.
@@ -894,6 +988,7 @@ mod tests {
                         Kind::Tab(name, ..) => (name, 11.5, rect.w - 26.0),
                         Kind::Ask(name, _) => (name, 10.5, rect.w - 4.0),
                         Kind::Chip(name, _) => (name, 12.0, rect.w - 4.0),
+                        Kind::Face(_, name, _) => (name, 10.0, rect.w + 4.0),
                         Kind::Zone(name, ..) => (name, 11.5, rect.w - 30.0),
                         Kind::Button(name, _) => (name, 12.0, rect.w - 37.0),
                         Kind::Label(name) => (name, 11.5, rect.w),
@@ -954,7 +1049,7 @@ mod tests {
     #[test]
     fn a_colour_is_picked_and_taken_back() {
         let mut panel = opened([0.0; 4], 1.5);
-        click(&mut panel, |k| matches!(k, Kind::Tab(_, '\u{f19e}', _)));
+        click(&mut panel, |k| matches!(k, Kind::Tab(_, '\u{f0d3}', _)));
         assert_eq!(panel.tab, Tab::Dress);
         let skirt = word("skirt", Lang::Es);
         click(

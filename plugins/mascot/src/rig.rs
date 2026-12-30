@@ -5,6 +5,7 @@
 
 use std::f64::consts::{PI, TAU};
 
+use crate::cast::Cast;
 use crate::values::{K, Values, clamp, mix, smooth};
 
 /// A place, a turn and a size: `[a, b, c, d, e, f]`, as a canvas has them.
@@ -165,14 +166,23 @@ pub struct Look {
     pub raised: f64,
     pub crumbs: f64,
     pub folder: bool,
+    /// How what is in her hand is turned, if not as her arm; and the trace
+    /// it leaves as it cuts the air (0-1).
+    pub turned: Option<f64>,
+    pub trace: f64,
     pub outfit: Outfit,
     pub hair: Option<&'static str>,
     /// The white border around her.
     pub sticker: bool,
     /// Her feet are over nothing: she casts no shadow.
     pub aloft: bool,
+    pub cast: Cast,
+    /// How plump she is (0-1).
+    pub plump: f64,
     /// Only the head: the face that shows where one hides.
     pub bust: bool,
+    /// The side with the wall she climbs: -1, 1, or 0 without one.
+    pub wall: f64,
     /// Dust behind the feet: how far into the run, and which way it goes.
     pub dust: Option<(f64, f64)>,
 }
@@ -203,11 +213,16 @@ impl Default for Look {
             raised: 0.0,
             crumbs: 0.0,
             folder: false,
+            turned: None,
+            trace: 0.0,
             outfit: Outfit::Shirt,
             hair: None,
             sticker: true,
             aloft: false,
+            cast: Cast::Shark,
+            plump: 0.0,
             bust: false,
+            wall: 0.0,
             dust: None,
         }
     }
@@ -369,6 +384,68 @@ fn around_elbow(k: &Arm, flip: f64, r: f64, p: [f64; 2]) -> [f64; 2] {
         ([at(0), at(1)], [tx / m, ty / m])
     };
     [px - ty * y, py + tx * y]
+}
+
+/// How long a sleeve that covers the hand goes on past the wrist.
+const PAST: f64 = 80.0;
+
+/// The part of a long sleeve past the wrist: it hangs a little, and is late.
+struct Cuff {
+    long: f64,
+    turn: f64,
+}
+
+impl Cuff {
+    fn of(k: &Arm, out: f64, near: f64, speed: [f64; 2], holds: bool) -> Self {
+        let [c, s] = k.v;
+        // Toward the ground, and outward if it points right up.
+        let hang = if holds {
+            -c * 1.2
+        } else {
+            c * 0.95 - s * out * 0.3
+        };
+        let late = (s * speed[0] - c * speed[1]) * 0.0016;
+        Self {
+            // Two sleeves together, or one before the face, take less room.
+            long: PAST * (1.0 - 0.35 * near),
+            turn: (hang * 0.42 + late.clamp(-0.5, 0.5)).clamp(-0.9, 0.9),
+        }
+    }
+
+    /// The middle of the sleeve `o` past the wrist, and where it points.
+    fn along(&self, k: &Arm, o: f64) -> ([f64; 2], [f64; 2]) {
+        let a = self.turn * o / self.long;
+        let (ahead, aside) = if self.turn.abs() < 1e-4 {
+            (o, 0.0)
+        } else {
+            let r = self.long / self.turn;
+            (r * a.sin(), r * (1.0 - a.cos()))
+        };
+        let ([c, s], (sa, ca)) = (k.v, a.sin_cos());
+        (
+            [
+                k.wrist[0] + c * ahead - s * aside,
+                k.wrist[1] + s * ahead + c * aside,
+            ],
+            [c * ca - s * sa, s * ca + c * sa],
+        )
+    }
+
+    fn place(&self, k: &Arm, flip: f64, r: f64, p: [f64; 2]) -> [f64; 2] {
+        if p[0] <= 100.0 {
+            return around_elbow(k, flip, r, p);
+        }
+        let (at, [tx, ty]) = self.along(k, (p[0] - 100.0) * self.long / PAST);
+        let y = p[1] * flip;
+        [at[0] - ty * y, at[1] + tx * y]
+    }
+
+    /// The middle of its opening, and how something that comes out of it is
+    /// turned.
+    fn mouth(&self, k: &Arm) -> ([f64; 2], f64) {
+        let (at, [tx, ty]) = self.along(k, self.long);
+        (at, tx.atan2(-ty))
+    }
 }
 
 /// How far down the whole body is: sitting, and with the knees bent.
@@ -571,6 +648,11 @@ impl Body<'_> {
         pen.shift(330.0 + v[K::Px], 686.0 - v[K::Jump]);
         let thin = self.turn.map_or(1.0, |t| 0.76 + 0.24 * t.cos().abs());
         pen.scale((1.0 + v[K::Squash]) * thin, 1.0 - v[K::Squash]);
+        if o.cast == Cast::Gordita {
+            // Squashed, as the plush.
+            let k = smooth(o.plump);
+            pen.scale(0.94 + 0.23 * k, 1.0 - 0.1 * k);
+        }
         pen.mat = pen.mat.turn(v[K::Lean]);
         pen.shift(-330.0, -686.0);
 
@@ -591,16 +673,27 @@ impl Body<'_> {
                 520.0 + (-5.0 + dx * s + dy * c) * z,
             ]
         };
+        // A plump belly gives more than the rest.
+        let belly = if o.cast == Cast::Gordita {
+            v[K::Squash] * 1.6 + (wagp * 1.6).sin() * 0.018 * v[K::Wag].min(1.3)
+        } else {
+            0.0
+        };
         let chest_r = v[K::ChestR] + ((v[K::Ry] - v[K::Ly]) / 150.0).clamp(-1.0, 1.0) * 0.085;
         // From the hips to the chest, each with its own shift and lean.
         let spine = |[x, y]: [f64; 2]| {
             let t = smooth((500.0 - y) / 85.0);
             [
-                torso(x, 8.0) + mix(v[K::HipX], v[K::ChestX], t),
+                torso(x, 8.0) + mix(v[K::HipX], v[K::ChestX], t) + (x - 330.0) * belly * (1.0 - t),
                 y + (x - 330.0) * mix(v[K::HipR], chest_r, t),
             ]
         };
-        let hips = |[x, y]: [f64; 2]| [x + v[K::HipX], y + (x - 330.0) * v[K::HipR]];
+        let hips = |[x, y]: [f64; 2]| {
+            [
+                x + v[K::HipX] + (x - 330.0) * belly,
+                y + (x - 330.0) * v[K::HipR],
+            ]
+        };
         let hair_warp = |x: f64, y: f64| {
             let y = if lying && y > 372.0 {
                 372.0 + (y - 372.0) * 0.6
@@ -620,6 +713,30 @@ impl Body<'_> {
                         * u,
                 y - v[K::Sway2].abs() * 5.0 * u * u,
             ]
+        };
+        // Tied at both sides of the head, it hangs from there.
+        let tied = |pen: &mut Pen| {
+            // A face alone is seen close: it would hang out of its frame.
+            let Some(tails) = o.cast.tails().filter(|_| !o.bust) else {
+                return;
+            };
+            pen.bent("coletas", &|[x, y]| {
+                let side = (x - 330.0).signum();
+                let down = clamp((y - tails.top) / tails.long);
+                let wave = (wagp * 0.9 - down * 3.0 + side * 0.45).sin();
+                let aside = (v[K::Sway2] * tails.swing + v[K::Sway] * 12.0) * down.powf(1.3)
+                    + wave * (3.0 + 8.0 * v[K::Wag].min(1.3)) * down * tails.soft;
+                let up = v[K::Sway2].abs() * tails.swing * 0.4 * down * down;
+                let (mut x, mut y) = (x, y);
+                if lying {
+                    [x, y] = tails.on_ground([x, y]);
+                } else if o.wall == side {
+                    // Close to the wall she climbs, not through it.
+                    let out = (x - 330.0).abs();
+                    x = 330.0 + side * (out - (out - 140.0).max(0.0) * 0.6);
+                }
+                [x + aside - gx * 7.0, y - up - gy * 3.0]
+            });
         };
         let hair = |a: f64, b: f64| {
             move |[x, y]: [f64; 2]| {
@@ -655,6 +772,7 @@ impl Body<'_> {
 
         if o.bust {
             head(pen);
+            tied(pen);
             pen.bent("pelo_atras", &hair(-7.0, -3.0));
             self.face(pen, (gx, gy), &face, &slide, &narrow, &hair(13.0, 5.0));
             pen.restore();
@@ -681,7 +799,7 @@ impl Body<'_> {
             }
         };
         let tail = |pen: &mut Pen| {
-            if hides {
+            if hides || !o.cast.tail() {
                 return;
             }
             pen.save();
@@ -733,7 +851,14 @@ impl Body<'_> {
         }
         if !o.back {
             head(pen);
+            // Long hair does not go through the ground.
+            let floor = pen.floor;
+            if lying {
+                pen.floor = Some(686.0);
+            }
+            tied(pen);
             pen.bent("pelo_atras", &hair(-7.0, -3.0));
+            pen.floor = floor;
             pen.restore();
         }
         if !lying && !hides {
@@ -806,6 +931,7 @@ impl Body<'_> {
         }
         head(pen);
         if o.back {
+            tied(pen);
             pen.bent("nuca", &hair(18.0, 0.0));
         } else {
             self.face(pen, (gx, gy), &face, &slide, &narrow, &hair(13.0, 5.0));
@@ -817,6 +943,12 @@ impl Body<'_> {
                 self.held(pen, prop);
             }
             arms(pen);
+            if o.trace > 0.02 && pen.whole() {
+                pen.save();
+                pen.mat = pen.mat.shift(352.0, 540.0).turn(-0.5).scale(1.2, 1.2);
+                pen.full("tajo", None, o.trace, None);
+                pen.restore();
+            }
             pen.restore();
         }
         if o.crumbs > 0.0 && o.crumbs < 1.0 && pen.whole() {
@@ -834,7 +966,9 @@ impl Body<'_> {
                 pen.shift(c, 687.0 - if s > 0.0 { 5.0 } else { 0.0 });
                 pen.scale(-s, 1.0);
                 pen.piece(worn(o.outfit, "brazo_piso", "brazo_piso2"));
-                pen.at("m_suelta", 33.0, -15.0, -0.04, 1.2);
+                if o.cast.dressed() {
+                    pen.at("m_suelta", 33.0, -15.0, -0.04, 1.2);
+                }
                 pen.restore();
             }
         } else if lying {
@@ -860,6 +994,10 @@ impl Body<'_> {
         } else {
             ([v[K::Lx], v[K::Ly]], 1.0, -1.0)
         };
+        if o.cast == Cast::Gordita {
+            // Around the belly.
+            to[0] += out * 30.0 * clamp((to[1] - 425.0) / 45.0);
+        }
         let s = spine([330.0 + out * 47.0, 415.0 - v[K::Breath] * 1.4]);
         // The hand goes around the shoulder, not through it.
         to[1] +=
@@ -938,6 +1076,33 @@ impl Body<'_> {
             pen.bent(worn(o.outfit, "sisa", "sisa2"), &seam);
         };
         let round = |most: f64| (k.a * 0.7).min(k.b * 0.7).min(most);
+        if !o.cast.dressed() {
+            // A sleeve longer than the arm.
+            let skin = |p: [f64; 2]| around_elbow(&k, flip, round(16.0), p);
+            sleeve(pen, "brazo2", &skin);
+            if pen.whole() && matches!(o.cast, Cast::Miku | Cast::Hachune) && right {
+                // Her number, which reads the right way.
+                pen.bent("marca", &|[x, y]| skin([x, -y]));
+            }
+            let holds = right && (o.candy || o.mic);
+            let cuff = Cuff::of(&k, out, near, speed, holds);
+            pen.bent("manga2", &|p| cuff.place(&k, flip, round(30.0), p));
+            if holds {
+                let ([x, y], turn) = cuff.mouth(&k);
+                let (piece, lean) = if o.mic {
+                    ("micro", 0.0)
+                } else {
+                    ("paleta", v[K::Tilt] * 0.01)
+                };
+                if let Some(bites) = o.bites {
+                    self.bitten(pen, [x, y], bites);
+                    return;
+                }
+                let turn = o.turned.filter(|_| !o.mic).unwrap_or(turn + lean);
+                pen.at(piece, x, y, turn, if o.mic { 1.25 } else { 1.0 });
+            }
+            return;
+        }
         if !shirt {
             hand(pen);
             let r = round(26.0);
@@ -1070,13 +1235,15 @@ impl Body<'_> {
         pen.save();
         pen.shift(v[K::LookX] * 2.0, v[K::LookY]);
         pen.bent("pelo_frente", fringe);
-        if v[K::Phones] > 0.03 {
+        let phones = v[K::Phones] > 0.03 && o.cast.phones();
+        if phones {
             pen.save();
             pen.shift(0.0, -60.0 * (1.0 - v[K::Phones]));
             let warp = |[x, y]: [f64; 2]| [x + gx * 4.0, y];
             pen.full("audifonos", Some(&warp), clamp(v[K::Phones] * 1.6), None);
             pen.restore();
-        } else if let Some(hair) = o.hair {
+        }
+        if let Some(hair) = o.hair.filter(|_| !phones || !o.cast.dressed()) {
             pen.bent(hair, &|[x, y]| {
                 [x + gx * 13.0 * (0.15 + 0.85 * roundness(x)), y + gy * 5.0]
             });
@@ -1180,12 +1347,44 @@ impl Body<'_> {
         pen.restore();
     }
 
+    /// What she eats out of her hand, from the hand at `from`: what is left
+    /// of it goes to her mouth.
+    fn bitten(&self, pen: &mut Pen, from: [f64; 2], bites: u8) {
+        let (v, o) = (self.v, self.o);
+        let leek = matches!(o.cast, Cast::Miku | Cast::Hachune);
+        let (piece, top) = match (bites, leek) {
+            (0, false) => ("paleta", 114.0),
+            (0, true) => ("paleta", 128.0),
+            (1, false) => ("paleta_1", 74.0),
+            (1, true) => ("paleta_1", 84.0),
+            (_, false) => ("paleta_2", 38.0),
+            (_, true) => ("paleta_2", 44.0),
+        };
+        let mouth = [330.0 + v[K::Hx] + v[K::ChestX], 374.0 + v[K::Hy]];
+        let (dx, dy) = (from[0] - mouth[0], from[1] - mouth[1]);
+        let far = nonzero(dx.hypot(dy));
+        let (dx, dy) = (dx / far, dy / far);
+        // The hand is on it wherever it is; its end, at the mouth or by it.
+        let size = 1.2;
+        let long = top * size + o.raised;
+        pen.at(
+            piece,
+            mouth[0] + dx * long,
+            mouth[1] + dy * long,
+            (-dx).atan2(dy),
+            size,
+        );
+    }
+
     /// What she has in her hands, in front of her.
     fn held(&self, pen: &mut Pen, prop: &'static str) {
         let (v, o) = (self.v, self.o);
         pen.save();
         pen.scale_at(330.0, 480.0, v[K::Pop], v[K::Pop]);
-        if prop == "panel" {
+        if prop == "paleta" {
+            // A huge one, to hold on to.
+            pen.at("paleta", 296.0, 556.0, 0.62, 1.95);
+        } else if prop == "panel" {
             pen.piece("panel");
             let turn = (self.clock * 10.0).floor() * PI / 4.0;
             pen.at("girando", 334.0, 496.0, turn, 1.1);

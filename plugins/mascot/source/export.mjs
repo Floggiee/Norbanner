@@ -1,5 +1,5 @@
 // Takes the mascot's drawing out of its prototype (`prototype.html`), and the
-// what came later out of `more.js`, as the plugin reads them:
+// other characters' out of `cast.js`, as the plugin reads them:
 // art/mascot.bin.
 //
 //   node source/export.mjs [folder]
@@ -23,7 +23,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 // What the page is asked: its layers, what a pose draws, its numbers, and
 // how she moves. It stands still otherwise.
 const hook = String.raw`
-window.LAYERS=()=>{const o={};for(const k in L)o[k]={fx:L[k].fx||0,items:L[k].map(i=>({...i,clip:i.clip||null}))};return JSON.stringify(o)};
+window.LAYERS=()=>{const o={};for(const k in L)o[k]={fx:L[k].fx||0,cut:L[k].cut||undefined,items:L[k].map(i=>({...i,clip:i.clip||null}))};return JSON.stringify(o)};
 window.REC=(fn)=>{const ops=[],st=[];let m=[1,0,0,1,0,0],a=1,fs='',ss='',lw=1,dash=[],path=[],nc=0;const R=v=>Math.round(v*1e3)/1e3;
  const mul=(b)=>{const c=m;m=[c[0]*b[0]+c[2]*b[1],c[1]*b[0]+c[3]*b[1],c[0]*b[2]+c[2]*b[3],c[1]*b[2]+c[3]*b[3],c[0]*b[4]+c[2]*b[5]+c[4],c[1]*b[4]+c[3]*b[5]+c[5]]};
  const pt=(x,y)=>[R(m[0]*x+m[2]*y+m[4]),R(m[1]*x+m[3]*y+m[5])];
@@ -46,8 +46,8 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mascot-'));
 let html = fs.readFileSync(path.join(here, 'prototype.html'), 'utf8');
 const mark = 'let n=0,ms=0,since=0;';
 if (!html.includes(mark)) throw new Error('the prototype changed: no place for the hook');
-const more = fs.readFileSync(path.join(here, 'more.js'), 'utf8');
-html = html.replace(mark, () => more + hook + mark).replace('}else requestAnimationFrame(loop);', '}');
+const cast = fs.readFileSync(path.join(here, 'cast.js'), 'utf8');
+html = html.replace(mark, () => cast + hook + mark).replace('}else requestAnimationFrame(loop);', '}');
 fs.writeFileSync(path.join(work, 'index.html'), html);
 
 const browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=' + PORT,

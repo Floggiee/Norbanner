@@ -2,6 +2,7 @@
 
 mod app;
 mod bubble;
+mod faces;
 mod food;
 mod gpu;
 mod guard;

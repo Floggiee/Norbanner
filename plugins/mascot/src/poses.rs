@@ -4,6 +4,7 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::{
+    cast::Cast,
     rig::{FIST, Hand, LOOSE, Look, Lying, OPEN, Sign},
     values::{K, Values, clamp, mix, smooth},
 };
@@ -83,6 +84,14 @@ poses! {
     Ducking "Se agacha",
     Hidden "Escondida",
     Special "Se luce",
+    // What those who carry something do with it.
+    Snacking "Se lo come",
+    Twirling "Lo hace girar",
+    Slashing "Da tajos",
+    Hugging "Lo abraza",
+    Puffing "Se pone gordita",
+    Leeking "Como en el video",
+    Serenading "Le canta al puerro",
 }
 
 /// The music's half beat, in radians a second: she dances to it.
@@ -161,14 +170,22 @@ impl Pose {
             | P::Walking
             | P::Strolling => Arms::Pocket,
             P::Sitting | P::Sad | P::Impressed | P::InRain => Arms::Lap,
-            P::Curious | P::Singing | P::Thinking | P::Ducking => Arms::OneAtMouth,
+            P::Curious | P::Singing | P::Serenading | P::Thinking | P::Ducking => Arms::OneAtMouth,
             P::Surprised | P::Annoyed | P::Storming => Arms::Chest,
-            P::Petted | P::Scared | P::Headphones => Arms::Cheeks,
+            P::Petted | P::Scared | P::Headphones | P::Puffing => Arms::Cheeks,
             P::Held | P::Falling | P::Leaping | P::Climbing | P::Slipping | P::Special => Arms::Up,
             P::Shy | P::Ashamed | P::Ill | P::LookingUp => Arms::Mouth,
-            P::Dancing | P::Waving | P::Farewell | P::Carrying => Arms::Wave,
+            P::Dancing
+            | P::Waving
+            | P::Farewell
+            | P::Carrying
+            | P::Twirling
+            | P::Leeking
+            | P::Slashing => Arms::Wave,
             P::Enjoying => Arms::Head,
-            P::Receiving | P::Eating | P::Chewing | P::Love => Arms::Object,
+            P::Receiving | P::Eating | P::Chewing | P::Love | P::Snacking | P::Hugging => {
+                Arms::Object
+            }
             P::Stretching | P::Spinning => Arms::Stretch,
             P::Lying
             | P::Sleeping
@@ -207,6 +224,8 @@ impl Pose {
                 | P::Headphones
                 | P::Receiving
                 | P::Eating
+                | P::Snacking
+                | P::Hugging
                 | P::Chewing
                 | P::Done
                 | P::Failed
@@ -303,6 +322,25 @@ impl Pose {
             ],
             P::Headphones => &[(Phones, 1.0), (Lid, 0.3), (BrowA, 6.0)],
             P::Receiving => &[(BrowY, -6.0), (Blush, 0.4), (Wag, 1.2), (LookY, 0.5)],
+            P::Snacking => &[
+                (Wag, 1.3),
+                (Lx, 308.0),
+                (Rx, 352.0),
+                (Ly, 462.0),
+                (Ry, 462.0),
+            ],
+            P::Twirling | P::Leeking => &[(Blush, 0.6), (Wag, 1.4)],
+            P::Serenading => &[(Blush, 0.7), (Wag, 1.0)],
+            P::Puffing => &[(Blush, 1.0), (Wag, 1.2)],
+            P::Slashing => &[(BrowA, 20.0), (BrowY, 4.0), (Wag, 1.3)],
+            P::Hugging => &[
+                (Blush, 1.1),
+                (Wag, 1.0),
+                (Lx, 268.0),
+                (Rx, 384.0),
+                (Ly, 494.0),
+                (Ry, 470.0),
+            ],
             P::Eating => &[
                 (Wag, 1.5),
                 (Lx, 308.0),
@@ -531,6 +569,44 @@ impl Pose {
                 front: true,
                 ..base
             },
+            P::Snacking => Look {
+                candy: true,
+                front: true,
+                ..base
+            },
+            P::Hugging => Look {
+                prop: Some("paleta"),
+                front: true,
+                ..face(
+                    "feliz",
+                    "gato",
+                    vec![Sign("corazon", 1, 1.25), Sign("corazon", 0, 0.9)],
+                )
+            },
+            P::Twirling => Look {
+                candy: true,
+                front: true,
+                ..face("open", "risa", notes())
+            },
+            P::Leeking => Look {
+                candy: true,
+                front: true,
+                ..face("open", "risa", notes())
+            },
+            P::Serenading => Look {
+                candy: true,
+                front: true,
+                ..face("feliz", "risa", notes())
+            },
+            P::Puffing => Look {
+                front: true,
+                ..face("feliz", "risa", vec![Sign("corazon", 0, 1.25)])
+            },
+            P::Slashing => Look {
+                candy: true,
+                front: true,
+                ..face("open", "gato", Vec::new())
+            },
             P::Chewing => Look {
                 prop: Some("panel"),
                 front: true,
@@ -721,6 +797,27 @@ impl Pose {
             P::Enjoying => v.set(&[(Tilt, sin(t * 5.4) * 7.0), (Squash, 0.02 * cos(t * 10.8))]),
             P::Headphones => v[Hy] = cos(t * 5.4).abs() * 7.0,
             P::Eating => eat(t, v),
+            P::Snacking => {
+                eat(t, v);
+                let b = bite(t);
+                let near = if b.open { 0.0 } else { 14.0 };
+                v.set(&[(Lx, 250.0), (Ly, 478.0), (LookX, 0.4), (LookY, 0.3)]);
+                v.set(&[(Rx, 420.0 + near), (Ry, 446.0 + near * 0.5)]);
+            }
+            P::Twirling => twirl(t, v),
+            P::Leeking => leek(t, v),
+            P::Serenading => {
+                sing(t, v);
+                v.set(&[(Rx, 416.0 + 3.0 * sin(t * BEAT / 2.0)), (Ry, 410.0)]);
+            }
+            P::Puffing => puff(t, v),
+            P::Slashing => slash(t, v),
+            P::Hugging => v.set(&[
+                (Tilt, 7.0 + sin(t * 2.6) * 5.0),
+                (Lean, sin(t * 2.6) * 0.035),
+                (Squash, 0.015 * sin(t * 5.2)),
+                (Sway, -sin(t * 2.6) * 0.5),
+            ]),
             P::Chewing => v.set(&[
                 (Cheek, 0.6 + 0.5 * sin(t * 14.0)),
                 (Hy, sin(t * 14.0) * 2.0),
@@ -773,6 +870,29 @@ impl Pose {
             Pose::Dancing => dance_look(t, look),
             Pose::Singing => sing_look(t, look),
             Pose::Eating => eat_look(t, look),
+            Pose::Snacking => {
+                eat_look(t, look);
+                let b = bite(t);
+                // In one hand, close to her mouth between bites.
+                look.prop = None;
+                look.candy = b.taken < 3;
+                look.raised = if b.open && b.f > 0.12 { 0.0 } else { 20.0 };
+                look.folder = true;
+            }
+            Pose::Slashing => slash_look(t, look),
+            Pose::Serenading => {
+                sing_look(t, look);
+                // Its white end is the microphone.
+                look.turned = Some(PI * 0.5 - 0.42);
+            }
+            Pose::Puffing => {
+                (look.eyes, look.mouth) = if t < 0.7 {
+                    ("apretado", "mastica")
+                } else {
+                    ("feliz", "risa")
+                };
+            }
+            Pose::Twirling => look.turned = Some(t * BEAT * 2.0),
             Pose::Storming => storm_look(t, look),
             Pose::Spinning => spin_look(t, look),
             Pose::Special => {
@@ -890,6 +1010,235 @@ fn dance(t: f64, v: &mut Values) {
             (Sway, -1.3),
         ]),
     }
+}
+
+/// The seconds of a whole dance: sixteen beats.
+const DANCE: f64 = 16.0 * PI / BEAT;
+
+/// Whether the long sleeves have their own dance now: always when they show
+/// it off, and every other time when they dance.
+fn swings(pose: Pose, t: f64) -> bool {
+    pose == Pose::Special || (pose == Pose::Dancing && (t / DANCE) as i64 % 2 == 0)
+}
+
+/// What those with sleeves longer than their arms do in their own way: both
+/// sleeves fly to one side and then to the other, and the body with them.
+pub fn sleeves(pose: Pose, t: f64, v: &mut Values) {
+    use K::*;
+    // Their brows are at rest where hers already frown.
+    if matches!(pose, Pose::Normal | Pose::Looking | Pose::Sitting) {
+        v[BrowA] = 0.0;
+    }
+    if pose == Pose::Normal {
+        v.set(&[(Rx, 448.0), (Ry, 440.0)]);
+    }
+    if !swings(pose, t) {
+        return;
+    }
+    // It stays at each side for a moment, with a bounce on every beat.
+    let s = (sin(t * BEAT / 2.0) * 2.4).clamp(-1.0, 1.0);
+    let s = s * (1.5 - 0.5 * s * s);
+    let bounce = cos(t * BEAT).abs();
+    let low = sin(t * BEAT) * 7.0;
+    let (right, left) = ((1.0 + s) / 2.0, (1.0 - s) / 2.0);
+    v.set(&[
+        (Lx, mix(192.0, 372.0, right)),
+        (Ly, mix(462.0, 422.0, right) + low),
+        (Rx, mix(468.0, 288.0, left)),
+        (Ry, mix(462.0, 422.0, left) - low),
+        (Lean, s * 0.07),
+        (Tilt, s * 7.0),
+        (HipX, -s * 10.0),
+        (HipR, s * 0.05),
+        (ChestX, s * 7.0),
+        (ChestR, s * 0.06),
+        (Gb, -s * 0.4),
+        (Gx, -s * 0.35),
+        (Dip, 9.0 * bounce),
+        (Jump, (1.0 - bounce) * 7.0),
+        (Squash, 0.02 * bounce),
+        (Sway, -s * 0.8),
+        (Fl, 292.0),
+        (Fr, 368.0),
+        (Fly, 655.0 - 14.0 * right * (1.0 - bounce)),
+        (Fry, 655.0 - 14.0 * left * (1.0 - bounce)),
+        (Pl, 0.0),
+        (Pr, 0.0),
+        (Blush, 1.0),
+    ]);
+}
+
+pub fn sleeves_look(pose: Pose, t: f64, look: &mut Look) {
+    if swings(pose, t) {
+        (look.eyes, look.mouth) = ("feliz", "risa");
+        (look.wink, look.spin) = (None, None);
+        look.front = true;
+    }
+}
+
+/// Whether she goes with what she carries in her hand.
+fn takes(pose: Pose) -> bool {
+    matches!(
+        pose,
+        Pose::Looking
+            | Pose::Sitting
+            | Pose::Happy
+            | Pose::Walking
+            | Pose::Strolling
+            | Pose::Running
+            | Pose::Jumping
+            | Pose::Waving
+            | Pose::Farewell
+            | Pose::Held
+    )
+}
+
+/// Those who carry something hold it up as they go.
+pub fn carry(pose: Pose, clock: f64, v: &mut Values) {
+    use K::*;
+    if matches!(
+        pose,
+        Pose::Looking | Pose::Sitting | Pose::Happy | Pose::Walking | Pose::Strolling
+    ) {
+        v.set(&[(Rx, 448.0), (Ry, 442.0 + 4.0 * sin(clock * 5.0))]);
+    }
+}
+
+pub fn carry_look(pose: Pose, look: &mut Look) {
+    if takes(pose) {
+        look.candy = true;
+        look.pocket = false;
+        look.front = true;
+    }
+    if pose == Pose::Running {
+        look.turned = Some(0.5);
+    }
+}
+
+/// What each likes to do with what it carries, and for how long.
+#[must_use]
+pub fn own(cast: Cast) -> &'static [(Pose, f64)] {
+    match cast {
+        Cast::Miku => &[
+            (Pose::Twirling, 6.0),
+            (Pose::Leeking, 6.0),
+            (Pose::Serenading, 9.0),
+            (Pose::Snacking, 3.5),
+        ],
+        Cast::Teto => &[
+            (Pose::Snacking, 3.5),
+            (Pose::Slashing, 4.4),
+            (Pose::Hugging, 6.0),
+        ],
+        _ => &[],
+    }
+}
+
+/// Up and down without end, with the whole body, as in the video.
+fn leek(t: f64, v: &mut Values) {
+    use K::*;
+    let (s, c) = (sin(t * BEAT * 1.6), cos(t * BEAT * 0.8));
+    v.set(&[
+        (Rx, 466.0),
+        (Ry, 396.0 + 52.0 * s),
+        (Lx, 248.0),
+        (Ly, 486.0),
+        (Tilt, c * 4.0),
+        (Hy, 3.0 * s),
+        (Lean, c * 0.02),
+        (Dip, 5.0 + 5.0 * s),
+        (Squash, 0.015 * s),
+        (Sway, -c * 0.4),
+        (Blush, 0.8),
+    ]);
+}
+
+/// She holds her breath, and there it is: both hands to the belly.
+fn puff(t: f64, v: &mut Values) {
+    use K::*;
+    if t < 0.7 {
+        let k = smooth(t / 0.7);
+        v.set(&[
+            (Cheek, 1.6 * k),
+            (Hy, -7.0 * k),
+            (Squash, -0.04 * k),
+            (Hx, sin(t * 50.0) * 1.6 * k),
+        ]);
+        return;
+    }
+    // A pat, and another.
+    let pat = sin(t * 9.0).abs();
+    v.set(&[
+        (Lx, 262.0 - 8.0 * pat),
+        (Rx, 398.0 + 8.0 * pat),
+        (Ly, 474.0),
+        (Ry, 474.0),
+        (Squash, 0.03 * (1.0 - pat)),
+        (Tilt, sin(t * 4.5) * 4.0),
+        (Blush, 1.2),
+    ]);
+}
+
+/// It goes round and round in her hand, as in the video of the leek.
+fn twirl(t: f64, v: &mut Values) {
+    use K::*;
+    let (s, c) = (sin(t * BEAT), cos(t * BEAT).abs());
+    v.set(&[
+        (Rx, 452.0 + 5.0 * s),
+        (Ry, 400.0 + 6.0 * c),
+        (Lx, 226.0 - 8.0 * s),
+        (Ly, 410.0 + 14.0 * s),
+        (Tilt, s * 6.0),
+        (Lean, s * 0.03),
+        (HipX, -s * 9.0),
+        (HipR, s * 0.05),
+        (ChestX, s * 5.0),
+        (Gx, -0.2),
+        (Dip, 9.0 * c),
+        (Jump, (1.0 - c) * 5.0),
+        (Squash, 0.02 * c),
+        (Sway, -s * 0.7),
+        (Fly, 655.0 - 12.0 * s.max(0.0) * (1.0 - c)),
+        (Fry, 655.0 - 12.0 * (-s).max(0.0) * (1.0 - c)),
+    ]);
+}
+
+/// How long a cut takes, and where in it the arm comes down.
+const CUT: f64 = 1.1;
+
+/// How far down the arm is: 0 up, 1 at the end of the cut.
+fn cut(t: f64) -> f64 {
+    let u = (t % CUT) / CUT;
+    smooth((u - 0.4) / 0.14) - smooth((u - 0.72) / 0.28)
+}
+
+fn slash(t: f64, v: &mut Values) {
+    use K::*;
+    let k = cut(t);
+    v.set(&[
+        (Rx, mix(474.0, 372.0, k)),
+        (Ry, mix(352.0, 470.0, k)),
+        (Lx, mix(252.0, 206.0, k)),
+        (Ly, mix(448.0, 420.0, k)),
+        (Lean, mix(0.05, -0.07, k)),
+        (Tilt, mix(4.0, -5.0, k)),
+        (ChestX, mix(5.0, -8.0, k)),
+        (Gb, mix(0.35, -0.5, k)),
+        (Gx, mix(0.1, -0.45, k)),
+        (Dip, mix(3.0, 14.0, k)),
+        (Fl, mix(292.0, 268.0, k)),
+        (Fr, 372.0),
+        (Sway, mix(-0.4, 0.9, k)),
+        (Squash, 0.03 * k),
+    ]);
+}
+
+fn slash_look(t: f64, look: &mut Look) {
+    let (k, u) = (cut(t), (t % CUT) / CUT);
+    look.turned = Some(mix(0.55, -1.95, k));
+    look.mouth = if u > 0.4 && u < 0.75 { "risa" } else { "gato" };
+    // The trace it leaves in the air.
+    look.trace = clamp(1.0 - (u - 0.6).abs() / 0.12);
 }
 
 fn dance_look(t: f64, look: &mut Look) {

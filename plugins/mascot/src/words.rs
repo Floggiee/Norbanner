@@ -1,5 +1,11 @@
 //! What she says, and the words of her panel, in Norbanner's languages.
 
+mod own;
+
+pub use own::{about, own};
+
+use crate::cast::Cast;
+
 /// English, Spanish, French and Portuguese, in this order in every table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
@@ -56,7 +62,7 @@ pub enum About {
     /// Found, and comes out.
     Found,
     Slipped,
-    /// Shows what she can do.
+    /// Shows what it can do.
     Shows,
 }
 
@@ -154,18 +160,6 @@ impl About {
             ],
             Self::Bored => &[
                 [
-                    "I could eat a folder.",
-                    "Me comería una carpeta.",
-                    "Je mangerais bien un dossier.",
-                    "Eu comeria uma pasta.",
-                ],
-                [
-                    "I'm not lazy. I'm saving energy.",
-                    "No es pereza. Es ahorro de energía.",
-                    "Je ne suis pas paresseuse. J'économise.",
-                    "Não é preguiça. É economia de energia.",
-                ],
-                [
                     "Got any sweets?",
                     "¿Tienes algún dulce?",
                     "Tu as des bonbons ?",
@@ -206,20 +200,12 @@ impl About {
                 ["…don't stop.", "…no pares.", "…continue.", "…não pare."],
                 ["Hehe.", "Jeje.", "Héhé.", "Hehe."],
             ],
-            Self::PettedTooMuch => &[
-                [
-                    "I bite, you know.",
-                    "Sabes que muerdo, ¿no?",
-                    "Je mords, tu sais.",
-                    "Você sabe que eu mordo, né?",
-                ],
-                [
-                    "Okay, that's enough.",
-                    "Bueno, ya, ya.",
-                    "Bon, ça suffit.",
-                    "Tá bom, já chega.",
-                ],
-            ],
+            Self::PettedTooMuch => &[[
+                "Okay, that's enough.",
+                "Bueno, ya, ya.",
+                "Bon, ça suffit.",
+                "Tá bom, já chega.",
+            ]],
             Self::Held => &[
                 [
                     "Hey! Put me down!",
@@ -319,20 +305,12 @@ impl About {
                 "Ta batterie est comme moi : à plat.",
                 "Sua bateria está como eu: no fim.",
             ]],
-            Self::Raining => &[
-                [
-                    "It's raining. Finally, my weather.",
-                    "Está lloviendo. Por fin, mi clima.",
-                    "Il pleut. Enfin un temps pour moi.",
-                    "Está chovendo. Enfim, meu clima.",
-                ],
-                [
-                    "It's raining. Good day to stay in.",
-                    "Está lloviendo. Día de quedarse.",
-                    "Il pleut. On reste au chaud.",
-                    "Está chovendo. Dia de ficar em casa.",
-                ],
-            ],
+            Self::Raining => &[[
+                "It's raining. Good day to stay in.",
+                "Está lloviendo. Día de quedarse.",
+                "Il pleut. On reste au chaud.",
+                "Está chovendo. Dia de ficar em casa.",
+            ]],
             Self::Cold => &[[
                 "It's cold. I want a blanket.",
                 "Hace frío. Quiero una manta.",
@@ -418,10 +396,16 @@ impl About {
         }
     }
 
-    /// One of its lines; `chance` from 0 to 1.
+    /// One of the lines this character has for it; `chance` from 0 to 1.
     #[must_use]
-    pub fn line(self, lang: Lang, chance: f64) -> &'static str {
-        let lines = self.lines();
+    pub fn line(self, cast: Cast, lang: Lang, chance: f64) -> &'static str {
+        let (own, all) = (own(cast, self), self.lines());
+        // Its own come up as often as all the others.
+        let (lines, chance) = match chance * 2.0 {
+            _ if own.is_empty() => (all, chance),
+            twice if twice < 1.0 => (own, twice),
+            twice => (all, twice - 1.0),
+        };
         let i = (chance * lines.len() as f64) as usize;
         lines[i.min(lines.len() - 1)][lang as usize]
     }
@@ -429,11 +413,33 @@ impl About {
 
 const PANEL: &[(&str, [&str; 4])] = &[
     ("name", ["Mascot", "Mascota", "Mascotte", "Mascote"]),
-    ("tab_ask", ["Actions", "Acciones", "Actions", "Ações"]),
     (
-        "tab_dress",
-        ["Wardrobe", "Vestuario", "Garde-robe", "Vestuário"],
+        "with_bread",
+        [
+            "With her bread",
+            "Con su pan",
+            "Avec son pain",
+            "Com o pão dela",
+        ],
     ),
+    (
+        "with_leek",
+        [
+            "With her leek",
+            "Con su puerro",
+            "Avec son poireau",
+            "Com o alho-poró",
+        ],
+    ),
+    ("snack", ["Eat it", "Comérselo", "Manger", "Comer"]),
+    ("twirl", ["Twirl", "Hacer girar", "Moulinet", "Rodar"]),
+    ("slash", ["Slash", "Espadazos", "Escrime", "Espada"]),
+    ("hug", ["Hug", "Abrazarlo", "Câlin", "Abraçar"]),
+    ("plump", ["Plump", "Gordita", "Dodue", "Gordinha"]),
+    ("video", ["The video", "El video", "La vidéo", "O vídeo"]),
+    ("serenade", ["Serenade", "Cantarle", "Sérénade", "Serenata"]),
+    ("tab_ask", ["Actions", "Acciones", "Actions", "Ações"]),
+    ("tab_dress", ["Character", "Personaje", "Perso", "Quem"]),
     ("tab_more", ["Settings", "Ajustes", "Réglages", "Ajustes"]),
     ("come", ["Come", "Ven aquí", "Viens", "Vem cá"]),
     ("walk", ["Walk", "Pasear", "Balade", "Passear"]),
@@ -441,6 +447,7 @@ const PANEL: &[(&str, [&str; 4])] = &[
     ("climb", ["Climb", "Trepar", "Grimper", "Escalar"]),
     ("hide", ["Hide", "Esconderse", "Se cacher", "Esconder"]),
     ("show", ["Show off", "Lucirse", "Briller", "Exibir-se"]),
+    ("who", ["Who", "Quién", "Qui", "Quem"]),
     ("wave", ["Wave", "Saludar", "Saluer", "Acenar"]),
     ("dance", ["Dance", "Bailar", "Danser", "Dançar"]),
     ("sing", ["Sing", "Cantar", "Chanter", "Cantar"]),
@@ -460,12 +467,9 @@ const PANEL: &[(&str, [&str; 4])] = &[
             "Comportamento",
         ],
     ),
-    ("calm", ["Calm", "Tranquila", "Calme", "Calma"]),
-    (
-        "playful",
-        ["Playful", "Juguetona", "Joueuse", "Brincalhona"],
-    ),
-    ("naughty", ["Naughty", "Traviesa", "Espiègle", "Travessa"]),
+    ("calm", ["Calm", "Calma", "Calme", "Calma"]),
+    ("playful", ["Playful", "Juego", "Jeu", "Brincadeira"]),
+    ("naughty", ["Naughty", "Travesura", "Malice", "Travessura"]),
     (
         "calm_hint",
         [
@@ -494,8 +498,8 @@ const PANEL: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("size", ["Size", "Tamaño", "Taille", "Tamanho"]),
-    ("small", ["Small", "Pequeña", "Petite", "Pequena"]),
-    ("medium", ["Medium", "Mediana", "Moyenne", "Média"]),
+    ("small", ["Small", "Pequeño", "Petite", "Pequeno"]),
+    ("medium", ["Medium", "Mediano", "Moyenne", "Médio"]),
     ("large", ["Large", "Grande", "Grande", "Grande"]),
     ("huge", ["Huge", "Enorme", "Énorme", "Enorme"]),
     ("clothes", ["Clothes", "Ropa", "Vêtements", "Roupa"]),
@@ -566,18 +570,37 @@ mod tests {
     fn everything_she_says_is_in_every_language() {
         for about in About::ALL {
             assert!(!about.lines().is_empty(), "{about:?}");
-            for line in about.lines() {
+            let own = Cast::ALL.into_iter().flat_map(|cast| own(cast, about));
+            for line in about.lines().iter().chain(own) {
                 for text in line {
                     let length = text.chars().count();
                     assert!(length > 2 && length <= 60, "{about:?}: {text}");
                 }
             }
             for chance in [0.0, 0.5, 0.999, 1.0] {
-                assert!(!about.line(Lang::Es, chance).is_empty());
+                assert!(!about.line(Cast::Miga, Lang::Es, chance).is_empty());
             }
         }
         for (key, all) in PANEL {
             assert!(all.iter().all(|w| !w.is_empty()), "{key}");
+        }
+    }
+
+    #[test]
+    fn everybody_has_things_of_their_own_to_say() {
+        for cast in Cast::ALL {
+            let first = About::Bored.line(cast, Lang::En, 0.0);
+            assert_eq!(first, own(cast, About::Bored)[0][0]);
+            assert!(!about(cast, Lang::En).0.is_empty());
+            // Nobody but her is a shark.
+            for text in About::ALL
+                .map(|a| a.lines())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                assert!(!text.to_lowercase().contains("shark"), "{text}");
+            }
         }
     }
 

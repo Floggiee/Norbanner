@@ -4,6 +4,7 @@
 use std::f64::consts::PI;
 
 use crate::{
+    cast::Cast,
     mesh::Frame,
     poses::{BEAT, Pose},
     rig::{Elbows, Look, Outfit, Sign, character, drop_of, signs},
@@ -143,6 +144,10 @@ pub struct Mascot {
     whim_at: f64,
     world: World,
     seed: u64,
+    pub cast: Cast,
+    /// How much of the bread shows on her (0-1), and for how long it will.
+    plump: f64,
+    fat_for: f64,
     /// Without animations: she only changes pose.
     pub still: bool,
 }
@@ -181,6 +186,9 @@ impl Mascot {
             whim_at: 12.0,
             world: World::default(),
             seed: seed | 1,
+            cast: Cast::Shark,
+            plump: 0.0,
+            fat_for: 0.0,
             still: false,
         }
     }
@@ -232,8 +240,57 @@ impl Mascot {
 
     /// Asks her to do something for a while.
     pub fn play(&mut self, pose: Pose, seconds: f64) {
+        if pose == Pose::Puffing && self.fat_for > 0.0 {
+            // Asked again, she is thin again.
+            self.fat_for = 0.0;
+            self.play(Pose::Happy, 2.0);
+            return;
+        }
         self.whim = Some((pose, self.clock + seconds));
         self.idle = 0.0;
+    }
+
+    /// Who is seen now: Teto may be plump, and Miku as in the video.
+    #[must_use]
+    pub fn guise(&self) -> Cast {
+        match self.cast {
+            Cast::Teto if self.plump > 0.0 => Cast::Gordita,
+            Cast::Miku if self.pose == Pose::Leeking => Cast::Hachune,
+            cast => cast,
+        }
+    }
+
+    /// The bread shows a moment after it is eaten, and wears off.
+    fn swell(&mut self, dt: f64) {
+        /// How long it takes to show, and how long each thing lasts.
+        const TAKES: f64 = 0.45;
+        const EATEN: f64 = 60.0;
+        const ASKED: f64 = 180.0;
+        let t = self.clock - self.since;
+        if self.cast != Cast::Teto {
+            (self.plump, self.fat_for) = (0.0, 0.0);
+            return;
+        }
+        let was = self.fat_for > 0.0;
+        self.fat_for = (self.fat_for - dt).max(0.0);
+        match self.pose {
+            Pose::Snacking | Pose::Eating if t > 2.8 => self.fat_for = self.fat_for.max(EATEN),
+            // Not if she has just been asked to be thin.
+            Pose::Puffing if t > 0.7 && matches!(self.whim, Some((Pose::Puffing, _))) => {
+                self.fat_for = ASKED;
+            }
+            _ => {}
+        }
+        let fat = self.fat_for > 0.0;
+        if fat != was {
+            self.speed[K::Squash] += if fat { 2.2 } else { -1.6 };
+        }
+        let step = dt / TAKES;
+        self.plump = if fat {
+            (self.plump + step).min(1.0)
+        } else {
+            (self.plump - step).max(0.0)
+        };
     }
 
     /// Leaves what she was doing, a nap too: something else is asked.
@@ -349,7 +406,12 @@ impl Mascot {
             return None;
         }
         let along = if self.v[K::Tail] < 0.0 { 660.0 - x } else { x };
-        if along > 425.0 && along < 630.0 && y > 320.0 + down && y < 560.0 + down {
+        if self.cast.tail()
+            && along > 425.0
+            && along < 630.0
+            && y > 320.0 + down
+            && y < 560.0 + down
+        {
             return Some(Spot::Tail);
         }
         ((x - 330.0).abs() < 95.0 && y > 400.0 && y < 690.0).then_some(Spot::Body)
@@ -569,6 +631,7 @@ impl Mascot {
     pub fn step(&mut self, dt: f64) {
         self.clock += dt;
         self.wag += dt * (1.5 + self.v[K::Wag] * 1.5);
+        self.swell(dt);
         self.idle += dt;
         self.petted = (self.petted - dt * 0.6).max(0.0);
         if self.petted <= 0.0 {
@@ -658,6 +721,12 @@ impl Mascot {
             crate::poses::stride(pose, gait.phase, gait.dir, &mut to);
             // Forward to gather speed; back on the heels to stop.
             to[K::Lean] += gait.dir * gait.drive * if gait.drive > 0.0 { 0.09 } else { 0.24 };
+        }
+        if !self.cast.dressed() && !self.still {
+            crate::poses::sleeves(pose, self.clock - self.since, &mut to);
+            if self.cast.carries() {
+                crate::poses::carry(pose, self.clock, &mut to);
+            }
         }
         let hides = look.peek != 0.0;
         let lies = look.lying != crate::rig::Lying::No;
@@ -778,9 +847,21 @@ impl Mascot {
             look.prop = None;
         }
         (look.outfit, look.hair) = (outfit, hair);
+        look.cast = self.guise();
+        look.plump = self.plump;
+        if !self.cast.dressed() {
+            (look.outfit, look.hair) = (Outfit::Shirt, Some("adorno"));
+            if self.cast.carries() {
+                crate::poses::carry_look(self.pose, &mut look);
+            }
+            if self.face_at.is_none() && !self.still {
+                crate::poses::sleeves_look(self.pose, self.clock - self.since, &mut look);
+            }
+        }
         if self.pose == Pose::Special {
+            let sign = self.cast.sign();
             look.signs = (0..4)
-                .map(|i| Sign("corazon", i, 1.35 - 0.12 * i as f64))
+                .map(|i| Sign(sign, i, 1.35 - 0.12 * i as f64))
                 .collect();
         }
         if let Some(gait) = self.gait.filter(|g| g.pose == Pose::Running)
@@ -790,6 +871,9 @@ impl Mascot {
             look.dust = Some((gait.phase, gait.dir));
         }
         let on_wall = matches!(self.pose, Pose::Climbing | Pose::Slipping | Pose::Hauling);
+        if let Some(gait) = self.gait.filter(|_| on_wall) {
+            look.wall = gait.dir.signum();
+        }
         look.sticker = false;
         look.aloft = self.grab.is_some() || self.air.is_some() || on_wall;
         look
@@ -806,7 +890,10 @@ impl Mascot {
         for k in [K::Hx, K::Hy, K::Px, K::Jump, K::Lean, K::Squash, K::ChestX] {
             v[k] = 0.0;
         }
-        let mut frame = Frame::default();
+        let mut frame = Frame {
+            cast: look.cast,
+            ..Frame::default()
+        };
         character(
             &mut frame,
             &v,
@@ -821,7 +908,10 @@ impl Mascot {
 
     /// Her triangles now.
     pub fn frame(&mut self, look: &Look) -> Frame {
-        let mut frame = Frame::default();
+        let mut frame = Frame {
+            cast: look.cast,
+            ..Frame::default()
+        };
         character(
             &mut frame,
             &self.v,
@@ -844,7 +934,10 @@ impl Mascot {
         let mut look = pose.look();
         pose.act(t, &mut look);
         change(&mut look);
-        let mut frame = Frame::default();
+        let mut frame = Frame {
+            cast: look.cast,
+            ..Frame::default()
+        };
         let wag = t * (1.5 + v[K::Wag] * 1.5);
         character(&mut frame, &v, &look, [[0.0; 2]; 2], None, wag, t);
         signs(&mut frame, &v, &look, t);
@@ -973,5 +1066,40 @@ mod tests {
         ] {
             assert!(poses.contains(&pose), "{pose:?} in {poses:?}");
         }
+    }
+
+    #[test]
+    fn the_bread_shows_and_wears_off() {
+        let mut teto = Mascot::new(3);
+        teto.cast = Cast::Teto;
+        teto.play(Pose::Snacking, 3.5);
+        assert_eq!(teto.guise(), Cast::Teto);
+        wait(&mut teto, 4.0);
+        assert_eq!(teto.guise(), Cast::Gordita);
+        wait(&mut teto, 65.0);
+        assert_eq!(teto.guise(), Cast::Teto);
+        // Asked for, and asked again.
+        teto.play(Pose::Puffing, 3.0);
+        wait(&mut teto, 2.0);
+        assert_eq!(teto.guise(), Cast::Gordita);
+        teto.play(Pose::Puffing, 3.0);
+        wait(&mut teto, 2.0);
+        assert_eq!(teto.guise(), Cast::Teto);
+    }
+
+    #[test]
+    fn only_the_video_has_its_face() {
+        let mut miku = Mascot::new(3);
+        miku.cast = Cast::Miku;
+        assert_eq!(miku.guise(), Cast::Miku);
+        miku.play(Pose::Leeking, 2.0);
+        wait(&mut miku, 0.1);
+        assert_eq!(miku.guise(), Cast::Hachune);
+        wait(&mut miku, 4.0);
+        assert_eq!(miku.guise(), Cast::Miku);
+        // And nobody else gets plump.
+        miku.play(Pose::Snacking, 3.5);
+        wait(&mut miku, 5.0);
+        assert_eq!(miku.guise(), Cast::Miku);
     }
 }

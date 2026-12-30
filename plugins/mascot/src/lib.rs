@@ -8,6 +8,7 @@
 //! screen, and `words` is what she says.
 
 pub mod art;
+pub mod cast;
 pub mod dye;
 pub mod life;
 pub mod mesh;
@@ -17,9 +18,10 @@ pub mod roam;
 pub mod values;
 pub mod words;
 
+pub use cast::Cast;
 pub use life::{Gait, Mascot, Pace, Spot, World};
 pub use mesh::Frame;
 pub use rig::{Look, Outfit};
 
 /// The place she is drawn in, in her own units: left, top, width, height.
-pub const STAGE: (f64, f64, f64, f64) = (-44.0, -40.0, 760.0, 752.0);
+pub const STAGE: (f64, f64, f64, f64) = (-120.0, -40.0, 900.0, 752.0);

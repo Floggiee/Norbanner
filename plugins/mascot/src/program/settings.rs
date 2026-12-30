@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use norbanner_mascot::{
-    Outfit,
+    Cast, Outfit,
     dye::{Dyes, Zone},
     roam::Mood,
     words::Lang,
@@ -38,6 +38,8 @@ pub const MOODS: [(&str, Mood); 3] = [
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    /// Who lives on the screen.
+    pub character: String,
     pub size: String,
     pub clothes: String,
     pub hair: String,
@@ -50,6 +52,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            character: Cast::Shark.key().into(),
             size: "medium".into(),
             clothes: "shirt".into(),
             hair: "band".into(),
@@ -113,7 +116,15 @@ impl Settings {
         find(&HAIR, &self.hair, 2)
     }
 
+    pub fn cast(&self) -> Cast {
+        Cast::named(&self.character)
+    }
+
+    /// The user's colours, or those the character always has.
     pub fn dyes(&self) -> Dyes {
+        if !self.cast().dressed() {
+            return self.cast().dyes();
+        }
         let mut dyes = Dyes::default();
         for (name, color) in &self.colors {
             if let Some(zone) = Zone::named(name) {
@@ -173,6 +184,20 @@ mod tests {
         let dyes = some.dyes();
         assert_eq!(dyes.get(Zone::Skirt), Some([0x10, 0x20, 0x30]));
         assert_eq!(dyes.get(Zone::Tail), None);
+    }
+
+    #[test]
+    fn only_the_shark_girl_is_dyed() {
+        let mut some: Settings =
+            serde_json::from_str(r##"{"character":"miga","colors":{"skirt":"#102030"}}"##)
+                .unwrap_or_default();
+        assert_eq!(some.cast(), Cast::Miga);
+        assert_eq!(some.dyes(), Cast::Miga.dyes());
+        // Her clothes wait for her.
+        some.character = "shark".into();
+        assert_eq!(some.dyes().get(Zone::Skirt), Some([0x10, 0x20, 0x30]));
+        some.character = "nobody".into();
+        assert_eq!(some.cast(), Cast::Shark);
     }
 
     #[test]

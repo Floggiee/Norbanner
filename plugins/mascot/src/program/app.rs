@@ -10,6 +10,7 @@ use std::{
 use anyhow::{Context, Result};
 use norbanner_mascot::{
     Mascot, Pace, STAGE,
+    cast::Cast,
     poses::Pose,
     roam::{Area, Happening, Mood, Place as Around, Roamer, Wish},
     words::{About, Lang},
@@ -67,6 +68,7 @@ use windows::{
 
 use super::{
     bubble::Words,
+    faces::Faces,
     food::{self, Food},
     gpu::{Gpu, Layer, Scene},
     guard, log,
@@ -153,6 +155,8 @@ struct App {
     /// The window's top-left corner.
     origin: (i32, i32),
     her: Mascot,
+    /// Who was seen the last time.
+    guise: Cast,
     roamer: Roamer,
     around: Around,
     /// The screens with a film or a game.
@@ -462,6 +466,7 @@ impl App {
             again: now,
             origin: (left, top),
             her: Mascot::new(seed),
+            guise: Cast::default(),
             // From above: she drops in.
             roamer: Roamer::new([x, main.top + (main.bottom - main.top) * 0.25], seed),
             around: Around {
@@ -501,6 +506,7 @@ impl App {
             seed,
             restful: false,
         };
+        app.her.cast = app.settings.cast();
         app.quick();
         app.measure();
         Ok(app)
@@ -740,9 +746,6 @@ impl App {
         let Some(choice) = choice else { return };
         match choice {
             Choice::Do(pose, seconds) => {
-                if pose == Pose::Special {
-                    self.say(About::Shows, 1.0);
-                }
                 if self.roamer.on_ground() {
                     self.roamer.stay(seconds);
                     self.her.play(pose, seconds);
@@ -756,8 +759,17 @@ impl App {
                 if sure == Sure::Kept {
                     settings.save();
                 }
+                let who = settings.cast();
                 self.settings = settings;
                 self.measure();
+                if who != self.her.cast {
+                    self.her.cast = who;
+                    if self.roamer.on_ground() {
+                        self.roamer.stay(2.6);
+                        self.her.play(Pose::Special, 2.6);
+                    }
+                    self.say(About::Shows, 1.0);
+                }
                 return;
             }
             Choice::Ask(wish) => self.wish(wish),
@@ -792,7 +804,7 @@ impl App {
             return;
         }
         let pick = self.chance();
-        let text = about.line(self.lang, pick);
+        let text = about.line(self.her.guise(), self.lang, pick);
         let Some(stage) = &self.stage else { return };
         let scale = senses::scale_at(self.roamer.at) as f32;
         match Words::new(&stage.gpu, text, scale) {
@@ -1127,6 +1139,13 @@ impl App {
             }
             self.thrown = false;
         }
+        let guise = self.her.guise();
+        if guise != self.guise {
+            self.guise = guise;
+            if matches!(guise, Cast::Gordita | Cast::Hachune) {
+                self.say(About::Bored, 1.0);
+            }
+        }
         let pose = self.her.pose();
         if pose != self.pose {
             self.pose = pose;
@@ -1215,7 +1234,7 @@ impl App {
                     tab.draw(gpu, canvas, theme.bar, theme.ink)?;
                     if hidden {
                         let face = self.her.bust(outfit, hair);
-                        pipeline.over(gpu, canvas, &face, tab.head(canvas))?;
+                        pipeline.over(gpu, canvas, &face, tab.head(canvas, self.her.guise()))?;
                     }
                     Ok(())
                 })?;
@@ -1266,6 +1285,10 @@ impl App {
         match &mut self.panel {
             None => stage.panel.clear()?,
             Some(panel) => {
+                if let Some(side) = panel.wants_faces() {
+                    panel.faces = Faces::paint(gpu, pipeline, &self.settings, side)?;
+                    panel.stale = true;
+                }
                 if panel.stale {
                     (stage.panel)
                         .draw(&stage.scene, panel.size(), |canvas| panel.draw(gpu, canvas))?;

@@ -798,7 +798,12 @@ impl Roamer {
                 }
             }
             6 => self.wish = Some((Wish::Hide, self.clock + 40.0)),
-            7 => self.grant(Wish::Act(Pose::Special, 3.2), place, area, her),
+            7 => {
+                let own = crate::poses::own(her.cast);
+                let pick = (self.chance() * (own.len() + 1) as f64) as usize;
+                let (pose, long) = own.get(pick).copied().unwrap_or((Pose::Special, 3.2));
+                self.grant(Wish::Act(pose, long), place, area, her);
+            }
             5 if place.pointer.is_some_and(|p| area.holds(p)) => {
                 self.doing = Doing::Following {
                     until: self.clock + 8.0,

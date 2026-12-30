@@ -21,7 +21,14 @@ and falls asleep when nobody is there.
   sleep.
 - **Find her.** When she hides, a tab with her little face grows out of the bar.
   Click it and she comes out.
-- **Dress her.** Under *Wardrobe*: uniform or jacket, six things for her hair,
+- **Choose who lives there.** Under *Character*: the shark girl; **Nila**, who
+  plays records at night in a jacket several sizes too large; **Miga**, who
+  bakes; **Hatsune Miku**, with her leek; or **Kasane Teto**, with her bread.
+  Each has her own lines and something of her own in her hand.
+- **Ask Miku and Teto for more.** Miku twirls her leek, sings to it, eats it and
+  waves it as in the video. Teto eats her bread, hugs it, slashes with it, and
+  turns plump for a while.
+- **Dress the shark girl.** Under *Character* too: uniform or jacket, six things for her hair,
   and any colour you like for each part: her hair, its tips, her eyes, the bows,
   the clothes, the shoes and the tail. The shading follows the colour, and it all
   shows on her while you choose.
@@ -88,10 +95,23 @@ cargo build --release
 ```
 
 She is written in Rust and drawn with Direct3D. The original drawing is a page,
-[`source/prototype.html`](source/prototype.html), what came later in
-[`source/more.js`](source/more.js), and `source/export.mjs` turns them into
+[`source/prototype.html`](source/prototype.html), the other characters are in
+[`source/cast.js`](source/cast.js), and `source/export.mjs` turns them into
 `art/mascot.bin`.
 
-She is a fan drawing inspired by Ellen Joe, from *Zenless Zone Zero* (HoYoverse).
-She is not official nor connected with HoYoverse. The code is under the
-[MIT licence](../../LICENSE).
+## Credits and licence
+
+The code is under the [MIT licence](../../LICENSE). **The drawings of Hatsune
+Miku and Kasane Teto are not**: they are fan drawings, free and only for
+non-commercial use.
+
+- This program features an adaptation of Hatsune Miku, © Crypton Future Media,
+  INC. 2007, licensed under a
+  [CC BY-NC](https://creativecommons.org/licenses/by-nc/3.0/).
+- Kasane Teto © 線 (Sen) / Mayo Oyamano / TWINDRILL.
+- The shark girl is a fan drawing inspired by Ellen Joe, from *Zenless Zone Zero*
+  (HoYoverse).
+
+None of them is official, nor connected with or approved by Crypton Future Media,
+TWINDRILL or HoYoverse. If you want to reuse them, read
+[CHARACTERS.md](CHARACTERS.md) first.

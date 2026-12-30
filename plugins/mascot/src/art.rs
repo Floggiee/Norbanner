@@ -3,6 +3,8 @@
 
 use std::{collections::HashMap, sync::OnceLock};
 
+use crate::cast::Cast;
+
 /// One step of a path, in the piece's own units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -149,6 +151,10 @@ pub struct Piece {
 pub struct Art {
     pub pieces: Vec<Piece>,
     names: HashMap<String, usize>,
+    /// The pieces each character has of its own, by the name they replace.
+    own: HashMap<Cast, HashMap<String, usize>>,
+    /// And those that all but the shark girl have: mouths without fangs.
+    plain: HashMap<String, usize>,
 }
 
 struct Reader(&'static [u8]);
@@ -320,13 +326,35 @@ impl Art {
                 .enumerate()
                 .map(|(i, p)| (p.name.clone(), i))
                 .collect();
-            Art { pieces, names }
+            let under = |key: &str| -> HashMap<String, usize> {
+                let of = |(i, p): (usize, &Piece)| {
+                    let name = p.name.strip_prefix(key)?.strip_prefix('.')?;
+                    Some((name.to_owned(), i))
+                };
+                pieces.iter().enumerate().filter_map(of).collect()
+            };
+            let own = Cast::ALL.into_iter().map(|c| (c, under(c.key())));
+            Art {
+                own: own.collect(),
+                plain: under("llano"),
+                names,
+                pieces,
+            }
         })
     }
 
     #[must_use]
     pub fn find(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied()
+    }
+
+    /// The piece called `name`, as `cast` has it.
+    #[must_use]
+    pub fn of(&self, cast: Cast, name: &str) -> Option<usize> {
+        let of = |cast: Cast| self.own.get(&cast).and_then(|own| own.get(name));
+        let own = of(cast).or_else(|| cast.base().and_then(of));
+        let plain = || self.plain.get(name).filter(|_| cast != Cast::Shark);
+        (own.or_else(plain).copied()).or_else(|| self.find(name))
     }
 }
 
@@ -337,7 +365,7 @@ mod tests {
     #[test]
     fn the_whole_drawing_is_read() {
         let art = Art::get();
-        assert_eq!(art.pieces.len(), 128);
+        assert_eq!(art.pieces.len(), 272);
         for piece in &art.pieces {
             assert!(!piece.items.is_empty(), "{}", piece.name);
             let [l, t, r, b] = piece.bounds;
@@ -347,5 +375,25 @@ mod tests {
             }
         }
         assert!(art.find("cara").is_some() && art.find("nobody").is_none());
+        // Everybody has a head and clothes of its own, and shares the face.
+        for cast in Cast::ALL.into_iter().filter(|c| !c.dressed()) {
+            for own in [
+                "pelo_frente",
+                "pelo_atras",
+                "nuca",
+                "adorno",
+                "camisa2",
+                "falda2",
+                "zapato2",
+            ] {
+                let id = art.of(cast, own);
+                assert!(id.is_some() && id != art.find(own), "{cast:?}: {own}");
+            }
+            assert_eq!(art.of(cast, "nota"), art.find("nota"));
+            assert_eq!(art.of(cast, "b_o"), art.find("llano.b_o"));
+            for one in ["paleta_1", "paleta_2"] {
+                assert_eq!(art.of(cast, one).is_some(), cast.carries());
+            }
+        }
     }
 }

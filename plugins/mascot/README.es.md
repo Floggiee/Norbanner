@@ -23,7 +23,14 @@ piensa y se duerme cuando no hay nadie.
   estire, celebre, se siente o se duerma.
 - **Encontrarla.** Cuando se esconde, sale de la barra una pestaña con su carita.
   Haz clic en ella y sale.
-- **Vestirla.** En *Vestuario*: uniforme o chaqueta, seis opciones para el pelo, y
+- **Elegir quién vive ahí.** En *Personaje*: la chica tiburón; **Nila**, que pone
+  discos de noche con una chaqueta varias tallas grande; **Miga**, que hornea;
+  **Hatsune Miku**, con su puerro; o **Kasane Teto**, con su pan. Cada una tiene
+  sus frases y algo suyo en la mano.
+- **Pedirles más a Miku y a Teto.** Miku hace girar el puerro, le canta, se lo
+  come y lo agita como en el video. Teto se come el pan, lo abraza, da tajos con
+  él y se pone gordita un rato.
+- **Vestir a la chica tiburón.** También en *Personaje*: uniforme o chaqueta, seis opciones para el pelo, y
   el color que quieras en cada parte: el pelo, sus puntas, los ojos, los lazos,
   la ropa, los zapatos y la cola. Las sombras siguen al color, y todo se ve en
   ella mientras lo eliges.
@@ -89,10 +96,23 @@ cargo build --release
 ```
 
 Está escrita en Rust y se dibuja con Direct3D. El dibujo original es una página,
-[`source/prototype.html`](source/prototype.html), lo que vino después está en
-[`source/more.js`](source/more.js), y `source/export.mjs` los convierte en
+[`source/prototype.html`](source/prototype.html), los demás personajes están en
+[`source/cast.js`](source/cast.js), y `source/export.mjs` los convierte en
 `art/mascot.bin`.
 
-Es un dibujo de fan inspirado en Ellen Joe, de *Zenless Zone Zero* (HoYoverse).
-No es oficial ni tiene relación con HoYoverse. El código está bajo la
-[licencia MIT](../../LICENSE).
+## Créditos y licencia
+
+El código está bajo la [licencia MIT](../../LICENSE). **Los dibujos de Hatsune
+Miku y Kasane Teto no**: son dibujos de fan, gratuitos y solo para uso no
+comercial.
+
+- Este programa incluye una adaptación de Hatsune Miku, © Crypton Future Media,
+  INC. 2007, con licencia
+  [CC BY-NC](https://creativecommons.org/licenses/by-nc/3.0/deed.es).
+- Kasane Teto © 線 (Sen) / Mayo Oyamano / TWINDRILL.
+- La chica tiburón es un dibujo de fan inspirado en Ellen Joe, de *Zenless Zone
+  Zero* (HoYoverse).
+
+Nada de esto es oficial ni tiene relación con Crypton Future Media, TWINDRILL o
+HoYoverse, ni su aprobación. Si quieres reutilizarlos, lee antes
+[CHARACTERS.md](CHARACTERS.md).
