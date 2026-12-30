@@ -7,7 +7,7 @@
 //! System shortcuts cover builds where Explorer exposes a different service.
 
 mod switcher;
-pub use switcher::{DesktopSharing, move_windows};
+pub use switcher::{DesktopSharing, move_windows, rename, reorder};
 
 use std::{
     sync::{Mutex, PoisonError},
@@ -278,6 +278,18 @@ pub fn step(steps: i32, animate: bool) -> Option<Destination> {
         .saturating_add_signed(steps as isize)
         .min(desktops.list.len() - 1);
     switch(&desktops, index, animate, None)
+}
+
+/// Creates a new virtual desktop without switching away when Explorer exposes
+/// its internal service; falls back to the system shortcut otherwise.
+pub fn create() {
+    if let Some(result) = switcher::create() {
+        if let Err(error) = result {
+            crate::log::line(&format!("could not create virtual desktop: {error}"));
+        }
+        return;
+    }
+    crate::launcher::tap(&[VK_CONTROL, VK_LWIN, VK_D]);
 }
 
 /// Whether Explorer exposes a direct switch on this machine.

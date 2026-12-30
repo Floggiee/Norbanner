@@ -326,6 +326,10 @@ section!(
         neon_expand: f32 = 1.0,
         /// Brightness multiplier of the neon light (1 = the design's).
         neon_intensity: f32 = 1.0,
+        /// Subtle monochrome film grain over bars, drawers, and the start menu (0 = off, 1 = strong).
+        film_grain: f32 = 0.0,
+        /// Pixel size of each film grain cell (1.0 = fine, 6.0 = coarse).
+        film_grain_size: f32 = 1.5,
         /// How hard the shell works for its looks: `max` (performance
         /// first), `balanced` or `visual` (looks first). See
         /// `Appearance::performance`.
@@ -413,9 +417,23 @@ section!(Workspaces {
     app_display: WorkspaceAppDisplay = WorkspaceAppDisplay::default(),
 });
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
 section!(Notifications {
     /// Replace the Windows notification center shortcut and show Norbanner banners.
     enabled: bool = false,
+    /// Which screen corner floating notification banners appear in.
+    position: ScreenCorner = ScreenCorner::default(),
+    /// Which screen corner the virtual desktop switch indicator appears in.
+    workspace_position: ScreenCorner = ScreenCorner::default(),
 });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1738,6 +1756,8 @@ impl Config {
         a.neon_height = a.neon_height.clamp(0.25, 4.0);
         a.neon_expand = a.neon_expand.clamp(0.0, 3.0);
         a.neon_intensity = a.neon_intensity.clamp(0.2, 2.0);
+        a.film_grain = a.film_grain.clamp(0.0, 1.0);
+        a.film_grain_size = a.film_grain_size.clamp(1.0, 6.0);
         for scale in [
             &mut a.rounding,
             &mut a.spacing,
@@ -2640,6 +2660,22 @@ mod tests {
         let mut lh = Config::default();
         lh.launcher.bar_gap = 120.0;
         assert_eq!(lh.sanitized().launcher.bar_gap, 48.0);
+
+        let def = Config::default();
+        assert_eq!(def.notifications.position, ScreenCorner::BottomRight);
+        assert_eq!(def.notifications.workspace_position, ScreenCorner::BottomRight);
+        assert_eq!(def.appearance.film_grain, 0.0);
+        let mut grain = Config::default();
+        grain.appearance.film_grain = 2.5;
+        grain.appearance.film_grain_size = 0.2;
+        let mut grain = grain.sanitized();
+        assert_eq!(grain.appearance.film_grain, 1.0);
+        assert_eq!(grain.appearance.film_grain_size, 1.0);
+        grain.appearance.film_grain = -0.5;
+        grain.appearance.film_grain_size = 12.0;
+        let grain = grain.sanitized();
+        assert_eq!(grain.appearance.film_grain, 0.0);
+        assert_eq!(grain.appearance.film_grain_size, 6.0);
     }
 
     #[test]

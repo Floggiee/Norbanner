@@ -60,6 +60,7 @@ export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock" | "gnome
 export type GnomeDockShape = "island" | "notch";
 export type GnomeDockCorners = "rounded" | "pill";
 export type DesktopsPlacement = "topBar" | "dock";
+export type ScreenCorner = "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
 
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
@@ -82,6 +83,8 @@ export interface Config {
     neonHeight?: number;
     neonExpand?: number;
     neonIntensity?: number;
+    filmGrain?: number;
+    filmGrainSize?: number;
     performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
@@ -227,7 +230,7 @@ export interface Config {
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
-  notifications: { enabled: boolean };
+  notifications: { enabled: boolean; position?: ScreenCorner; workspacePosition?: ScreenCorner };
   osd: {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
     /** Each app's volume beside the main one. */

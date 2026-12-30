@@ -88,11 +88,19 @@ pub(crate) fn edge_px(depth: f32, scale: f32) -> i32 {
 
 const NOTCH_DEPTH: f32 = 8.0;
 
-fn banner_strip_top(scene: &BlobScene, bottom: i32) -> i32 {
+fn banner_strip_bounds(scene: &BlobScene, mut top: i32, mut bottom: i32, tall: i32) -> (i32, i32) {
     let reach = scene.card_shadow[0].max(scene.neon_reach * 5.5) + scene.outline_width + 1.0;
-    scene.floating.iter().fold(bottom, |top, card| {
-        top.min((card.rect.y - reach).floor() as i32)
-    })
+    let mid_y = tall as f32 * 0.5;
+    for card in &scene.floating {
+        if card.rect.center().1 < mid_y {
+            top = top
+                .max((card.rect.bottom() + reach).ceil() as i32)
+                .min(tall);
+        } else {
+            bottom = bottom.min((card.rect.y - reach).floor() as i32);
+        }
+    }
+    (top, bottom.max(top))
 }
 
 /// Animate auto-hide independently. Fullscreen already has its own curve,
@@ -1979,6 +1987,8 @@ impl Screen {
             neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
             neon_width: 0.0,
             neon_reach: 0.0,
+            film_grain: config.appearance.film_grain,
+            film_grain_size: config.appearance.film_grain_size,
             filled: self.filled,
             corners: self.corners,
             liquid: glass.as_ref().map(|(look, _)| Liquid {
@@ -2205,6 +2215,12 @@ impl Screen {
                     radius,
                     palette.surface.with_alpha(surface_alpha.max(0.96)),
                 );
+                ui.p.grain(
+                    card,
+                    radius,
+                    config.appearance.film_grain,
+                    config.appearance.film_grain_size,
+                );
                 ui.p.outline(card.inset(0.75), radius, 1.5, palette.outline_variant);
                 ui.block(card);
             }
@@ -2401,9 +2417,9 @@ impl Screen {
         let px = |v: f32| (v * s).ceil() as i32;
         let (l, t) = (px(left).min(wide), px(top).min(tall));
         let r = (wide - px(right)).max(l);
-        // The desktop notice slides horizontally. Include its entire path
-        // and shadow in one stable bottom strip, also covering other toasts.
-        let b = banner_strip_top(scene, tall - px(bottom)).max(t);
+        // Include floating banners and desktop notices in whichever vertical
+        // edge strip they occupy (both strips already span the full width).
+        let (t, b) = banner_strip_bounds(scene, t, tall - px(bottom), tall);
         let rect = |left, top, right, bottom| RECT {
             left,
             top,
@@ -2841,17 +2857,23 @@ mod tests {
             outline_width: 1.5,
             ..Default::default()
         };
-        assert_eq!(banner_strip_top(&scene, 1010), 1010);
+        assert_eq!(banner_strip_bounds(&scene, 0, 1010, 1080), (0, 1010));
         scene.floating.push(crate::render::FloatingBlob {
             rect: Rect::new(1680., 927.5, 200., 54.),
             radius: 12.,
             opacity: 0.1,
         });
-        assert_eq!(banner_strip_top(&scene, 1010), 911);
+        assert_eq!(banner_strip_bounds(&scene, 0, 1010, 1080), (0, 911));
         scene.floating[0].rect.x -= 16.;
         scene.floating[0].opacity = 1.;
-        assert_eq!(banner_strip_top(&scene, 1010), 911);
-        assert_eq!(banner_strip_top(&scene, 900), 900);
+        assert_eq!(banner_strip_bounds(&scene, 0, 1010, 1080), (0, 911));
+        assert_eq!(banner_strip_bounds(&scene, 0, 900, 1080), (0, 900));
+        scene.floating.push(crate::render::FloatingBlob {
+            rect: Rect::new(20., 24., 200., 54.),
+            radius: 12.,
+            opacity: 1.,
+        });
+        assert_eq!(banner_strip_bounds(&scene, 40, 1010, 1080), (95, 911));
     }
 
     #[test]

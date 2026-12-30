@@ -85,6 +85,15 @@ pub enum Action {
     StepDesktop(i32),
     /// Switches directly to virtual desktop `index` (creating it if needed).
     GoToDesktop(usize),
+    /// Creates a new virtual desktop from the dashboard.
+    AddDesktop,
+    /// Starts inline renaming of virtual desktop `id` inside the dashboard.
+    StartRenameDesktop(windows::core::GUID),
+    /// Moves virtual desktop `id` to position `index`.
+    ReorderDesktop {
+        id: windows::core::GUID,
+        index: usize,
+    },
     ScrollDestinations {
         hwnd: isize,
         workspaces: bool,

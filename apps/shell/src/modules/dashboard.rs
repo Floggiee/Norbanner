@@ -147,6 +147,8 @@ impl WorkspaceDrag {
 #[derive(Default)]
 pub struct DashState {
     pub workspace_drag: Option<WorkspaceDrag>,
+    /// Virtual desktop currently being renamed inline (`(id, text)`).
+    pub renaming: Option<(windows::core::GUID, String)>,
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
     /// The view shown in the dashboard.
@@ -221,6 +223,7 @@ impl DashState {
             return;
         }
         self.workspace_drag = None;
+        self.renaming = None;
         let indicator = self
             .tab_indicator
             .get_or_insert_with(|| Anim::new(self.page.index() as f32));
@@ -574,24 +577,56 @@ fn open_workspace_apps(
 fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
     let t = *ui.t;
     let pal = *ui.pal;
-    ui.card(area, t.rounding.extra_large);
+    let gap = t.spacing.medium;
+    // Narrow vertical strip sized only for the + icon instead of a full card.
+    let add_w = (t.icon.large * 1.4).max(36.0 * t.density);
+    let grid = Rect::new(area.x, area.y, (area.w - add_w - gap).max(0.0), area.h);
+    let add_rect = Rect::new(area.right() - add_w, area.y, add_w, area.h);
+    let add_hovered = ui.hovered(add_rect);
+    ui.p.rect(
+        add_rect,
+        t.rounding.extra_large,
+        if add_hovered {
+            pal.secondary_container
+        } else {
+            ui.layer
+        },
+    );
+    ui.button(
+        add_rect,
+        t.rounding.extra_large,
+        pal.on_surface,
+        Action::AddDesktop,
+    );
+    ui.p.icon(
+        icons::ADD,
+        add_rect.center().0,
+        add_rect.center().1,
+        t.icon.medium,
+        1.0,
+        if add_hovered {
+            pal.on_secondary_container
+        } else {
+            pal.on_surface_variant
+        },
+    );
     let desktops = open_workspace_apps(&ui.state.desktop_apps);
     if desktops.is_empty() {
         ui.p.text(
             word("workspaces_empty"),
-            area,
+            grid,
             TextStyle::new(t.font.normal).center(),
             pal.on_surface_variant,
         );
         return;
     }
-    let gap = t.spacing.medium;
     let columns = desktops.len().min(5);
     let rows = desktops.len().div_ceil(columns);
-    let card_w = (area.w - gap * (columns - 1) as f32) / columns as f32;
-    let card_h = (area.h - gap * (rows - 1) as f32) / rows as f32;
+    let card_w = (grid.w - gap * (columns - 1) as f32) / columns as f32;
+    let card_h = (grid.h - gap * (rows - 1) as f32) / rows as f32;
     let current = ui.state.desktops.current;
     let desktops_list = &ui.state.desktops.list;
+    let desktop_count = desktops_list.len();
     let scale = if ui.config.bar.workspaces.switch_animation {
         ui.config.appearance.anim()
     } else {
@@ -611,11 +646,12 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
         let before = ui.p.opacity;
         ui.p.opacity *= visibility;
         let card = Rect::new(
-            area.x + column as f32 * (card_w + gap),
-            area.y + row as f32 * (card_h + gap) + (1.0 - visibility) * t.spacing.medium,
+            grid.x + column as f32 * (card_w + gap),
+            grid.y + row as f32 * (card_h + gap) + (1.0 - visibility) * t.spacing.medium,
             card_w,
             card_h,
         );
+        let desktop_id = desktops_list.get(index).map(|d| d.id);
         let target = if index == current { 1.0 } else { 0.0 };
         let selected = desktops_list.get(index).map_or(target, |desktop| {
             let anim = emphasis
@@ -629,54 +665,124 @@ fn workspaces_page(ui: &mut Ui, area: Rect, dash: &DashState, progress: f32) {
             anim.value(ui.now)
         });
         ui.p.rect(
-            card.inset(t.padding.medium),
-            t.rounding.large,
-            pal.surface_container_high
-                .mix(pal.secondary_container, selected),
+            card,
+            t.rounding.extra_large,
+            ui.layer.mix(pal.secondary_container, selected),
         );
         if let Some(drag) = drag
-            && desktops_list
-                .get(index)
-                .is_some_and(|desktop| desktop.id != drag.source)
-            && ui.hovered(card.inset(t.padding.medium))
+            && desktop_id.is_some_and(|id| id != drag.source)
+            && ui.hovered(card)
         {
-            ui.p.outline(
-                card.inset(t.padding.medium),
-                t.rounding.large,
-                2.0,
-                pal.primary,
-            );
+            ui.p.outline(card, t.rounding.extra_large, 2.0, pal.primary);
         }
         ui.button(
-            card.inset(t.padding.medium),
-            t.rounding.large,
+            card,
+            t.rounding.extra_large,
             pal.on_surface,
             Action::GoToDesktop(index),
         );
+        let ink = pal.on_surface.mix(pal.on_secondary_container, selected);
+        let header_h = t.font.normal * 2.0;
+        let header = Rect::new(
+            card.x + t.padding.small,
+            card.y + t.padding.medium,
+            (card.w - t.padding.small * 2.0).max(0.0),
+            header_h,
+        );
+        let btn_s = (header_h * 0.85).min((header.w * 0.18).max(0.0));
+        let renaming_here = desktop_id
+            .zip(dash.renaming.as_ref())
+            .filter(|(id, (rid, _))| *id == *rid)
+            .map(|(_, (_, buf))| buf.as_str());
         let name = desktops_list
             .get(index)
             .and_then(|desktop| desktop.name.as_deref())
+            .filter(|s| !s.trim().is_empty())
             .map_or_else(
                 || format!("{} {}", word("workspace"), index + 1),
                 str::to_owned,
             );
-        ui.p.text(
-            &name,
-            Rect::new(
-                card.x + t.padding.large,
-                card.y + t.padding.large,
-                card.w - t.padding.large * 2.0,
-                t.font.normal * 2.0,
-            ),
-            TextStyle::new(t.font.normal).weight(600.0).center(),
-            pal.on_surface.mix(pal.on_secondary_container, selected),
-        );
+        if let Some(buf) = renaming_here {
+            let input = header.inset(2.0);
+            ui.p.rect(input, input.h / 2.0, pal.surface_container_highest);
+            ui.p.outline(input.inset(0.75), input.h / 2.0, 1.5, pal.primary);
+            let shown = format!("{buf}|");
+            ui.p.text(
+                &shown,
+                input.inset(t.padding.small),
+                TextStyle::new(t.font.smaller).weight(600.0).center(),
+                pal.on_surface,
+            );
+        } else {
+            let left_r = Rect::new(header.x, header.center().1 - btn_s / 2.0, btn_s, btn_s);
+            let right_r = Rect::new(
+                header.right() - btn_s,
+                header.center().1 - btn_s / 2.0,
+                btn_s,
+                btn_s,
+            );
+            let edit_r = Rect::new(
+                right_r.x - btn_s - 2.0,
+                header.center().1 - btn_s / 2.0,
+                btn_s,
+                btn_s,
+            );
+            if let Some(id) = desktop_id {
+                if index > 0 && btn_s >= 14.0 {
+                    ui.icon_button(
+                        left_r,
+                        icons::CHEVRON_LEFT,
+                        btn_s * 0.72,
+                        1.0,
+                        None,
+                        ink.with_alpha(0.75),
+                        Action::ReorderDesktop {
+                            id,
+                            index: index - 1,
+                        },
+                    );
+                }
+                if index + 1 < desktop_count && btn_s >= 14.0 {
+                    ui.icon_button(
+                        right_r,
+                        icons::CHEVRON_RIGHT,
+                        btn_s * 0.72,
+                        1.0,
+                        None,
+                        ink.with_alpha(0.75),
+                        Action::ReorderDesktop {
+                            id,
+                            index: index + 1,
+                        },
+                    );
+                }
+                if btn_s >= 14.0 {
+                    ui.icon_button(
+                        edit_r,
+                        icons::EDIT,
+                        btn_s * 0.56,
+                        1.0,
+                        None,
+                        ink.with_alpha(0.65),
+                        Action::StartRenameDesktop(id),
+                    );
+                }
+            }
+            let title_x = left_r.right() + 2.0;
+            let title_w = (edit_r.x - 2.0 - title_x).max(0.0);
+            ui.p.text(
+                &name,
+                Rect::new(title_x, header.y, title_w, header.h),
+                TextStyle::new(t.font.normal).weight(600.0).center(),
+                ink,
+            );
+        }
         let icon = t.icon.large * 1.2;
         let tile_gap = t.spacing.medium;
         let cols = ((card.w - t.padding.large * 2.0) / (icon + tile_gap))
             .floor()
             .max(1.0) as usize;
-        let start_y = card.y + t.padding.large * 2.0 + t.font.normal * 2.0;
+        let start_y = header.bottom() + t.padding.small;
         let rows = ((card.bottom() - t.padding.large - start_y) / (icon + tile_gap))
             .floor()
             .max(0.0) as usize;

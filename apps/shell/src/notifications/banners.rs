@@ -117,9 +117,10 @@ pub(crate) fn layout<'a>(
     ctx: &Ctx<'a>,
     monitor: isize,
     inner: Rect,
-    mut avoid: [Rect; 3],
+    avoid: [Rect; 3],
     now: Instant,
 ) -> Vec<Card<'a>> {
+    use norbanner_config::ScreenCorner;
     let t = ctx.t;
     let margin = t.padding.large;
     let room = inner.w - margin * 2.0;
@@ -127,59 +128,102 @@ pub(crate) fn layout<'a>(
         return Vec::new();
     }
     let scale = ctx.config.appearance.anim();
-    avoid.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
-    let mut bottom = inner.bottom();
+    let corner_index = |corner: ScreenCorner| match corner {
+        ScreenCorner::TopLeft => 0,
+        ScreenCorner::TopRight => 1,
+        ScreenCorner::BottomLeft => 2,
+        ScreenCorner::BottomRight => 3,
+    };
+    let mut top_avoid = avoid;
+    top_avoid.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut bottom_avoid = avoid;
+    bottom_avoid.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
+    let mut cursors: [Option<f32>; 4] = [None; 4];
     let mut cards = Vec::new();
-    let mut push =
-        |content, shown, lifetime, size: (f32, f32), radius: f32, inset: f32, gap: f32| {
-            let (width, height) = size;
-            let visibility = visibility(shown, lifetime, now, scale);
-            if visibility <= 0.001 {
+    let mut push = |content,
+                    corner: ScreenCorner,
+                    shown,
+                    lifetime,
+                    size: (f32, f32),
+                    radius: f32,
+                    inset: f32,
+                    gap: f32| {
+        let (width, height) = size;
+        let visibility = visibility(shown, lifetime, now, scale);
+        if visibility <= 0.001 {
+            return false;
+        }
+        let left = matches!(corner, ScreenCorner::TopLeft | ScreenCorner::BottomLeft);
+        let top = matches!(corner, ScreenCorner::TopLeft | ScreenCorner::TopRight);
+        let idx = corner_index(corner);
+        let slide = (1.0 - visibility) * margin;
+        let x = if left {
+            inner.x + margin - slide
+        } else {
+            inner.right() - margin - width + slide
+        };
+        let mut rect = if top {
+            let y = cursors[idx]
+                .unwrap_or(inner.y + inset)
+                .max(inner.y + inset);
+            Rect::new(x, y, width, height)
+        } else {
+            let y = cursors[idx]
+                .unwrap_or(inner.bottom() - inset)
+                .min(inner.bottom() - inset)
+                - height;
+            Rect::new(x, y, width, height)
+        };
+        // Keep cards clear of the dashboard and the bell drawer, including
+        // during their transitions.
+        let obstacles = if top { top_avoid } else { bottom_avoid };
+        for obstacle in obstacles {
+            if obstacle.w > 0.0
+                && obstacle.h > 0.0
+                && rect.x < obstacle.right()
+                && rect.right() > obstacle.x
+                && rect.y < obstacle.bottom() + gap
+                && rect.bottom() > obstacle.y - gap
+            {
+                rect.y = if top {
+                    obstacle.bottom() + gap
+                } else {
+                    obstacle.y - height - gap
+                };
+            }
+        }
+        if top {
+            if rect.bottom() > inner.bottom() - inset {
                 return false;
             }
-            let slide = (1.0 - visibility) * margin;
-            let mut rect = Rect::new(
-                inner.right() - margin - width + slide,
-                bottom.min(inner.bottom() - inset) - height,
-                width,
-                height,
-            );
-            // Keep cards clear of the dashboard and the bell drawer, including
-            // during their transitions.
-            for obstacle in avoid {
-                if obstacle.w > 0.0
-                    && obstacle.h > 0.0
-                    && rect.x < obstacle.right()
-                    && rect.right() > obstacle.x
-                    && rect.y < obstacle.bottom() + gap
-                    && rect.bottom() > obstacle.y - gap
-                {
-                    rect.y = obstacle.y - height - gap;
-                }
-            }
+            cursors[idx] = Some(rect.bottom() + t.spacing.small);
+        } else {
             if rect.y < inner.y + inset {
                 return false;
             }
-            bottom = rect.y - t.spacing.small;
-            cards.push(Card {
-                content,
-                rect,
-                radius,
-                visibility,
-            });
-            true
-        };
+            cursors[idx] = Some(rect.y - t.spacing.small);
+        }
+        cards.push(Card {
+            content,
+            rect,
+            radius,
+            visibility,
+        });
+        true
+    };
     if let Some(notice) = ctx
         .state
         .workspace_notice
         .as_ref()
         .filter(|notice| notice.monitor == monitor)
     {
+        let corner = ctx.config.notifications.workspace_position;
         let height = t.font.normal * 3.2;
         let width = (t.font.normal * (notice.label.chars().count() as f32 * 0.65 + 5.0))
             .clamp(t.font.normal * 11.0, room.min(t.font.normal * 26.0));
         if !push(
             Content::Workspace(&notice.label),
+            corner,
             notice.shown,
             WORKSPACE_TIME,
             (width, height),
@@ -190,6 +234,7 @@ pub(crate) fn layout<'a>(
             let height = t.font.normal * COMPACT_WORKSPACE_HEIGHT;
             push(
                 Content::Workspace(&notice.label),
+                corner,
                 notice.shown,
                 WORKSPACE_TIME,
                 (width, height),
@@ -200,6 +245,7 @@ pub(crate) fn layout<'a>(
         }
     }
     if ctx.config.notifications.enabled {
+        let corner = ctx.config.notifications.position;
         for banner in ctx
             .state
             .notifications
@@ -210,6 +256,7 @@ pub(crate) fn layout<'a>(
         {
             push(
                 Content::Notification(&banner.entry),
+                corner,
                 banner.shown,
                 NOTIFICATION_TIME,
                 (room.min(t.font.normal * 25.0), t.font.normal * 6.0),
@@ -347,5 +394,46 @@ mod tests {
         assert!(cards.first().is_some_and(
             |card| card.rect.y >= dashboard.bottom() && card.rect.bottom() <= inner.bottom()
         ));
+    }
+
+    #[test]
+    fn workspace_notice_supports_all_four_corners() {
+        use norbanner_config::ScreenCorner;
+        let tokens_cfg = norbanner_config::Config::default();
+        let tokens = crate::tokens::Tokens::new(&tokens_cfg);
+        let now = Instant::now();
+        let inner = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let state = crate::state::SystemState {
+            workspace_notice: Some(WorkspaceNotice {
+                label: "Work".into(),
+                monitor: 1,
+                shown: now - Duration::from_millis(500),
+            }),
+            ..Default::default()
+        };
+        let place_at = |corner| {
+            let mut config = norbanner_config::Config::default();
+            config.notifications.workspace_position = corner;
+            layout(
+                &Ctx {
+                    t: &tokens,
+                    config: &config,
+                    state: &state,
+                },
+                1,
+                inner,
+                [Rect::default(); 3],
+                now,
+            )[0]
+            .rect
+        };
+        let tl = place_at(ScreenCorner::TopLeft);
+        let tr = place_at(ScreenCorner::TopRight);
+        let bl = place_at(ScreenCorner::BottomLeft);
+        let br = place_at(ScreenCorner::BottomRight);
+        assert!(tl.x < inner.w / 2.0 && tl.y < inner.h / 2.0);
+        assert!(tr.right() > inner.w / 2.0 && tr.y < inner.h / 2.0);
+        assert!(bl.x < inner.w / 2.0 && bl.bottom() > inner.h / 2.0);
+        assert!(br.right() > inner.w / 2.0 && br.bottom() > inner.h / 2.0);
     }
 }

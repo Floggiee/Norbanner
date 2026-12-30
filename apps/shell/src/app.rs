@@ -4684,6 +4684,58 @@ impl App {
         }
     }
 
+    fn start_desktop_rename(&mut self, id: windows::core::GUID) {
+        let Some(i) = self
+            .pointer_screen()
+            .or_else(|| self.screens.iter().position(|s| s.dashboard.wanted))
+        else {
+            return;
+        };
+        let initial = self
+            .state
+            .desktops
+            .list
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.name.clone())
+            .unwrap_or_default();
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) {
+            self.previous_front = front;
+        }
+        for (idx, screen) in self.screens.iter_mut().enumerate() {
+            if idx == i {
+                screen.dash_state.renaming = Some((id, initial.clone()));
+                screen.dashboard_pinned = true;
+                screen.set_activatable(true);
+                screen.dirty = true;
+            } else if screen.dash_state.renaming.take().is_some() {
+                screen.dashboard_pinned = false;
+                screen.set_activatable(false);
+                screen.dirty = true;
+            }
+        }
+        let hwnd = self.screens[i].hwnd;
+        self.keyboard = Some(self.screens[i].id());
+        take_focus(hwnd);
+    }
+
+    fn cancel_desktop_rename(&mut self) {
+        let mut released = false;
+        for screen in &mut self.screens {
+            if screen.dash_state.renaming.take().is_some() {
+                screen.dashboard_pinned = false;
+                screen.set_activatable(false);
+                screen.dirty = true;
+                released = true;
+            }
+        }
+        if released {
+            self.keyboard = None;
+            self.return_focus();
+        }
+    }
+
     fn close_battery(&mut self) {
         let now = Instant::now();
         let scale = self.config.appearance.anim();
@@ -5907,6 +5959,7 @@ impl App {
                 return;
             }
             Action::GoToDesktop(index) => {
+                self.cancel_desktop_rename();
                 self.go_to_desktop(index, Vec::new());
                 return;
             }
@@ -6442,6 +6495,21 @@ impl App {
                         .scroll(&self.state, hwnd, workspaces, delta);
                     screen.dirty = true;
                 }
+            }
+            Action::AddDesktop => {
+                self.cancel_desktop_rename();
+                desktops::create();
+                self.reconcile_desktops();
+            }
+            Action::StartRenameDesktop(id) => {
+                self.start_desktop_rename(id);
+            }
+            Action::ReorderDesktop { id, index } => {
+                self.cancel_desktop_rename();
+                if let Err(error) = desktops::reorder(id, index) {
+                    norbanner_shell::log::line(&format!("Could not reorder desktop: {error}"));
+                }
+                self.reconcile_desktops();
             }
             Action::MoveToDesktop { windows, target } => {
                 if let Err(error) = desktops::move_windows(&windows, target) {
@@ -7284,6 +7352,20 @@ impl App {
                 win,
             } => self.key(vk, ctrl, shift, win),
             Event::Char(c) => {
+                if let Some(screen) = self
+                    .screens
+                    .iter_mut()
+                    .find(|s| s.dash_state.renaming.is_some())
+                {
+                    if let Some((_, buf)) = &mut screen.dash_state.renaming
+                        && !c.is_control()
+                        && buf.chars().count() < 48
+                    {
+                        buf.push(c);
+                        screen.dirty = true;
+                    }
+                    return;
+                }
                 if self.screens.iter().any(|s| s.wifi.wanted) {
                     let view = &mut self.state.wifi;
                     if view.asks_password
@@ -7778,6 +7860,39 @@ impl App {
                 }
                 VK_UP => self.perform(Action::ScrollNotifications(Drawer, -1)),
                 VK_DOWN => self.perform(Action::ScrollNotifications(Drawer, 1)),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(i) = self
+            .screens
+            .iter()
+            .position(|s| s.dash_state.renaming.is_some())
+        {
+            match vk {
+                VK_RETURN => {
+                    if let Some((id, buf)) = self.screens[i].dash_state.renaming.take() {
+                        let name = buf.trim();
+                        if let Err(error) = desktops::rename(id, name) {
+                            norbanner_shell::log::line(&format!(
+                                "Could not rename desktop: {error}"
+                            ));
+                        }
+                        self.screens[i].dashboard_pinned = false;
+                        self.screens[i].set_activatable(false);
+                        self.screens[i].dirty = true;
+                        self.keyboard = None;
+                        self.return_focus();
+                        self.reconcile_desktops();
+                    }
+                }
+                VK_ESCAPE => self.cancel_desktop_rename(),
+                VK_BACK => {
+                    if let Some((_, buf)) = &mut self.screens[i].dash_state.renaming {
+                        buf.pop();
+                        self.screens[i].dirty = true;
+                    }
+                }
                 _ => {}
             }
             return;

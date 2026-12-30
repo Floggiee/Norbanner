@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type ScreenCorner, type UpdateInfo,
 } from "./config";
 import { BarPins, reorderGroup, usePins } from "./BarPins";
 import { BarMonitorList } from "./BarMonitors";
@@ -893,6 +893,19 @@ export function App() {
             onChange={(v) => change({ appearance: { transparency: { layers: v / 100 } } })} />
         </SubRow>
       </Card>
+      <Card id="film-grain" title={t.filmGrain}>
+        <Row label={t.filmGrain} hint={t.filmGrainHint}>
+          <Slider label={t.filmGrain} unit="%" min={0} max={100}
+            value={Math.round((config.appearance.filmGrain ?? 0) * 100)}
+            onChange={(v) => change({ appearance: { filmGrain: v / 100 } })} />
+        </Row>
+        <SubRow open={(config.appearance.filmGrain ?? 0) > 0} label={t.filmGrainSize}>
+          <Slider label={t.filmGrainSize} min={2} max={12}
+            format={(v) => `${(v / 2).toFixed(1)} px`}
+            value={Math.round((config.appearance.filmGrainSize ?? 1.5) * 2)}
+            onChange={(v) => change({ appearance: { filmGrainSize: v / 2 } })} />
+        </SubRow>
+      </Card>
       <Card id="fonts" title={t.fonts}>
         <FontRow t={t} kind="sans" font={config.appearance.font} change={change} />
         <FontRow t={t} kind="mono" font={config.appearance.font} change={change} />
@@ -1547,6 +1560,28 @@ export function App() {
         <Row label={t.notificationCenter} hint={t.notificationCenterHint}>
           <Toggle label={t.notificationCenter} checked={config.notifications?.enabled ?? false}
             onChange={(enabled) => change({ notifications: { enabled } })} />
+        </Row>
+        <SubRow open={config.notifications?.enabled ?? false} label={t.notificationPosition} stacked>
+          <Segmented<ScreenCorner> label={t.notificationPosition}
+            value={config.notifications?.position ?? "bottomRight"}
+            options={[
+              { value: "topLeft", label: t.cornerTopLeft },
+              { value: "topRight", label: t.cornerTopRight },
+              { value: "bottomLeft", label: t.cornerBottomLeft },
+              { value: "bottomRight", label: t.cornerBottomRight },
+            ]}
+            onChange={(position) => change({ notifications: { position } })} />
+        </SubRow>
+        <Row label={t.workspaceNoticePosition} stacked>
+          <Segmented<ScreenCorner> label={t.workspaceNoticePosition}
+            value={config.notifications?.workspacePosition ?? "bottomRight"}
+            options={[
+              { value: "topLeft", label: t.cornerTopLeft },
+              { value: "topRight", label: t.cornerTopRight },
+              { value: "bottomLeft", label: t.cornerBottomLeft },
+              { value: "bottomRight", label: t.cornerBottomRight },
+            ]}
+            onChange={(workspacePosition) => change({ notifications: { workspacePosition } })} />
         </Row>
       </Card>
       <Card id="dashboard" title={t.dashboard}>

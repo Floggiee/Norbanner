@@ -1094,9 +1094,21 @@ fn pane(ui: &mut Ui, r: Rect, radius: f32, style: Pieces) {
             let dark = 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b < 0.5;
             ui.p.rect(r, radius, s.with_alpha(if dark { 0.42 } else { 0.62 }));
         }
+        ui.p.grain(
+            r,
+            radius,
+            ui.config.appearance.film_grain,
+            ui.config.appearance.film_grain_size,
+        );
         ui.p.outline(r.inset(0.5), radius, 1.0, pal.on_surface.with_alpha(0.26));
     } else {
         ui.p.rect(r, radius, pal.surface.with_alpha(0.92));
+        ui.p.grain(
+            r,
+            radius,
+            ui.config.appearance.film_grain,
+            ui.config.appearance.film_grain_size,
+        );
         ui.p.outline(r.inset(0.5), radius, 1.0, pal.outline_variant.fade(0.5));
     }
 }
@@ -1120,6 +1132,12 @@ fn gnome_pane(ui: &mut Ui, r: Rect, radius: f32) {
     } else {
         ui.p.rect(r, radius, bg);
     }
+    ui.p.grain(
+            r,
+            radius,
+            ui.config.appearance.film_grain,
+            ui.config.appearance.film_grain_size,
+        );
     if ui.config.bar.gnome_bar_highlight {
         let stroke = 1.5;
         let line = if ui.config.theme.liquid_glass {

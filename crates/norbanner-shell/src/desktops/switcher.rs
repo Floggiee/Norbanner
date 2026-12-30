@@ -23,6 +23,8 @@ struct Layout {
     desktop_iid: GUID,
     monitor_parameter: bool,
     create: usize,
+    move_desktop: Option<usize>,
+    set_name: Option<usize>,
     animated_switch: Option<usize>,
 }
 
@@ -33,37 +35,48 @@ impl Layout {
         // Explorer's private interfaces vary by release. The service must
         // return the matching IID before we call through any of these slots.
         // See MScholtes/VirtualDesktop for the interface layouts by release.
-        let (iid, desktop_iid, monitor_parameter, create, animated_switch) = match build {
-            18362 | 18363 | 19041..=19045 => (
-                GUID::from_u128(0xf31574d6_b682_4cdc_bd56_1827860abec6),
-                GUID::from_u128(0xff72ffdd_be7e_43fc_9c03_ad81681e88e4),
-                false,
-                10,
-                None,
-            ),
-            20348 => (
-                GUID::from_u128(0x094afe11_44f2_4ba0_976f_29a97e263ee0),
-                GUID::from_u128(0x62fdf88b_11ca_4afb_8bd8_2296dfae49e2),
-                true,
-                10,
-                None,
-            ),
-            22000 => (
-                GUID::from_u128(0xb2f925b9_5a0f_4d2e_9f4d_2b1507593c10),
-                GUID::from_u128(0x536d3495_b208_4cc9_ae26_de8111275bf8),
-                true,
-                10,
-                None,
-            ),
-            22621 | 22631 => (modern, desktop_11, false, 10, Some(21)),
-            26100 | 26200 | 26300 => (modern, desktop_11, false, 11, Some(22)),
-            _ => return None,
-        };
+        let (iid, desktop_iid, monitor_parameter, create, move_desktop, set_name, animated_switch) =
+            match build {
+                18362 | 18363 | 19041..=19045 => (
+                    GUID::from_u128(0xf31574d6_b682_4cdc_bd56_1827860abec6),
+                    GUID::from_u128(0xff72ffdd_be7e_43fc_9c03_ad81681e88e4),
+                    false,
+                    10,
+                    None,
+                    None,
+                    None,
+                ),
+                20348 => (
+                    GUID::from_u128(0x094afe11_44f2_4ba0_976f_29a97e263ee0),
+                    GUID::from_u128(0x62fdf88b_11ca_4afb_8bd8_2296dfae49e2),
+                    true,
+                    10,
+                    None,
+                    None,
+                    None,
+                ),
+                22000 => (
+                    GUID::from_u128(0xb2f925b9_5a0f_4d2e_9f4d_2b1507593c10),
+                    GUID::from_u128(0x536d3495_b208_4cc9_ae26_de8111275bf8),
+                    true,
+                    10,
+                    Some(11),
+                    Some(15),
+                    None,
+                ),
+                22621 | 22631 => (modern, desktop_11, false, 10, Some(11), Some(15), Some(21)),
+                26100 | 26200 | 26300 => {
+                    (modern, desktop_11, false, 11, Some(12), Some(16), Some(22))
+                }
+                _ => return None,
+            };
         Some(Self {
             iid,
             desktop_iid,
             monitor_parameter,
             create,
+            move_desktop,
+            set_name,
             animated_switch,
         })
     }
@@ -190,32 +203,34 @@ impl Manager {
         }
         self.output(self.layout.create)
     }
+    fn find_by_id(&self, desktops: &IObjectArray, target: GUID) -> Result<IUnknown> {
+        use windows::Win32::Foundation::E_FAIL;
+        // SAFETY: The array and desktop interfaces come from the version-checked
+        // manager above. IVirtualDesktop::GetId follows IsViewVisible on each IID.
+        unsafe {
+            for i in 0..desktops.GetCount()? {
+                let item = self.existing(desktops, i as usize)?;
+                let raw = item.as_raw();
+                let get_id: unsafe extern "system" fn(*mut c_void, *mut GUID) -> HRESULT =
+                    transmute((*raw.cast::<*const *const c_void>()).add(4).read());
+                let mut id = GUID::default();
+                get_id(raw, &mut id).ok()?;
+                if id == target {
+                    return Ok(item);
+                }
+            }
+            Err(E_FAIL.into())
+        }
+    }
 }
 
 /// Move the selected windows without switching or creating desktops. A closed
 /// window in a group does not prevent the remaining windows from moving.
 pub fn move_windows(windows: &[isize], target: GUID) -> Result<()> {
-    use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE};
+    use windows::Win32::Foundation::E_NOINTERFACE;
     let manager = Manager::open().ok_or(E_NOINTERFACE)?;
     let desktops = manager.output::<IObjectArray>(7)?;
-    // SAFETY: The array and desktop interfaces come from the version-checked
-    // manager above. IVirtualDesktop::GetId follows IsViewVisible on each IID.
-    let desktop = unsafe {
-        let mut found = None;
-        for i in 0..desktops.GetCount()? {
-            let item = manager.existing(&desktops, i as usize)?;
-            let raw = item.as_raw();
-            let get_id: unsafe extern "system" fn(*mut c_void, *mut GUID) -> HRESULT =
-                transmute((*raw.cast::<*const *const c_void>()).add(4).read());
-            let mut id = GUID::default();
-            get_id(raw, &mut id).ok()?;
-            if id == target {
-                found = Some(item);
-                break;
-            }
-        }
-        found.ok_or(E_FAIL)?
-    };
+    let desktop = manager.find_by_id(&desktops, target)?;
     // SAFETY: The calling thread has initialized COM.
     let provider: IServiceProvider =
         unsafe { CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)? };
@@ -277,6 +292,55 @@ pub(super) fn available() -> bool {
             has_desktops && manager.destination(&desktops, 0).is_ok()
         })
     })
+}
+
+pub(super) fn create() -> Option<Result<()>> {
+    let manager = Manager::open()?;
+    Some(manager.output::<IUnknown>(manager.layout.create).map(|_| ()))
+}
+
+/// Renames virtual desktop `target` via Explorer's internal service on
+/// supported Windows 11 builds.
+pub fn rename(target: GUID, name: &str) -> Result<()> {
+    use windows::Win32::Foundation::E_NOINTERFACE;
+    let manager = Manager::open().ok_or(E_NOINTERFACE)?;
+    let slot = manager.layout.set_name.ok_or(E_NOINTERFACE)?;
+    let desktops = manager.output::<IObjectArray>(7)?;
+    let desktop = manager.find_by_id(&desktops, target)?;
+    let hname = windows::core::HSTRING::from(name);
+    let this = manager.interface.as_raw();
+    // SAFETY: `SetDesktopName` takes `(IVirtualDesktop*, HSTRING)` by value;
+    // `windows::core::HSTRING` is layout-compatible with a WinRT `HSTRING`
+    // pointer and stays alive for the duration of the call.
+    unsafe {
+        let raw_name = *ptr::from_ref(&hname).cast::<*mut c_void>();
+        let set_name: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT =
+            transmute((*this.cast::<*const *const c_void>()).add(slot).read());
+        set_name(this, desktop.as_raw(), raw_name).ok()
+    }
+}
+
+/// Reorders virtual desktop `target` to `index` via Explorer's internal
+/// service on supported Windows 11 builds.
+pub fn reorder(target: GUID, index: usize) -> Result<()> {
+    use windows::Win32::Foundation::E_NOINTERFACE;
+    let manager = Manager::open().ok_or(E_NOINTERFACE)?;
+    let slot = manager.layout.move_desktop.ok_or(E_NOINTERFACE)?;
+    let desktops = manager.output::<IObjectArray>(7)?;
+    // SAFETY: Returned by Explorer's `GetDesktops`.
+    let count = unsafe { desktops.GetCount()? } as usize;
+    if count == 0 {
+        return Ok(());
+    }
+    let clamped = index.min(count - 1) as i32;
+    let desktop = manager.find_by_id(&desktops, target)?;
+    let this = manager.interface.as_raw();
+    // SAFETY: `MoveDesktop` takes `(IVirtualDesktop*, int nIndex)`.
+    unsafe {
+        let move_desktop: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
+            transmute((*this.cast::<*const *const c_void>()).add(slot).read());
+        move_desktop(this, desktop.as_raw(), clamped).ok()
+    }
 }
 
 pub(super) fn go_to(index: usize, animate: bool) -> Option<Result<()>> {

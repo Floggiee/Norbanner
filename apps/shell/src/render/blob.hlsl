@@ -13,7 +13,7 @@ cbuffer Scene : register(b0)
     float4 cover;        // wallpaper uv = pixel * xy + zw
     float4 outlineColor; // straight rgb, a = strength (0: none)
     float4 neonColor;    // straight rgb, a = strength (0: none)
-    float4 neonParams;   // x: tube width (px), y: glow reach (px)
+    float4 neonParams;   // x: tube width (px), y: glow reach (px), z: film grain strength (0-1), w: grain cell size (px)
     float4 liquid;       // x: liquid glass (0/1), y: bezel (px), z: depth (px), w: blur (px)
     float4 liquidTint;   // x: tint 0-1, y: dark theme (0/1), z: opacity, w: lone lens (0/1)
     float4 behindCover;  // behind uv = pixel * xy + zw
@@ -358,6 +358,17 @@ float4 liquidGlass(float2 p, float d, int card)
     return float4(result.rgb * (1.0 - shade), result.a + shade * (1.0 - result.a));
 }
 
+// Organic monochrome film grain centered at 0 (-0.5..0.5) using an integer
+// hash so there is no regular diagonal striping at any grain size.
+float filmGrain(float2 p, float grainSize)
+{
+    uint2 q = uint2(floor(p / max(grainSize, 1.0)));
+    uint h = q.x * 374761393u + q.y * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return float(h & 0xFFFFu) / 65535.0 - 0.5;
+}
+
 float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
 {
     float inside = saturate(0.5 - d);
@@ -367,7 +378,14 @@ float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
         float4 pane = float4(0.0, 0.0, 0.0, 0.0);
         [branch]
         if (d < 0.5)
+        {
             pane = liquidGlass(p, d, card);
+            if (neonParams.z > 0.0)
+            {
+                float g = filmGrain(p, neonParams.w) * neonParams.z * 0.36;
+                pane.rgb = clamp(pane.rgb + g * pane.a, 0.0, pane.a);
+            }
+        }
         float away = saturate(d / max(dropShadow.x, 1.0));
         float cast = dropShadow.y * (1.0 - away) * (1.0 - away) * step(0.0, d)
             * (1.0 - max(liquidHas.w, liquidFrame.y * (1.0 - drawn(p, d))) * (1.0 - liquidTint.w));
@@ -393,6 +411,11 @@ float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
         float3 behind = wallpaper.Sample(linearClamp, p * cover.xy + cover.zw).rgb;
         float3 tint = surfaceColor.a > 0.0 ? surfaceColor.rgb / surfaceColor.a : surfaceColor.rgb;
         surface = float4(lerp(behind, tint, glass.y), 1.0);
+    }
+    if (neonParams.z > 0.0)
+    {
+        float g = filmGrain(p, neonParams.w) * neonParams.z * 0.36;
+        surface.rgb = clamp(surface.rgb + g * surface.a, 0.0, surface.a);
     }
     // A thin line along the surface's edge, inside it, so the frame and the
     // drawers stand out from dark windows and wallpapers.

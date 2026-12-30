@@ -50,7 +50,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::Direct2D::{
     Common::D2D1_GRADIENT_STOP, D2D1_BUFFER_PRECISION_8BPC_UNORM,
     D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, ID2D1Brush,
+    D2D1_EXTEND_MODE_WRAP, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, ID2D1Brush,
     ID2D1LinearGradientBrush,
 };
 
@@ -691,6 +691,61 @@ impl<'a> Painter<'a> {
         let Some(brush) = self.brush(c) else { return };
         // SAFETY: Drawing between BeginDraw and EndDraw.
         unsafe {
+            if radius <= 0.0 {
+                self.gpu.dc.FillRectangle(&d2d_rect(r), &brush);
+            } else {
+                self.gpu
+                    .dc
+                    .FillRoundedRectangle(&rounded(r, radius), &brush);
+            }
+        }
+    }
+
+    /// Organic monochrome film grain tiled inside `r`, matching the surface
+    /// shader's integer-hashed noise and configurable grain cell size.
+    pub fn grain(&mut self, r: Rect, radius: f32, strength: f32, size: f32) {
+        let strength = strength.clamp(0.0, 1.0);
+        if strength <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        static TILE: std::sync::OnceLock<IconImage> = std::sync::OnceLock::new();
+        let tile = TILE.get_or_init(|| {
+            const SIZE: u32 = 256;
+            let mut bgra = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let mut h = x
+                        .wrapping_mul(374_761_393)
+                        .wrapping_add(y.wrapping_mul(668_265_263));
+                    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+                    h ^= h >> 16;
+                    let n = (h & 0xFFFF) as f32 / 65535.0;
+                    let signed = (n - 0.5) * 2.0;
+                    let alpha = (signed.abs() * 0.36 * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let tone = if signed >= 0.0 { alpha } else { 0 };
+                    bgra.extend_from_slice(&[tone, tone, tone, alpha]);
+                }
+            }
+            IconImage {
+                width: SIZE,
+                height: SIZE,
+                bgra,
+            }
+        });
+        let Some(bitmap) = self.bitmap(hashed("film_grain_tile_v2"), tile) else {
+            return;
+        };
+        let scale = size.clamp(1.0, 6.0) / self.dpi_scale().max(0.5);
+        // SAFETY: Drawing between BeginDraw and EndDraw with a cached bitmap.
+        unsafe {
+            let Ok(brush) = self.gpu.dc.CreateBitmapBrush(&bitmap, None, None) else {
+                return;
+            };
+            brush.SetExtendModeX(D2D1_EXTEND_MODE_WRAP);
+            brush.SetExtendModeY(D2D1_EXTEND_MODE_WRAP);
+            brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_LINEAR);
+            brush.SetOpacity(self.opacity * strength);
+            brush.SetTransform(&Matrix3x2::scale(scale, scale));
             if radius <= 0.0 {
                 self.gpu.dc.FillRectangle(&d2d_rect(r), &brush);
             } else {
