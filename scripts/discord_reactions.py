@@ -31,6 +31,10 @@ What the bot does (approvals, Claude starting a fix, command answers, the
 version to approve) is told in 🤖┃bot-actividad, with a link to what started it.
 🌐 also works in every other text channel the bot can read.
 
+🎨┃themes-temas only takes `.norbanner` themes, several times a minute: any
+other message is deleted and its author told why (see handle_themes). The bot
+adds 🎨 to the themes it has looked into.
+
 Usage:
   python scripts/discord_reactions.py [--dry-run] [--loop MINUTES]
   python scripts/discord_reactions.py report-release <info.json> <version> <prepare result> <ci result> <run url>
@@ -41,6 +45,7 @@ Environment: DISCORD_BOT_TOKEN, GITHUB_TOKEN, GITHUB_REPOSITORY.
 
 import base64
 import html
+import io
 import json
 import os
 import re
@@ -49,6 +54,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 
 DRY = '--dry-run' in sys.argv
@@ -62,6 +68,7 @@ ISSUES_CHANNEL = '1584751104485494855'    # 🐛┃issues: the issue cards
 PRS_CHANNEL = '1585379415112683806'       # 🔀┃pull-requests: the pull request cards
 CARD_CHANNELS = (ISSUES_CHANNEL, PRS_CHANNEL)
 ACTIVITY_CHANNEL = '1585373394717905089'  # 🤖┃bot-actividad: what the bot did, for the admins
+THEMES_CHANNEL = '1587649615686017234'    # 🎨┃themes-temas: only .norbanner themes
 # Staff-only channels are skipped for 🌐 (the GitHub one is handled apart).
 SKIP_TRANSLATE = {'1583338482267590660', '1583346910637330442'}
 FORUMS = {
@@ -843,6 +850,126 @@ def handle_translations():
                 mark(ch['id'], msg['id'], GLOBE)
 
 
+# ---------------------------------------------------------------- 🎨┃themes-temas
+
+PALETTE = '🎨'
+NOTICE = '-# 🎨 '          # how the bot's own notices start
+NOTICE_SECONDS = 90       # how long they stay
+MAX_MANIFEST = 32 * 1024 * 1024  # as in setups.rs
+WHY_NOT = {
+    'other': ('aquí solo se comparten archivos `.norbanner` (puedes añadir una descripción en el mismo mensaje), así que borré tu mensaje.',
+              'only `.norbanner` files can be shared here (a description in the same message is fine), so I deleted your message.'),
+    'fake': ('ese archivo no es un tema de Norbanner o está dañado, así que lo borré. Expórtalo otra vez desde Norbanner.',
+             'that file is not a Norbanner theme or is damaged, so I deleted it. Export it again from Norbanner.'),
+    'whole': ('ese archivo es tu configuración completa: lleva **tus notas y los nombres de tus iconos**. Lo borré para protegerte. '
+              'Expórtalo otra vez con **Solo el tema** o **Una pantalla**.',
+              'that file is your whole setup: it has **your notes and the names of your icons**. I deleted it to protect you. '
+              'Export it again with **Only the theme** or **One screen**.'),
+}
+
+
+class RemoteFile(io.RawIOBase):
+    """An attachment read by pieces: a theme may have a big video in it."""
+
+    def __init__(self, url, size):
+        self.url, self.size, self.at = url, size, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.at
+
+    def seek(self, offset, whence=0):
+        self.at = max(0, offset + (0, self.at, self.size)[whence])
+        return self.at
+
+    def readinto(self, buffer):
+        end = min(self.at + len(buffer), self.size)
+        if end <= self.at:
+            return 0
+        req = urllib.request.Request(self.url, headers={
+            'User-Agent': 'NorbannerBot (github actions, 1.0)', 'Range': f'bytes={self.at}-{end - 1}'})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            if r.status != 206:
+                raise OSError(f'no partial download ({r.status})')
+            data = r.read(end - self.at)
+        buffer[:len(data)] = data
+        self.at += len(data)
+        return len(data)
+
+
+def theme_problem(raw):
+    """None for a theme or a one-screen template; else a key of WHY_NOT.
+    A failed download raises OSError: that says nothing about the file."""
+    try:
+        with zipfile.ZipFile(io.BufferedReader(raw, 64 * 1024)) as z, z.open('norbanner.json') as f:
+            data = f.read(MAX_MANIFEST + 1)
+        manifest = json.loads(data) if len(data) <= MAX_MANIFEST else None
+    except OSError:
+        raise
+    except Exception:  # not a zip, no manifest, encrypted, bad JSON...
+        return 'fake'
+    if not isinstance(manifest, dict) or 'config' not in manifest:
+        return 'fake'
+    return None if manifest.get('theme') is True or manifest.get('screen') is True else 'whole'
+
+
+def message_problem(msg):
+    files = msg.get('attachments') or []
+    if not files or msg.get('sticker_items') or not all(
+            a['filename'].lower().endswith('.norbanner') for a in files):
+        return 'other'
+    if has_mark(msg, PALETTE):  # already looked into
+        return None
+    for a in files:
+        problem = theme_problem(RemoteFile(a['url'], a['size']))
+        if problem:
+            return problem
+    return None
+
+
+def handle_themes():
+    told = set()
+    for msg in discord('GET', f'/channels/{THEMES_CHANNEL}/messages?limit=100'):
+        if msg['author']['id'] == bot_id():
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(msg['timestamp'])).total_seconds()
+            if msg['content'].startswith(NOTICE) and age > NOTICE_SECONDS:
+                discord('DELETE', f'/channels/{THEMES_CHANNEL}/messages/{msg["id"]}')
+            continue
+        try:
+            problem = message_problem(msg)
+            if not problem:
+                if not has_mark(msg, PALETTE):
+                    mark(THEMES_CHANNEL, msg['id'], PALETTE)
+                continue
+            print(f'  🎨 deleting message {msg["id"]}: {problem}')
+            discord('DELETE', f'/channels/{THEMES_CHANNEL}/messages/{msg["id"]}')
+            if (msg['author']['id'], problem) in told:
+                continue
+            told.add((msg['author']['id'], problem))
+            es, en = WHY_NOT[problem]
+            who = msg['author']['id']
+            discord('POST', f'/channels/{THEMES_CHANNEL}/messages', {
+                'content': f'{NOTICE}<@{who}>\n🇪🇸 {es}\n🇬🇧 {en}', 'allowed_mentions': {'users': [who]}})
+        except (OSError, RuntimeError) as e:  # left for the next look
+            print(f'  🎨 message {msg["id"]}: {type(e).__name__}: {e}')
+
+
+def wait_watching_themes(seconds):
+    """Waits for the next round, looking at 🎨┃themes-temas meanwhile."""
+    end = time.time() + seconds
+    while (left := end - time.time()) > 0:
+        time.sleep(min(15, left))
+        try:
+            handle_themes()
+        except Exception as e:
+            print(f'  ERROR in handle_themes: {type(e).__name__}: {e}')
+
+
 # ---------------------------------------------------------------- called by claude-fix.yml
 
 def spanish_section(body):
@@ -928,7 +1055,7 @@ def report_release(info_path, version, prepare_result, ci_result, run_url):
 
 def run_once(issues):
     failed = False
-    for step, args in ((handle_forums, (issues,)), (handle_github_channel, (issues,)), (handle_translations, ())):
+    for step, args in ((handle_themes, ()), (handle_forums, (issues,)), (handle_github_channel, (issues,)), (handle_translations, ())):
         print(step.__name__)
         try:
             step(*args)
@@ -980,7 +1107,7 @@ def main():
         if rounds % 10 == 0 and code_changed():
             print('A newer version of this script is on main: stopping so the next run uses it.')
             break
-        time.sleep(max(5, 60 - (time.time() - started)))
+        wait_watching_themes(max(5, 60 - (time.time() - started)))
 
 
 if __name__ == '__main__':
