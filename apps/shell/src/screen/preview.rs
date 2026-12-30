@@ -2116,3 +2116,109 @@ fn tray_and_wifi() -> Result<()> {
     }
     Ok(())
 }
+
+/// The weather card and page with short and long places, conditions and
+/// temperatures: nothing may be cut.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn weather_cards() -> Result<()> {
+    use crate::modules::dashboard::Page;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1600,
+        bottom: 900,
+    };
+    let long = "San Cristóbal de las Casas, Chiapas, México";
+    for (name, place, code, now, high, low, fahrenheit) in [
+        (
+            "short",
+            "Medellín, Antioquia, Colombia",
+            3,
+            20.0,
+            29.0,
+            17.0,
+            false,
+        ),
+        (
+            "cold",
+            "Ushuaia, Tierra del Fuego, Argentina",
+            71,
+            -12.0,
+            -10.0,
+            -18.0,
+            false,
+        ),
+        ("long", long, 2, 39.0, 41.0, 38.0, true),
+    ] {
+        for page in [Page::Dashboard, Page::Weather] {
+            let mut config = norbanner_config::Config::default();
+            config.appearance.neon_frame = false;
+            config.appearance.anim_scale = 0.0;
+            config.services.use_fahrenheit = fahrenheit;
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut state = SystemState {
+                clock: Clock::now(),
+                ..Default::default()
+            };
+            state.weather.report = Some(crate::weather::Report {
+                location: place.into(),
+                temperature: now,
+                code,
+                is_day: true,
+                feels_like: now,
+                humidity: 70,
+                wind_kmh: 9.0,
+                rain_chance: 80,
+                sunrise: "06:00".into(),
+                sunset: "18:00".into(),
+                hourly: Vec::new(),
+                forecast: vec![crate::weather::Day {
+                    year: 2026,
+                    month: 12,
+                    day: 29,
+                    code,
+                    high,
+                    low,
+                }],
+            });
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.dashboard.set(true, 0.0, Instant::now());
+            screen.dash_state.select(page, Instant::now());
+            for _ in 0..6 {
+                screen.dirty = true;
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &LauncherState::default(),
+                    &SessionState::default(),
+                    Instant::now() + Duration::from_secs(5),
+                )?;
+            }
+            let r = screen.placements.dashboard.content;
+            let image = screen.surface.pixels(&gpu)?;
+            let at = format!("{:.0}-{:.0}-{:.0}-{:.0}", r.x, r.y, r.w, r.h);
+            let what = format!("wc-{name}-{page:?}@{at}.bgra");
+            std::fs::write(folder.join(what), &image.bgra)?;
+        }
+    }
+    Ok(())
+}

@@ -64,6 +64,26 @@ fn hour_text(hour: u32, twelve: bool) -> String {
     }
 }
 
+/// "Medellín, Antioquia, Colombia" in as many of its parts as `width` has
+/// room for: whole, then without the region, then the city alone.
+fn place_text(ui: &mut Ui, place: &str, style: TextStyle, width: f32) -> String {
+    let city = city_of(place);
+    let country = place.rsplit(',').next().unwrap_or(place).trim();
+    let short = format!("{city}, {country}");
+    for name in [place, &short] {
+        // Slack: text laid out at exactly its width gets ellipsised.
+        if ui.p.measure(name, style).0 + 2.0 <= width {
+            return name.to_string();
+        }
+    }
+    city.to_string()
+}
+
+/// The city of a place told with its region and country.
+fn city_of(place: &str) -> &str {
+    place.split(',').next().unwrap_or(place).trim()
+}
+
 fn wind_text(use_fahrenheit: bool, kmh: f32) -> String {
     if use_fahrenheit {
         format!("{:.0} mph", kmh * 0.621_371)
@@ -154,10 +174,12 @@ pub fn page(ui: &mut Ui, area: Rect) {
     );
     let inner = hero.inset(t.padding.large);
     let name_h = (t.font.normal * 1.7).min(inner.h * 0.12);
+    let name_style = TextStyle::new(t.font.normal).weight(600.0).center();
+    let name = place_text(ui, &report.location, name_style, inner.w);
     ui.p.text(
-        &report.location,
+        &name,
         Rect::new(inner.x, inner.y, inner.w, name_h),
-        TextStyle::new(t.font.normal).weight(600.0).center(),
+        name_style,
         pal.on_surface_variant,
     );
     let icon_h = inner.h * 0.28;
@@ -417,8 +439,15 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
     let fahrenheit = ui.config.services.use_fahrenheit;
     let (kind, is_day) = now_of(&report);
     let name_h = t.font.small * 1.5;
+    let temp_style = TextStyle::new(t.font.large * 1.25).weight(700.0);
+    let temp_h = temp_style.size * 1.15;
+    // Never lower than its letters, whose tails would be cut: a small card
+    // takes the room from both of its edges.
+    let line_h = (area.h - name_h - temp_h).max(t.font.small * 1.4);
+    let short = (name_h + temp_h + line_h - area.h).max(0.0);
+    let area = Rect::new(area.x, area.y - short / 2.0, area.w, area.h + short);
     ui.p.text(
-        &report.location,
+        city_of(&report.location),
         Rect::new(area.x, area.y, area.w, name_h),
         TextStyle::new(t.font.small).weight(600.0),
         pal.on_surface_variant,
@@ -429,8 +458,6 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
     condition(ui, icon, kind, is_day);
     let text_x = icon.right() + t.spacing.small;
     let text_w = (area.right() - text_x).max(0.0);
-    let temp_style = TextStyle::new(t.font.large * 1.25).weight(700.0);
-    let temp_h = temp_style.size * 1.15;
     let now_text = temp(fahrenheit, report.temperature);
     ui.p.text(
         &now_text,
@@ -438,30 +465,29 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
         temp_style,
         pal.primary,
     );
-    // Today's high and low beside the temperature, when the forecast has
-    // them.
+    // Today's high over its low, beside the temperature, when the forecast
+    // has them: in one line they do not fit the card.
     if let Some(today) = report.forecast.first() {
         let (now_w, _) = ui.p.measure(&now_text, temp_style);
-        let range_x = text_x + now_w + t.spacing.small;
-        let range = format!(
-            "{} / {}",
-            temp(fahrenheit, today.high),
-            temp(fahrenheit, today.low)
-        );
-        ui.p.text(
-            &range,
-            Rect::new(
-                range_x,
-                body.y + temp_h * 0.22,
-                (area.right() - range_x).max(0.0),
-                temp_h * 0.78,
-            ),
-            TextStyle::new(t.font.small).weight(600.0),
-            pal.on_surface_variant,
-        );
+        let x = text_x + now_w + t.spacing.small;
+        let h = temp_h / 2.0;
+        for (i, (celsius, colour)) in [
+            (today.high, pal.on_surface),
+            (today.low, pal.on_surface_variant),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.p.text(
+                &temp(fahrenheit, celsius),
+                Rect::new(x, body.y + h * i as f32, (area.right() - x).max(0.0), h),
+                TextStyle::new(t.font.small.min(h / 1.15)).weight(600.0),
+                colour,
+            );
+        }
     }
     // The condition, and the chance of rain when there is one.
-    let line = Rect::new(text_x, body.y + temp_h, text_w, (body.h - temp_h).max(0.0));
+    let line = Rect::new(text_x, body.y + temp_h, text_w, line_h);
     let condition_text = word(crate::weather::label_key(kind));
     let style = TextStyle::new(t.font.small);
     ui.p.text(condition_text, line, style, pal.on_surface_variant);
@@ -473,7 +499,7 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
             ui.p.icon(
                 crate::icons::WATER_DROP,
                 drop_x + drop / 2.0,
-                line.y + style.size * 0.7,
+                line.y + line.h / 2.0,
                 drop,
                 1.0,
                 pal.tertiary,
@@ -703,6 +729,13 @@ mod tests {
         assert_eq!(clock_text("00:05", true), "12:05 am");
         assert_eq!(hour_text(15, false), "15:00");
         assert_eq!(hour_text(0, true), "12 am");
+    }
+
+    #[test]
+    fn the_card_names_the_city_alone() {
+        assert_eq!(city_of("Medellín, Antioquia, Colombia"), "Medellín");
+        assert_eq!(city_of("Singapur"), "Singapur");
+        assert_eq!(city_of(""), "");
     }
 
     #[test]

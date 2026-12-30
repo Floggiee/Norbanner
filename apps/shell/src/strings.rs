@@ -1954,9 +1954,9 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "weather_partly_cloudy",
         [
             "Partly cloudy",
-            "Parcialmente nublado",
-            "Partiellement nuageux",
-            "Parcialmente nublado",
+            "Algo nublado",
+            "Peu nuageux",
+            "Pouco nublado",
         ],
     ),
     (
