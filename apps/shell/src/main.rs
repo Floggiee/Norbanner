@@ -281,6 +281,7 @@ fn run(recovered: Option<u32>) -> Result<()> {
         guard.say_farewell();
     }
     drop(app);
+    render::paint::let_go();
     norbanner_shell::log::flush();
     Ok(())
 }
