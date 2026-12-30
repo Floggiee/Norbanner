@@ -6,7 +6,7 @@ use windows::Win32::Graphics::{
     Direct2D::{
         Common::{D2D_RECT_F, D2D_SIZE_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED},
         D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_DRAW_TEXT_OPTIONS_NONE,
-        D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1PathGeometry,
+        D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1PathGeometry,
     },
     DirectWrite::{DWRITE_TEXT_METRICS, IDWriteTextLayout},
 };
@@ -68,13 +68,14 @@ impl Words {
         )
     }
 
-    /// Paints it, its tail pointing down at `tail` (0–1 of its width).
-    pub fn draw(&self, gpu: &Gpu, canvas: &Canvas, tail: f32) -> Result<()> {
+    /// Paints it, its tail pointing down at `tail` (0–1 of its width), or
+    /// `up` to who is over it.
+    pub fn draw(&self, gpu: &Gpu, canvas: &Canvas, tail: f32, up: bool) -> Result<()> {
         let color = |r, g, b| [r, g, b, 1.0];
         Paper::draw(gpu, canvas, self.scale, |paper| {
             let white = paper.brush(color(1.0, 1.0, 1.0))?;
             let dark = paper.brush(color(0.149, 0.102, 0.137))?;
-            let shape = self.shape(gpu, tail)?;
+            let shape = self.shape(gpu, tail, up)?;
             // SAFETY: Between BeginDraw and EndDraw, with this device's own.
             unsafe {
                 gpu.dc.FillGeometry(&shape, &white, None);
@@ -82,7 +83,7 @@ impl Words {
                 gpu.dc.DrawTextLayout(
                     Vector2 {
                         X: LINE + SIDES,
-                        Y: LINE + ABOVE,
+                        Y: LINE + ABOVE + if up { TAIL.0 } else { 0.0 },
                     },
                     &self.layout,
                     &dark,
@@ -93,7 +94,7 @@ impl Words {
         })
     }
 
-    fn shape(&self, gpu: &Gpu, tail: f32) -> Result<ID2D1PathGeometry> {
+    fn shape(&self, gpu: &Gpu, tail: f32, up: bool) -> Result<ID2D1PathGeometry> {
         let half = LINE / 2.0;
         let r = D2D_RECT_F {
             left: half,
@@ -102,7 +103,17 @@ impl Words {
             bottom: self.text.1 + 2.0 * (ABOVE + LINE) - half,
         };
         let round = ROUND.min((r.bottom - r.top) / 2.0);
-        let at = |x: f32, y: f32| Vector2 { X: x, Y: y };
+        // Upside down, the same shape turns the other way.
+        let high = self.text.1 + 2.0 * (ABOVE + LINE) + TAIL.0;
+        let at = |x: f32, y: f32| Vector2 {
+            X: x,
+            Y: if up { high - y } else { y },
+        };
+        let turns = if up {
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+        } else {
+            D2D1_SWEEP_DIRECTION_CLOCKWISE
+        };
         let x = (r.left + (r.right - r.left) * tail)
             .clamp(r.left + round + TAIL.1, r.right - round - TAIL.1);
         // SAFETY: The sink is closed before the geometry is used.
@@ -117,7 +128,7 @@ impl Words {
                         height: round,
                     },
                     rotationAngle: 0.0,
-                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    sweepDirection: turns,
                     arcSize: D2D1_ARC_SIZE_SMALL,
                 });
             };

@@ -5,8 +5,8 @@
 # Mascota de Norbanner
 
 Una pequeña chica tiburón que vive en tu pantalla. Camina sobre la barra de
-tareas, se sube a tus ventanas, se sienta, se aburre, dice lo que piensa y se
-duerme cuando no hay nadie.
+tareas, trepa tus ventanas, se esconde tras la barra, se aburre, dice lo que
+piensa y se duerme cuando no hay nadie.
 
 [Read it in English](README.md)
 
@@ -19,8 +19,10 @@ duerme cuando no hay nadie.
   Con Norbanner queda guardado en la estantería del panel. El original se queda
   donde estaba.
 - **Pedirle cosas.** Haz clic derecho sobre ella y se abre su panel: que venga,
-  pasee, salude, baile, cante, gire, salte, se estire, celebre, se siente o se
-  duerma.
+  pasee, corra, trepe, se esconda, se luzca, salude, baile, cante, gire, salte, se
+  estire, celebre, se siente o se duerma.
+- **Encontrarla.** Cuando se esconde, sale de la barra una pestaña con su carita.
+  Haz clic en ella y sale.
 - **Vestirla.** En *Vestuario*: uniforme o chaqueta, seis opciones para el pelo, y
   el color que quieras en cada parte: el pelo, sus puntas, los ojos, los lazos,
   la ropa, los zapatos y la cola. Las sombras siguen al color, y todo se ve en
@@ -35,7 +37,7 @@ Lo eliges en su panel, en *Ajustes*, y ahí también su tamaño:
 | | Qué hace |
 | --- | --- |
 | **Tranquila** | Casi siempre está quieta, con un paseo corto de vez en cuando. |
-| **Juguetona** | Pasea, se sube a las ventanas y se acerca a ver el puntero. Así viene al instalarla. |
+| **Juguetona** | Pasea, corre, trepa las ventanas, se esconde tras la barra y se acerca a ver el puntero. Así viene al instalarla. |
 | **Traviesa** | Todo eso, y a veces te quita el puntero uno o dos segundos. |
 
 La traviesa lo suelta al momento si tiras fuerte, pulsas un botón o pulsas
@@ -47,8 +49,10 @@ juego o una película a pantalla completa.
 - La música: escucha, baila y canta.
 - La batería baja, la hora del día y que has vuelto.
 - La lluvia y el frío, con el clima de Norbanner.
-- Tus ventanas: camina por su borde de arriba, va con ellas si las mueves y se
-  cae si las cierras.
+- Tus ventanas: trepa por sus lados, a veces resbala, y camina por su borde de
+  arriba. Va con ellas si las mueves y se cae si las cierras.
+- La barra, esté en el borde que esté: la trepa y se esconde detrás. Si no hay, se
+  esconde bajo la pantalla.
 - Un juego o una película a pantalla completa: deja esa pantalla hasta que termine.
 
 ## Cuánto gasta
@@ -56,8 +60,9 @@ juego o una película a pantalla completa.
 Es un programa aparte, así que nunca hace lento a Norbanner. La dibuja la
 tarjeta gráfica al ritmo de la pantalla, hasta 60 imágenes por segundo, y más
 despacio cuando está quieta o dormida. En un portátil de 2019 (Ryzen 7 3700U)
-usó cerca del **1,5 % del procesador y 70 MB de memoria**. Escondida, no dibuja
-nada.
+usó cerca del **1,5 % del procesador y 70 MB de memoria**. Con un juego o una
+película delante, no dibuja nada. Si alguna vez deja de responder, se cierra y se
+abre sola.
 
 No envía nada por internet. Mira dónde están tus ventanas, no lo que hay en
 ellas. Sus ajustes están en `%APPDATA%\Norbanner\plugins\mascot.json`.
@@ -84,8 +89,9 @@ cargo build --release
 ```
 
 Está escrita en Rust y se dibuja con Direct3D. El dibujo original es una página,
-[`source/prototype.html`](source/prototype.html), y `source/export.mjs` la
-convierte en `art/mascot.bin`.
+[`source/prototype.html`](source/prototype.html), lo que vino después está en
+[`source/more.js`](source/more.js), y `source/export.mjs` los convierte en
+`art/mascot.bin`.
 
 Es un dibujo de fan inspirado en Ellen Joe, de *Zenless Zone Zero* (HoYoverse).
 No es oficial ni tiene relación con HoYoverse. El código está bajo la

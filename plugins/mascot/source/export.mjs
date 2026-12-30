@@ -1,5 +1,6 @@
-// Takes the mascot's drawing out of its prototype (`prototype.html`), as the
-// plugin reads it: art/mascot.bin.
+// Takes the mascot's drawing out of its prototype (`prototype.html`), and the
+// what came later out of `more.js`, as the plugin reads them:
+// art/mascot.bin.
 //
 //   node source/export.mjs [folder]
 //
@@ -45,7 +46,8 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mascot-'));
 let html = fs.readFileSync(path.join(here, 'prototype.html'), 'utf8');
 const mark = 'let n=0,ms=0,since=0;';
 if (!html.includes(mark)) throw new Error('the prototype changed: no place for the hook');
-html = html.replace(mark, () => hook + mark).replace('}else requestAnimationFrame(loop);', '}');
+const more = fs.readFileSync(path.join(here, 'more.js'), 'utf8');
+html = html.replace(mark, () => more + hook + mark).replace('}else requestAnimationFrame(loop);', '}');
 fs.writeFileSync(path.join(work, 'index.html'), html);
 
 const browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=' + PORT,

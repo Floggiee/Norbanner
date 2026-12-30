@@ -8,6 +8,7 @@ use anyhow::Result;
 use norbanner_mascot::{
     dye::Zone,
     poses::Pose,
+    roam::Wish,
     words::{Lang, word},
 };
 
@@ -38,9 +39,13 @@ const BYE: char = '\u{e9ba}';
 const RESET: char = '\u{f053}';
 
 /// What she can be asked to do.
-const ASKS: [(&str, char, Choice); 12] = [
-    ("come", '\u{e569}', Choice::Come),
-    ("walk", '\u{e536}', Choice::Walk),
+const ASKS: [(&str, char, Choice); 16] = [
+    ("come", '\u{e569}', Choice::Ask(Wish::Come)),
+    ("walk", '\u{e536}', Choice::Ask(Wish::Stroll)),
+    ("run", '\u{e566}', Choice::Ask(Wish::Run)),
+    ("climb", '\u{e50a}', Choice::Ask(Wish::Climb)),
+    ("hide", '\u{e8f5}', Choice::Ask(Wish::Hide)),
+    ("show", '\u{e65f}', Choice::Do(Pose::Special, 3.2)),
     ("wave", '\u{e766}', Choice::Do(Pose::Waving, 2.8)),
     ("dance", '\u{ea62}', Choice::Do(Pose::Dancing, 12.0)),
     ("sing", '\u{e31d}', Choice::Do(Pose::Singing, 10.0)),
@@ -56,8 +61,7 @@ const ASKS: [(&str, char, Choice); 12] = [
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
     Do(Pose, f64),
-    Walk,
-    Come,
+    Ask(Wish),
     Bye,
     /// The settings changed, for good or while something is still held.
     Change(Settings, Sure),
@@ -229,6 +233,11 @@ impl Panel {
 
     pub fn holds(&self, at: [f64; 2]) -> bool {
         self.held.is_some() || Rect::new(0.0, 0.0, WIDTH, self.height).holds(self.inside(at))
+    }
+
+    /// Whether something of it is pressed.
+    pub fn held(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Whether the pointer is on something to press.
@@ -984,7 +993,7 @@ mod tests {
         panel.press(at);
         assert_eq!(panel.release(None), None);
         panel.press(at);
-        assert_eq!(panel.release(Some(at)), Some(Choice::Come));
+        assert_eq!(panel.release(Some(at)), Some(Choice::Ask(Wish::Come)));
     }
 
     #[test]

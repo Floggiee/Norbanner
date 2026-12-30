@@ -4,11 +4,13 @@ mod app;
 mod bubble;
 mod food;
 mod gpu;
+mod guard;
 mod panel;
 mod paper;
 mod puppet;
 mod senses;
 mod settings;
+mod tab;
 #[cfg(test)]
 mod tests;
 mod theme;

@@ -5,6 +5,10 @@
 //! Everything is in pixels of the whole desktop, down is more; `unit` is how
 //! many of them one of her own units takes.
 
+mod walls;
+
+pub use walls::{DEEP, Nook, Side, Up, Wall, Wish, walls};
+
 use crate::{
     life::{Gait, Mascot},
     poses::{Pose, stride_length},
@@ -51,6 +55,10 @@ pub struct Place {
     /// Each screen without its bars: its lower edge is the floor.
     pub areas: Vec<Area>,
     pub ledges: Vec<Ledge>,
+    /// The windows' sides.
+    pub walls: Vec<Wall>,
+    /// Where each screen has room to hide.
+    pub nooks: Vec<Nook>,
     pub pointer: Option<[f64; 2]>,
     /// Nobody uses the computer.
     pub away: bool,
@@ -73,6 +81,11 @@ pub enum Happening {
     CameToPointer,
     TookPointer,
     LetPointerGo,
+    /// Her hands gave way.
+    Slipped,
+    /// Behind a bar, out of sight.
+    Hid,
+    CameOut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +93,9 @@ enum On {
     Air,
     Floor,
     Ledge(isize),
+    Wall,
+    /// Behind a bar.
+    Nook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +129,37 @@ enum Doing {
     Napping {
         until: f64,
     },
+    /// Up a wall, until her feet are at `to`.
+    Climbing {
+        to: f64,
+        up: Up,
+        /// Whether her hands may give way.
+        slips: bool,
+    },
+    Slipping {
+        until: f64,
+        to: f64,
+        up: Up,
+    },
+    /// Over the edge.
+    Hauling {
+        since: f64,
+    },
+    /// Still, on a wall.
+    Clinging {
+        until: f64,
+    },
+    /// Behind a bar: in, there, and out.
+    Hiding {
+        since: f64,
+    },
+    Hidden {
+        /// 0: at once.
+        until: f64,
+    },
+    Emerging {
+        since: f64,
+    },
 }
 
 /// What she does where she was going.
@@ -120,12 +167,30 @@ enum Doing {
 enum Then {
     Nothing,
     Sit,
-    Jump { to: [f64; 2] },
+    Jump {
+        to: [f64; 2],
+    },
+    /// Takes hold of a wall, or jumps to it.
+    Grip {
+        wall: Wall,
+        up: Up,
+        to: f64,
+    },
+    Catch {
+        wall: Wall,
+        up: Up,
+        to: f64,
+    },
+    /// Hides below.
+    Duck,
 }
 
 /// Her speeds, in her own units a second.
 const WALKS: f64 = 135.0;
-const RUNS: f64 = 340.0;
+const RUNS: f64 = 430.0;
+/// How soon she gets to that speed, and stops, in units a second each second.
+const GATHERS: f64 = 1300.0;
+const STOPS: f64 = 1000.0;
 const CARRIES: f64 = 260.0;
 const GRAVITY: f64 = 2500.0;
 /// Faster than this she would go through windows.
@@ -162,6 +227,20 @@ pub struct Roamer {
     pulled: f64,
     /// Where she put the pointer.
     put: Option<[f64; 2]>,
+    /// How fast she goes on her feet, in her units a second.
+    pace: f64,
+    /// The wall she is on, and the one she jumps to.
+    wall: Option<Wall>,
+    aim: Option<(Wall, Up, f64)>,
+    /// Where she hides, and how much of her is behind it.
+    nook: Option<Nook>,
+    depth: f64,
+    /// When she may think of hiding again.
+    hides_at: f64,
+    /// What she is about to do, and until when it matters.
+    wish: Option<(Wish, f64)>,
+    /// The window she lets herself fall from: not to land on it again.
+    through: Option<isize>,
     pub happened: Vec<Happening>,
 }
 
@@ -183,6 +262,14 @@ impl Roamer {
             takes_at: 90.0,
             pulled: 0.0,
             put: None,
+            pace: 0.0,
+            wall: None,
+            aim: None,
+            nook: None,
+            depth: 0.0,
+            hides_at: 60.0,
+            wish: None,
+            through: None,
             happened: Vec::new(),
         }
     }
@@ -200,14 +287,15 @@ impl Roamer {
 
     #[must_use]
     pub fn on_ground(&self) -> bool {
-        self.on != On::Air && !self.held
+        matches!(self.on, On::Floor | On::Ledge(_)) && !self.held
     }
 
-    /// The window she stands on.
+    /// The window she stands on or climbs.
     #[must_use]
     pub fn window(&self) -> Option<isize> {
         match self.on {
             On::Ledge(id) => Some(id),
+            On::Wall => self.wall.and_then(|w| w.id),
             _ => None,
         }
     }
@@ -215,7 +303,11 @@ impl Roamer {
     /// Whether she is on her way somewhere, or in the air.
     #[must_use]
     pub fn moving(&self) -> bool {
-        self.held || !matches!(self.doing, Doing::Standing { .. } | Doing::Napping { .. })
+        self.held
+            || !matches!(
+                self.doing,
+                Doing::Standing { .. } | Doing::Napping { .. } | Doing::Hidden { .. }
+            )
     }
 
     /// Whether where the pointer is matters to what she does.
@@ -236,10 +328,17 @@ impl Roamer {
     /// Taken by the pointer.
     pub fn hold(&mut self) {
         self.held = true;
-        self.on = On::Air;
-        self.ledge = None;
+        self.leave_ground();
         self.speed = [0.0; 2];
-        self.put = None;
+        self.wish = None;
+    }
+
+    /// Nothing under her any more.
+    fn leave_ground(&mut self) {
+        self.on = On::Air;
+        (self.ledge, self.wall, self.nook) = (None, None, None);
+        (self.aim, self.put) = (None, None);
+        (self.pace, self.depth) = (0.0, 0.0);
         self.doing = Doing::Flying;
     }
 
@@ -249,22 +348,6 @@ impl Roamer {
         let most = FASTEST * unit;
         self.speed = speed.map(|v| v.clamp(-most, most));
         self.doing = Doing::Flying;
-    }
-
-    /// Asked to come where the pointer is.
-    pub fn come(&mut self) {
-        if self.on_ground() {
-            self.doing = Doing::Following {
-                until: self.clock + 9.0,
-            };
-        }
-    }
-
-    /// Asked to go for a walk.
-    pub fn stroll(&mut self, place: &Place) {
-        if self.on_ground() {
-            self.wander(place, Pose::Strolling);
-        }
     }
 
     /// She stays where she is for a while: she is busy.
@@ -293,6 +376,10 @@ impl Roamer {
             return;
         }
         let Some(area) = self.area(place) else { return };
+        if matches!(self.on, On::Wall | On::Nook) {
+            self.cling(dt, place, area, her);
+            return;
+        }
         if self.on != On::Air && !self.keep_ground(place, area) {
             self.happened.push(Happening::LostGround);
             self.fall(her);
@@ -310,7 +397,7 @@ impl Roamer {
     /// Whether what she stands on is still under her; she goes along with it.
     fn keep_ground(&mut self, place: &Place, area: Area) -> bool {
         match self.on {
-            On::Air => false,
+            On::Air | On::Wall | On::Nook => false,
             On::Floor => {
                 // The bar came or went, or the screen changed.
                 let gap = area.bottom - self.at[1];
@@ -359,16 +446,15 @@ impl Roamer {
     }
 
     fn fall(&mut self, her: &mut Mascot) {
-        self.on = On::Air;
-        self.ledge = None;
-        self.put = None;
-        self.doing = Doing::Flying;
+        self.leave_ground();
+        self.speed = [0.0; 2];
         her.go(None);
     }
 
     fn stand(&mut self, her: &mut Mascot, seconds: f64) {
         her.go(None);
         self.put = None;
+        self.pace = 0.0;
         self.doing = Doing::Standing {
             until: self.clock + seconds,
         };
@@ -383,7 +469,10 @@ impl Roamer {
         let Some(area) = area_at(&place.areas, from) else {
             return;
         };
-        self.walls(place, area, HALF * unit * 0.6);
+        if self.caught(from, place, area, her) {
+            return;
+        }
+        self.keep_in(place, area, HALF * unit * 0.6);
         // A throw may not take her out of sight for long.
         let above = area.top - TALL * unit * 1.5;
         if self.at[1] < above {
@@ -396,7 +485,7 @@ impl Roamer {
                 .ledges
                 .iter()
                 .filter(|l| under(l.y) && self.at[0] >= l.left && self.at[0] <= l.right)
-                .filter(|l| stands(**l, area, unit))
+                .filter(|l| Some(l.id) != self.through && stands(**l, area, unit))
                 .min_by(|a, b| a.y.total_cmp(&b.y))
                 .copied();
             let floor = area_at(&place.areas, self.at).map_or(area.bottom, |a| a.bottom);
@@ -411,6 +500,7 @@ impl Roamer {
                 self.on = on;
                 self.ledge = ledge.filter(|_| on != On::Floor);
                 self.speed = [0.0; 2];
+                (self.aim, self.through) = (None, None);
                 her.fly(None);
                 her.land(hard);
                 if hard > 0.75 {
@@ -428,7 +518,7 @@ impl Roamer {
     }
 
     /// Keeps her in the screens, bouncing off where they end.
-    fn walls(&mut self, place: &Place, area: Area, half: f64) {
+    fn keep_in(&mut self, place: &Place, area: Area, half: f64) {
         let beyond = |x: f64| {
             let at = [x, self.at[1].min(area.bottom) - 1.0];
             let inside = at[1].max(area.top + 1.0);
@@ -459,7 +549,13 @@ impl Roamer {
         match self.doing {
             Doing::Standing { until } => {
                 her.go(None);
-                if !her.free() {
+                self.wish = self.wish.filter(|(_, until)| self.clock < *until);
+                if let Some((wish, _)) = self.wish
+                    && her.free()
+                    && (!place.away || matches!(wish, Wish::Act(..)))
+                {
+                    self.grant(wish, place, area, her);
+                } else if !her.free() {
                     // A moment to herself once she is done.
                     self.doing = Doing::Standing {
                         until: until.max(self.clock + 1.5),
@@ -480,10 +576,9 @@ impl Roamer {
             Doing::Crouching { until, speed } => {
                 her.go(None);
                 if self.clock >= until {
-                    self.speed = speed;
-                    self.on = On::Air;
-                    self.ledge = None;
-                    self.doing = Doing::Flying;
+                    let aim = self.aim;
+                    self.leave_ground();
+                    (self.speed, self.aim) = (speed, aim);
                     her.fly(Some(true));
                 }
             }
@@ -491,7 +586,7 @@ impl Roamer {
                 if !her.free() {
                     self.stand(her, 2.0);
                 } else if self.walk(x, pose, dt, place, area, her) {
-                    self.arrive(then, place, her);
+                    self.arrive(then, place, area, her);
                 }
             }
             Doing::Following { until } => {
@@ -509,14 +604,16 @@ impl Roamer {
                 } else {
                     let far = (pointer[0] - self.at[0]).abs() > 900.0 * unit;
                     let pose = if far { Pose::Running } else { Pose::Strolling };
-                    if self.walk(pointer[0], pose, dt, place, area, her) {
+                    // She stops a little before it.
+                    let x = pointer[0] - (pointer[0] - self.at[0]).signum() * near * 0.8;
+                    if self.walk(x, pose, dt, place, area, her) {
                         self.stand(her, 2.0);
                     }
                 }
             }
             Doing::Hunting { until } => self.hunt(until, dt, place, area, her),
             Doing::Taking { until, dir } => self.take(until, dir, dt, place, area, her),
-            Doing::Flying => self.stand(her, 1.0),
+            _ => self.stand(her, 1.0),
         }
     }
 
@@ -531,17 +628,32 @@ impl Roamer {
         her: &mut Mascot,
     ) -> bool {
         let unit = place.unit;
-        let speed = match pose {
+        let most = match pose {
             Pose::Running => RUNS,
             Pose::Carrying => CARRIES,
             _ => WALKS,
         };
         let left = x - self.at[0];
-        let go = (speed * unit * dt).min(left.abs());
         if left.abs() < 1.0 {
             return true;
         }
-        self.dir = left.signum();
+        if self.dir != left.signum() {
+            self.dir = left.signum();
+            self.pace = 0.0;
+        }
+        // Gathers speed, and brakes in time to stop there.
+        let before = self.pace;
+        let brakes = (2.0 * STOPS * left.abs() / unit).sqrt().max(60.0);
+        self.pace = (self.pace + GATHERS * dt).min(most).min(brakes);
+        let slow = 1.0 - self.pace / most;
+        let drive = if self.pace > before {
+            slow
+        } else if brakes < most {
+            -slow
+        } else {
+            0.0
+        };
+        let go = (self.pace * unit * dt).min(left.abs());
         let to = self.at[0] + go * self.dir;
         let edge = to + self.dir * HALF * unit * 0.5;
         let ends = match self.ledge {
@@ -565,11 +677,12 @@ impl Roamer {
             pose,
             dir: self.dir,
             phase: self.phase,
+            drive: if pose == Pose::Running { drive } else { 0.0 },
         }));
         false
     }
 
-    fn arrive(&mut self, then: Then, place: &Place, her: &mut Mascot) {
+    fn arrive(&mut self, then: Then, place: &Place, area: Area, her: &mut Mascot) {
         match then {
             Then::Nothing => {
                 let rest = self.rest(place.mood);
@@ -591,6 +704,13 @@ impl Roamer {
                 }
                 None => self.stand(her, 1.0),
             },
+            Then::Grip { wall, up, to } => {
+                if !self.grip(wall, up, to, place, area, her) {
+                    self.stand(her, 1.0);
+                }
+            }
+            Then::Catch { wall, up, to } => self.catch(wall, up, to, place, her),
+            Then::Duck => self.duck(),
         }
     }
 
@@ -643,13 +763,16 @@ impl Roamer {
             };
             return;
         }
-        // Out of ten, by her mood: naps, sits, walks, runs, jumps up, and
-        // comes to the pointer.
-        let odds: [f64; 6] = match place.mood {
-            Mood::Calm => [2.0, 5.0, 2.5, 0.0, 0.3, 0.2],
-            Mood::Playful => [0.4, 1.8, 3.6, 0.9, 2.2, 1.1],
-            Mood::Naughty => [0.2, 1.0, 3.0, 1.8, 2.6, 1.4],
+        // Out of ten or so, by her mood: naps, sits, walks, runs, goes up,
+        // comes to the pointer, hides, and shows what she can do.
+        let mut odds: [f64; 8] = match place.mood {
+            Mood::Calm => [2.0, 5.0, 2.5, 0.0, 0.3, 0.2, 0.2, 0.2],
+            Mood::Playful => [0.4, 1.8, 3.2, 1.2, 2.8, 1.1, 1.7, 0.7],
+            Mood::Naughty => [0.2, 1.0, 2.4, 2.2, 3.2, 1.4, 2.2, 0.8],
         };
+        if self.clock < self.hides_at {
+            odds[6] = 0.0;
+        }
         let mut at = self.chance() * odds.iter().sum::<f64>();
         let mut pick = odds.len() - 1;
         for (i, odd) in odds.iter().enumerate() {
@@ -667,9 +790,15 @@ impl Roamer {
                     until: self.clock + long,
                 };
             }
-            1 => self.arrive(Then::Sit, place, her),
+            1 => self.arrive(Then::Sit, place, area, her),
             3 => self.wander(place, Pose::Running),
-            4 => self.climb(place, area),
+            4 => {
+                if self.chance() > 0.65 || !self.scale(place, area) {
+                    self.climb(place, area);
+                }
+            }
+            6 => self.wish = Some((Wish::Hide, self.clock + 40.0)),
+            7 => self.grant(Wish::Act(Pose::Special, 3.2), place, area, her),
             5 if place.pointer.is_some_and(|p| area.holds(p)) => {
                 self.doing = Doing::Following {
                     until: self.clock + 8.0,
@@ -900,9 +1029,9 @@ fn leap(from: [f64; 2], to: [f64; 2], unit: f64) -> Option<[f64; 2]> {
 mod tests {
     use super::*;
 
-    const UNIT: f64 = 0.35;
+    pub(super) const UNIT: f64 = 0.35;
 
-    fn screen(left: f64, bottom: f64) -> Area {
+    pub(super) fn screen(left: f64, bottom: f64) -> Area {
         Area {
             left,
             top: 0.0,
@@ -920,14 +1049,14 @@ mod tests {
         }
     }
 
-    struct Test {
-        roamer: Roamer,
-        her: Mascot,
-        place: Place,
+    pub(super) struct Test {
+        pub roamer: Roamer,
+        pub her: Mascot,
+        pub place: Place,
     }
 
     impl Test {
-        fn new(mood: Mood, at: [f64; 2]) -> Self {
+        pub fn new(mood: Mood, at: [f64; 2]) -> Self {
             Self {
                 roamer: Roamer::new(at, 9),
                 her: Mascot::new(9),
@@ -935,13 +1064,13 @@ mod tests {
             }
         }
 
-        fn wait(&mut self, seconds: f64) {
+        pub fn wait(&mut self, seconds: f64) {
             for _ in 0..(seconds * 60.0) as u32 {
                 self.tick();
             }
         }
 
-        fn tick(&mut self) {
+        pub fn tick(&mut self) {
             self.roamer.pass(1.0 / 60.0, &self.place, &mut self.her);
             self.her.pass(1.0 / 60.0);
         }

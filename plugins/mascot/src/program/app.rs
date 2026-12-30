@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use norbanner_mascot::{
     Mascot, Pace, STAGE,
     poses::Pose,
-    roam::{Area, Happening, Mood, Place as Around, Roamer},
+    roam::{Area, Happening, Mood, Place as Around, Roamer, Wish},
     words::{About, Lang},
 };
 use windows::{
@@ -49,16 +49,16 @@ use windows::{
                 HWND_TOPMOST, IDC_ARROW, IDC_HAND, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MSG,
                 MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PBT_POWERSETTINGCHANGE,
                 PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
-                RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-                SM_YVIRTUALSCREEN, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
-                SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetCursorPos,
-                SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                SystemParametersInfoW, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-                WM_DISPLAYCHANGE, WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-                WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR,
-                WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-                WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+                RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor,
+                SetCursorPos, SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP,
+                WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUIT,
+                WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
     },
@@ -69,11 +69,12 @@ use super::{
     bubble::Words,
     food::{self, Food},
     gpu::{Gpu, Layer, Scene},
-    log,
+    guard, log,
     panel::{Choice, Panel, Room, Sure},
     puppet::{Pipeline, Place},
     senses::{self, Around as World},
     settings::{self, Settings},
+    tab::Tab,
     theme::Theme,
 };
 
@@ -103,6 +104,7 @@ struct Stage {
     scene: Scene,
     pipeline: Pipeline,
     her: Layer,
+    tab: Layer,
     bubble: Layer,
     panel: Layer,
 }
@@ -114,6 +116,7 @@ impl Stage {
         Ok(Self {
             pipeline: Pipeline::new(&gpu.d3d, &gpu.factory, &gpu.dc)?,
             her: scene.layer()?,
+            tab: scene.layer()?,
             bubble: scene.layer()?,
             panel: scene.layer()?,
             scene,
@@ -168,6 +171,11 @@ struct App {
     takes_mouse: bool,
     /// The pointer is on her, with nothing in between.
     on_her: bool,
+    /// Where she hides, her face looks out of the bar.
+    tab: Option<Tab>,
+    on_tab: bool,
+    /// The bar's colours, read each time she hides.
+    theme: Theme,
     typed: Option<Instant>,
     input: u32,
     away_for: Duration,
@@ -201,7 +209,18 @@ pub fn run() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _one = CreateMutexW(None, true, w!("Local\\NorbannerMascot"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        // One that takes a stuck one's place waits until it is gone.
+        let mut there = GetLastError() == ERROR_ALREADY_EXISTS;
+        if there && std::env::args().any(|a| a == guard::AGAIN) {
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(100));
+                there = FindWindowW(CLASS, None).is_ok();
+                if !there {
+                    break;
+                }
+            }
+        }
+        if there {
             if let Ok(other) = FindWindowW(CLASS, None) {
                 PostMessageW(Some(other), WM_COME, WPARAM(0), LPARAM(0))?;
             }
@@ -253,9 +272,12 @@ fn turns() -> Result<()> {
             TIMER_ALL_ACCESS.0,
         )?;
         let mut message = MSG::default();
+        guard::watch();
         loop {
+            guard::beat();
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 if message.message == WM_QUIT {
+                    guard::leaving();
                     let _ = CloseHandle(timer);
                     return Ok(());
                 }
@@ -412,6 +434,13 @@ fn down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
 }
 
+/// Whether the main button of the mouse is down.
+fn main_button() -> bool {
+    // SAFETY: Plain query.
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    down(if swapped { VK_RBUTTON } else { VK_LBUTTON })
+}
+
 impl App {
     fn new(hwnd: HWND) -> Result<Self> {
         let seed = std::time::SystemTime::now()
@@ -452,6 +481,9 @@ impl App {
             press: None,
             takes_mouse: false,
             on_her: false,
+            tab: None,
+            on_tab: false,
+            theme: Theme::load(),
             typed: None,
             input: 0,
             away_for: Duration::ZERO,
@@ -528,8 +560,12 @@ impl App {
 
     /// A point of the desktop in her own units.
     fn to_hers(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [fx, fy] = self.roamer.at;
         let unit = self.around.unit;
+        if let Some(tab) = self.tab.as_ref().filter(|_| self.roamer.hidden()) {
+            let [cx, cy] = tab.face();
+            return [(x - cx) / unit + 330.0, (y - cy) / unit + 260.0];
+        }
+        let [fx, fy] = self.roamer.shown_at(unit);
         [(x - fx) / unit + 330.0, (y - fy) / unit + self.her.ground()]
     }
 
@@ -550,7 +586,10 @@ impl App {
         let room = Room {
             screen: [area.left, area.top, area.right, area.bottom],
             // Her tail is at her left hand.
-            her: [x - 175.0 * unit, y - 540.0 * unit, x + 290.0 * unit, y],
+            her: match &self.tab {
+                Some(tab) => tab.bounds(),
+                None => [x - 175.0 * unit, y - 540.0 * unit, x + 290.0 * unit, y],
+            },
             scale: senses::scale_at(self.roamer.at),
         };
         self.saying = None;
@@ -566,8 +605,21 @@ impl App {
     }
 
     fn pressed(&mut self) {
+        // The last release may have gone to a window in front of hers.
+        self.released();
         self.reach();
+        self.press();
+    }
+
+    /// The main button, where the pointer is.
+    fn press(&mut self) {
         let Some(at) = self.pointer else { return };
+        if self.on_tab {
+            self.panel = None;
+            self.roamer.come_out();
+            self.say(About::Found, 1.0);
+            return;
+        }
         // SAFETY: Our own window.
         unsafe { SetCapture(self.hwnd) };
         if let Some(panel) = self.panel.as_mut().filter(|p| p.holds(at)) {
@@ -586,19 +638,16 @@ impl App {
     }
 
     fn released(&mut self) {
+        if self.panel.as_ref().is_some_and(Panel::held) || self.press.is_some() {
+            // SAFETY: Ours; the message it sends finds this app busy.
+            let _ = unsafe { ReleaseCapture() };
+        }
+        let press = self.press.take();
         if let Some(panel) = self.panel.as_mut() {
             let choice = panel.release(self.pointer);
-            // SAFETY: As below.
-            let _ = unsafe { ReleaseCapture() };
             self.choose(choice);
-            return;
         }
-        let Some(press) = self.press.take() else {
-            return;
-        };
-        // SAFETY: Ours, if it is anyone's; the message it sends finds no
-        // press.
-        let _ = unsafe { ReleaseCapture() };
+        let Some(press) = press else { return };
         if !press.held {
             self.her.touch(self.to_hers(press.from));
             self.roamer.stay(3.0);
@@ -614,6 +663,14 @@ impl App {
         self.her.put_down();
         self.roamer.let_go(speed, self.around.unit);
         self.thrown = speed[0].hypot(speed[1]) > 900.0;
+    }
+
+    /// Lets go of what is held once the button is up, whoever was told: over
+    /// Norbanner's bar, in front of everything too, it is the bar.
+    fn let_go(&mut self, down: bool) {
+        if !down && (self.press.is_some() || self.panel.as_ref().is_some_and(Panel::held)) {
+            self.released();
+        }
     }
 
     /// Follows the pointer that holds her.
@@ -670,15 +727,29 @@ impl App {
     fn called(&mut self) {
         self.her.play(Pose::Waving, 1.5);
         self.say(About::CameToPointer, 1.0);
-        self.roamer.come();
+        self.wish(Wish::Come);
+    }
+
+    /// Asks her for something; it does not wait until she wakes up.
+    fn wish(&mut self, wish: Wish) {
+        self.her.stop();
+        self.roamer.wish(wish);
     }
 
     fn choose(&mut self, choice: Option<Choice>) {
         let Some(choice) = choice else { return };
         match choice {
             Choice::Do(pose, seconds) => {
-                self.roamer.stay(seconds);
-                self.her.play(pose, seconds);
+                if pose == Pose::Special {
+                    self.say(About::Shows, 1.0);
+                }
+                if self.roamer.on_ground() {
+                    self.roamer.stay(seconds);
+                    self.her.play(pose, seconds);
+                } else {
+                    // Down from where she is first, or out of it.
+                    self.wish(Wish::Act(pose, seconds));
+                }
                 return;
             }
             Choice::Change(settings, sure) => {
@@ -689,8 +760,7 @@ impl App {
                 self.measure();
                 return;
             }
-            Choice::Walk => self.roamer.stroll(&self.around),
-            Choice::Come => self.roamer.come(),
+            Choice::Ask(wish) => self.wish(wish),
             Choice::Bye => self.leave(),
             Choice::Close => {}
         }
@@ -704,6 +774,7 @@ impl App {
             self.leaves = Some(now);
             return;
         }
+        guard::leaving();
         self.leaves = Some(now + Duration::from_millis(1300));
         self.roamer.stay(5.0);
         self.her.play(Pose::Farewell, 5.0);
@@ -769,6 +840,9 @@ impl App {
                 about.push(what);
             }
         }
+        if self.roamer.hidden() {
+            about = vec![About::Hiding];
+        }
         let i = (self.chance() * about.len() as f64) as usize;
         self.say(about[i.min(about.len() - 1)], 1.0);
     }
@@ -780,12 +854,22 @@ impl App {
         if unsafe { GetCursorPos(&mut point) }.is_ok() {
             self.pointer = Some([f64::from(point.x), f64::from(point.y)]);
         }
+        self.aim();
+    }
+
+    /// What the pointer is on.
+    fn aim(&mut self) {
         let on_panel = (self.panel.as_ref().zip(self.pointer)).is_some_and(|(p, at)| p.holds(at));
+        self.on_tab = !on_panel
+            && self.roamer.hidden()
+            && (self.tab.as_ref().zip(self.pointer)).is_some_and(|(tab, at)| tab.holds(at));
+        // Behind a bar, only the tab is touched.
         self.on_her = !on_panel
+            && self.roamer.hiding().is_none()
             && self
                 .pointer
                 .is_some_and(|at| self.her.spot(self.to_hers(at)).is_some());
-        let takes = self.press.is_some() || on_panel || self.on_her;
+        let takes = self.press.is_some() || on_panel || self.on_her || self.on_tab;
         if takes == self.takes_mouse {
             return;
         }
@@ -871,8 +955,15 @@ impl App {
             self.around.areas.retain(|a| !film(a));
         }
         self.around.ledges = windows.ledges;
+        self.around.walls = windows.walls;
+        self.around.nooks = senses::nooks();
         self.filled = windows.filled;
         self.measure();
+    }
+
+    /// Whether a button of the mouse has just gone down, and not before.
+    fn click_began(&mut self, clicks: bool) -> bool {
+        !std::mem::replace(&mut self.clicking, clicks) && clicks
     }
 
     fn feel(&mut self, now: Instant) {
@@ -885,7 +976,7 @@ impl App {
         }
         self.away_for = ago;
         let clicks = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(down);
-        let began = clicks && !std::mem::replace(&mut self.clicking, clicks);
+        let began = self.click_began(clicks);
         if let Some(panel) = &mut self.panel {
             let inside = self.pointer.filter(|at| panel.holds(*at));
             let choice = panel.pointer(inside);
@@ -938,6 +1029,7 @@ impl App {
             return Wait::Frame;
         }
         self.last = now;
+        self.let_go(main_button());
         self.feel(now);
         self.look(now);
         self.carry(now);
@@ -949,12 +1041,13 @@ impl App {
             // SAFETY: Only moves the pointer.
             let _ = unsafe { SetCursorPos(x.round() as i32, y.round() as i32) };
         }
+        let grows = self.keep_tab(seconds);
         self.remark();
         self.chat(now);
         let pace = self.her.pace();
         let every = match pace {
             // The panel answers the pointer at once.
-            _ if self.panel.is_some() => Wait::Frame,
+            _ if self.panel.is_some() || grows => Wait::Frame,
             Pace::Lively => Wait::Frame,
             Pace::Calm => Wait::Some(Duration::from_millis(33)),
             Pace::Drowsy => Wait::Some(Duration::from_millis(90)),
@@ -978,6 +1071,30 @@ impl App {
         every
     }
 
+    /// The tab she looks out of while she hides; `true` while it changes.
+    fn keep_tab(&mut self, seconds: f64) -> bool {
+        let hidden = self.roamer.hidden();
+        if let Some((nook, _)) = self.roamer.hiding().filter(|_| hidden) {
+            let scale = senses::scale_at(self.roamer.at);
+            let now = Tab::new(nook, self.roamer.at, self.around.unit, scale);
+            match &mut self.tab {
+                Some(tab) => tab.follow(&now),
+                None => {
+                    self.theme = Theme::load();
+                    self.tab = Some(now);
+                }
+            }
+        }
+        let Some(tab) = &mut self.tab else {
+            return false;
+        };
+        let changes = tab.pass(seconds as f32, hidden, self.on_tab, self.her.still);
+        if !hidden && tab.gone() {
+            self.tab = None;
+        }
+        changes
+    }
+
     /// A word on what has just happened to her.
     fn remark(&mut self) {
         for what in std::mem::take(&mut self.roamer.happened) {
@@ -989,6 +1106,9 @@ impl App {
                 }
                 Happening::Thud | Happening::Bumped => {}
                 Happening::CameToPointer => self.say(About::CameToPointer, 0.5),
+                Happening::Slipped => self.say(About::Slipped, 0.8),
+                Happening::Hid => self.say(About::Hidden, 1.0),
+                Happening::CameOut => {}
                 Happening::TookPointer => self.say(About::TookPointer, 1.0),
                 Happening::LetPointerGo => self.say(About::LetPointerGo, 1.0),
             }
@@ -1045,38 +1165,65 @@ impl App {
         let unit = self.around.unit;
         let (left, top, width, height) = STAGE;
         // Whole pixels for the picture; what is left, inside of it.
-        let x = self.roamer.at[0] - f64::from(self.origin.0) - 330.0 * unit;
-        let y = self.roamer.at[1] - f64::from(self.origin.1) - self.her.ground() * unit;
+        let [x, y] = self.roamer.shown_at(unit);
+        let x = x - f64::from(self.origin.0) - 330.0 * unit;
+        let y = y - f64::from(self.origin.1) - self.her.ground() * unit;
         let (px, py) = ((x + left * unit).floor(), (y + top * unit).floor());
         let size = (
             (width * unit).ceil() as u32 + 1,
             (height * unit).ceil() as u32 + 1,
         );
-        let look = (self.her).look(self.settings.outfit(), self.settings.accessory());
-        let frame = self.her.frame(&look);
+        let (outfit, hair) = (self.settings.outfit(), self.settings.accessory());
         stage.pipeline.dye(self.settings.dyes());
         let (gpu, pipeline) = (&stage.gpu, &stage.pipeline);
-        stage.her.draw(&stage.scene, size, |canvas| {
-            let (view, whole) = canvas.target(gpu)?;
-            let place = Place {
-                scale: unit as f32,
-                offset: (
-                    canvas.at.x as f32 + (x - px) as f32,
-                    canvas.at.y as f32 + (y - py) as f32,
-                ),
-            };
-            pipeline.paint(
-                &gpu.d3d,
-                &gpu.ctx,
-                &view,
-                whole,
-                &frame,
-                place,
-                canvas.rect(),
-                1.0,
-            )
-        })?;
-        stage.her.place((px as i32, py as i32), 1.0)?;
+        let hidden = self.roamer.hidden();
+        if hidden {
+            stage.her.clear()?;
+        } else {
+            let look = self.her.look(outfit, hair);
+            let frame = self.her.frame(&look);
+            // Going behind a bar, what is over it does not show.
+            let area = self.roamer.hiding().map(|(nook, _)| nook.area);
+            stage.her.draw(&stage.scene, size, |canvas| {
+                let (view, whole) = canvas.target(gpu)?;
+                let place = Place {
+                    scale: unit as f32,
+                    offset: (
+                        canvas.at.x as f32 + (x - px) as f32,
+                        canvas.at.y as f32 + (y - py) as f32,
+                    ),
+                    hard: area.is_some(),
+                };
+                let mut clip = canvas.rect();
+                if let Some(area) = area {
+                    let across = f64::from(canvas.at.x) - px - f64::from(self.origin.0);
+                    let down = f64::from(canvas.at.y) - py - f64::from(self.origin.1);
+                    clip.left = clip.left.max((area.left + across) as i32);
+                    clip.right = clip.right.min((area.right + across) as i32);
+                    clip.top = clip.top.max((area.top + down) as i32);
+                    clip.bottom = clip.bottom.min((area.bottom + down) as i32);
+                }
+                pipeline.paint(&gpu.d3d, &gpu.ctx, &view, whole, &frame, place, clip, 1.0)
+            })?;
+            stage.her.place((px as i32, py as i32), 1.0)?;
+        }
+        match &self.tab {
+            None => stage.tab.clear()?,
+            Some(tab) => {
+                let theme = &self.theme;
+                stage.tab.draw(&stage.scene, tab.size(), |canvas| {
+                    tab.draw(gpu, canvas, theme.bar, theme.ink)?;
+                    if hidden {
+                        let face = self.her.bust(outfit, hair);
+                        pipeline.over(gpu, canvas, &face, tab.head(canvas))?;
+                    }
+                    Ok(())
+                })?;
+                let [x, y] = tab.corner();
+                let x = x as i32 - self.origin.0;
+                stage.tab.place((x, y as i32 - self.origin.1), 1.0)?;
+            }
+        }
         if self.saying.as_ref().is_some_and(|s| now >= s.until) {
             self.saying = None;
             stage.bubble.clear()?;
@@ -1085,7 +1232,13 @@ impl App {
             let (w, h) = saying.words.size();
             // Over her head, inside the screen.
             let head = self.roamer.at[1] + (self.her.head() - 172.0 - self.her.ground()) * unit;
-            let middle = self.roamer.at[0];
+            let (mut middle, mut head, mut up) = (self.roamer.at[0], head, false);
+            if let Some(tab) = self.tab.as_ref().filter(|_| hidden) {
+                let [_, top, _, bottom] = tab.bounds();
+                up = !tab.speaks_up();
+                middle = tab.face()[0];
+                head = if up { bottom + f64::from(h) } else { top };
+            }
             let (w, h) = (f64::from(w), f64::from(h));
             let (mut bx, mut by) = (middle - w * 0.35, head - h);
             if let Some(area) = self.roamer.area(&self.around) {
@@ -1096,7 +1249,7 @@ impl App {
             if !saying.drawn || (tail - saying.tail).abs() > 0.02 {
                 let words = &saying.words;
                 stage.bubble.draw(&stage.scene, words.size(), |canvas| {
-                    words.draw(gpu, canvas, tail)
+                    words.draw(gpu, canvas, tail, up)
                 })?;
                 (saying.drawn, saying.tail) = (true, tail);
             }
@@ -1130,5 +1283,144 @@ impl App {
         stage.scene.show()?;
         self.drawn = Some(now);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Her program on a window that is never shown.
+    fn app() -> Result<App> {
+        App::new(window()?)
+    }
+
+    /// Let go of over Norbanner's bar, it is the bar that hears of it.
+    #[test]
+    fn a_release_that_never_arrives_does_not_leave_her_held() -> Result<()> {
+        let mut app = app()?;
+        app.pressed();
+        let from = app.press.as_ref().context("no press")?.from;
+        app.pointer = Some([from[0] + 80.0, from[1] + 10.0]);
+        app.carry(Instant::now());
+        assert!(app.press.as_ref().is_some_and(|p| p.held));
+        // No `released`: it went to another window. Then, a plain click.
+        app.pressed();
+        app.released();
+        assert!(app.press.is_none());
+        let before = app.roamer.at;
+        for _ in 0..30 {
+            app.roamer.pass(1.0 / 60.0, &app.around, &mut app.her);
+        }
+        assert_ne!(app.roamer.at, before, "she hangs in the air for good");
+        close(&app);
+        Ok(())
+    }
+
+    /// And without another click, she lets go by herself.
+    #[test]
+    fn she_is_let_go_of_when_the_button_is_up() -> Result<()> {
+        let mut app = app()?;
+        app.pressed();
+        let from = app.press.as_ref().context("no press")?.from;
+        app.pointer = Some([from[0] + 80.0, from[1] + 10.0]);
+        app.carry(Instant::now());
+        app.let_go(true);
+        assert!(app.press.is_some());
+        app.let_go(false);
+        assert!(app.press.is_none(), "she keeps the mouse of the desktop");
+        close(&app);
+        Ok(())
+    }
+
+    /// Asleep, she does what her panel is asked for, and not in a while.
+    #[test]
+    fn asked_for_something_she_wakes_up() -> Result<()> {
+        let mut app = app()?;
+        app.her.still = false;
+        app.see(Instant::now());
+        app.around.away = false;
+        let wait = |app: &mut App, seconds: u32| {
+            for _ in 0..30 * seconds {
+                app.roamer.pass(1.0 / 30.0, &app.around, &mut app.her);
+                app.her.pass(1.0 / 30.0);
+            }
+        };
+        wait(&mut app, 4);
+        assert!(app.roamer.on_ground());
+        app.roamer.stay(300.0);
+        app.her.play(Pose::Sleeping, 300.0);
+        wait(&mut app, 2);
+        assert_eq!(app.her.pose(), Pose::Sleeping);
+        let before = app.roamer.at;
+        app.choose(Some(Choice::Ask(Wish::Run)));
+        wait(&mut app, 2);
+        assert_ne!(app.her.pose(), Pose::Sleeping);
+        assert_ne!(app.roamer.at, before, "she sleeps on");
+        close(&app);
+        Ok(())
+    }
+
+    /// Every click elsewhere closes her panel, not only the first one.
+    #[test]
+    fn each_click_is_told_from_the_one_before() -> Result<()> {
+        let mut app = app()?;
+        let seen = [true, true, false, false, true, true, false, true];
+        let began = seen.map(|clicks| app.click_began(clicks));
+        assert_eq!(began, [true, false, false, false, true, false, false, true]);
+        close(&app);
+        Ok(())
+    }
+
+    /// Hidden, her face looks out of the bar, and a click on it finds her.
+    #[test]
+    fn she_hides_and_is_found_at_the_tab() -> Result<()> {
+        let mut app = app()?;
+        app.her.still = false;
+        let step = |app: &mut App| -> Result<()> {
+            app.roamer.pass(1.0 / 30.0, &app.around, &mut app.her);
+            app.her.pass(1.0 / 30.0);
+            app.keep_tab(1.0 / 30.0);
+            Ok(())
+        };
+        app.see(Instant::now());
+        app.around.ledges.clear();
+        app.around.walls.clear();
+        app.roamer.wish(Wish::Hide);
+        for i in 0..30 * 90 {
+            step(&mut app)?;
+            // On her way in, and there, she is drawn too.
+            if app.roamer.hiding().is_some() || i % 30 == 0 {
+                app.draw(Instant::now())?;
+            }
+            if app.tab.as_ref().is_some_and(|t| t.holds(t.face())) {
+                break;
+            }
+        }
+        let face = app.tab.as_ref().context("no tab")?.face();
+        assert!(app.roamer.hidden());
+        app.pointer = Some([face[0] + 400.0, face[1]]);
+        app.aim();
+        assert!(!app.on_tab && !app.takes_mouse);
+        app.pointer = Some(face);
+        app.aim();
+        assert!(app.on_tab && app.takes_mouse, "the click goes through it");
+        app.press();
+        for _ in 0..30 * 6 {
+            step(&mut app)?;
+            app.draw(Instant::now())?;
+        }
+        assert!(app.tab.is_none(), "the tab stays without her");
+        assert!(app.roamer.hiding().is_none());
+        close(&app);
+        Ok(())
+    }
+
+    fn close(app: &App) {
+        // SAFETY: Our own window.
+        unsafe {
+            let _ = ReleaseCapture();
+            let _ = DestroyWindow(app.hwnd);
+        }
     }
 }

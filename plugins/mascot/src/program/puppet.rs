@@ -46,7 +46,7 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::gpu::compile;
+use super::gpu::{Canvas, Gpu, compile};
 
 const SOURCE: &str = include_str!("puppet.hlsl");
 /// Her contour's colour.
@@ -65,6 +65,8 @@ pub struct Place {
     pub scale: f32,
     /// Where her origin is.
     pub offset: (f32, f32),
+    /// Cut at the sides of the clip, as behind something, not faded.
+    pub hard: bool,
 }
 
 #[repr(C)]
@@ -309,6 +311,20 @@ impl Pipeline {
             .retain(|_, p| p.used.elapsed().as_secs_f32() < 1.0);
     }
 
+    /// Draws `frame` over what a layer already has.
+    pub fn over(&self, gpu: &Gpu, canvas: &Canvas, frame: &Frame, place: Place) -> Result<()> {
+        let (mut view, mut desc) = (None, D3D11_TEXTURE2D_DESC::default());
+        // SAFETY: The texture is of the same device; plain queries on it.
+        unsafe {
+            gpu.d3d
+                .CreateRenderTargetView(canvas.texture, None, Some(&mut view))?;
+            canvas.texture.GetDesc(&mut desc);
+        }
+        let (view, whole) = (view.context("no view")?, (desc.Width, desc.Height));
+        let (d3d, ctx) = (&gpu.d3d, &gpu.ctx);
+        self.paint(d3d, ctx, &view, whole, frame, place, canvas.rect(), 1.0)
+    }
+
     /// Draws `frame` over what `rtv` (`size`) has, inside `clip`.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
@@ -322,7 +338,11 @@ impl Pipeline {
         clip: RECT,
         opacity: f32,
     ) -> Result<()> {
-        if frame.calls.is_empty() || place.scale <= 0.0 {
+        if frame.calls.is_empty()
+            || place.scale <= 0.0
+            || clip.right <= clip.left
+            || clip.bottom <= clip.top
+        {
             return Ok(());
         }
         let views = self.views(device, ctx, frame, place.scale)?;
@@ -350,6 +370,8 @@ impl Pipeline {
         write(ctx, &triangles, &frame.indices)?;
         let (w, h) = (size.0 as f32, size.1 as f32);
         let s = place.scale;
+        // As far as the shader fades the sides.
+        let fades = if place.hard { 16.0 } else { 0.0 };
         let at = Where {
             place: [
                 2.0 * s / w,
@@ -357,7 +379,12 @@ impl Pipeline {
                 2.0 * place.offset.0 / w - 1.0,
                 1.0 - 2.0 * place.offset.1 / h,
             ],
-            look: [s, opacity, clip.left as f32, clip.right as f32],
+            look: [
+                s,
+                opacity,
+                clip.left as f32 - fades,
+                clip.right as f32 + fades,
+            ],
         };
         write(ctx, &self.place, &[at])?;
         // SAFETY: Everything bound belongs to this device; the indices are

@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use crate::{
     mesh::Frame,
     poses::{BEAT, Pose},
-    rig::{Elbows, Look, Outfit, character, drop_of, signs},
+    rig::{Elbows, Look, Outfit, Sign, character, drop_of, signs},
     values::{ALL, K, SPRINGS, Values},
 };
 
@@ -48,7 +48,28 @@ pub struct Gait {
     pub pose: Pose,
     pub dir: f64,
     pub phase: f64,
+    /// Gathering speed (1), going on (0) or stopping (−1).
+    pub drive: f64,
 }
+
+/// What a walk or a climb places by itself: springs would be late for it.
+const STRIDES: [K; 15] = [
+    K::Fl,
+    K::Fly,
+    K::Fr,
+    K::Fry,
+    K::Pl,
+    K::Pr,
+    K::Lx,
+    K::Ly,
+    K::Rx,
+    K::Ry,
+    K::Dip,
+    K::HipR,
+    K::ChestR,
+    K::Hy,
+    K::Squash,
+];
 
 struct Grab {
     moved: bool,
@@ -108,6 +129,8 @@ pub struct Mascot {
     stirred: f64,
     grab: Option<Grab>,
     gait: Option<Gait>,
+    /// How much the gait, not the springs, moves her (0–1).
+    grip: f64,
     /// Off the ground: whether she goes up.
     air: Option<bool>,
     offered: bool,
@@ -146,6 +169,7 @@ impl Mascot {
             stirred: 0.0,
             grab: None,
             gait: None,
+            grip: 0.0,
             air: None,
             offered: false,
             meal: None,
@@ -209,6 +233,12 @@ impl Mascot {
     /// Asks her to do something for a while.
     pub fn play(&mut self, pose: Pose, seconds: f64) {
         self.whim = Some((pose, self.clock + seconds));
+        self.idle = 0.0;
+    }
+
+    /// Leaves what she was doing, a nap too: something else is asked.
+    pub fn stop(&mut self) {
+        self.whim = None;
         self.idle = 0.0;
     }
 
@@ -399,6 +429,12 @@ impl Mascot {
             && !self.whim.is_some_and(|(_, until)| self.clock < until)
     }
 
+    /// In the middle of something that takes both hands.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.meal.is_some() || self.offered || self.fixed.is_some()
+    }
+
     fn wanted(&self) -> Pose {
         if let Some(meal) = &self.meal {
             return if meal.t < BITTEN {
@@ -585,6 +621,29 @@ impl Mascot {
             }
             self.v[*k] += self.speed[*k] * dt;
         }
+        self.stride(&to, dt);
+    }
+
+    /// The feet and the hands follow a walk as it is, not a moment late and
+    /// shorter, as their springs would leave them.
+    fn stride(&mut self, to: &Values, dt: f64) {
+        let on = self.gait.is_some_and(|gait| gait.pose == self.pose);
+        self.grip = if on {
+            (self.grip + dt * 5.0).min(1.0)
+        } else {
+            0.0
+        };
+        if self.grip <= 0.0 {
+            return;
+        }
+        let k = (1.0 - (-dt * 75.0).exp()) * self.grip * self.grip;
+        for key in STRIDES {
+            let step = (to[key] - self.v[key]) * k;
+            self.v[key] += step;
+            // Where it ends, the springs take over at the speed it has.
+            let speed = step / dt.max(1e-6);
+            self.speed[key] += (speed - self.speed[key]) * self.grip * 0.25;
+        }
     }
 
     /// Where every part should be now.
@@ -597,6 +656,8 @@ impl Mascot {
         }
         if let Some(gait) = self.gait.filter(|gait| gait.pose == pose) {
             crate::poses::stride(pose, gait.phase, gait.dir, &mut to);
+            // Forward to gather speed; back on the heels to stop.
+            to[K::Lean] += gait.dir * gait.drive * if gait.drive > 0.0 { 0.09 } else { 0.24 };
         }
         let hides = look.peek != 0.0;
         let lies = look.lying != crate::rig::Lying::No;
@@ -676,6 +737,7 @@ impl Mascot {
     #[must_use]
     pub fn pace(&self) -> Pace {
         // A pose takes about a second to settle, and so does a look aside.
+        let hidden = self.pose == Pose::Hidden && self.next.is_none();
         let busy = self.next.is_some()
             || self.face_at.is_some()
             || self.grab.is_some()
@@ -686,9 +748,9 @@ impl Mascot {
         // With her eyes closed, the pointer's moves are nothing to her.
         let watches = self.clock - self.stirred < 0.8 && self.eyes == "open";
         match self.pose {
-            _ if busy => Pace::Lively,
-            Pose::Sleeping | Pose::AsleepInBlanket if watches => Pace::Calm,
-            Pose::Sleeping | Pose::AsleepInBlanket => Pace::Drowsy,
+            _ if busy && !hidden => Pace::Lively,
+            Pose::Sleeping | Pose::AsleepInBlanket | Pose::Hidden if watches => Pace::Calm,
+            Pose::Sleeping | Pose::AsleepInBlanket | Pose::Hidden => Pace::Drowsy,
             Pose::Normal | Pose::Sitting | Pose::Lying | Pose::Sad | Pose::Thinking => Pace::Calm,
             _ => Pace::Lively,
         }
@@ -716,9 +778,45 @@ impl Mascot {
             look.prop = None;
         }
         (look.outfit, look.hair) = (outfit, hair);
+        if self.pose == Pose::Special {
+            look.signs = (0..4)
+                .map(|i| Sign("corazon", i, 1.35 - 0.12 * i as f64))
+                .collect();
+        }
+        if let Some(gait) = self.gait.filter(|g| g.pose == Pose::Running)
+            && self.pose == Pose::Running
+            && !self.still
+        {
+            look.dust = Some((gait.phase, gait.dir));
+        }
+        let on_wall = matches!(self.pose, Pose::Climbing | Pose::Slipping | Pose::Hauling);
         look.sticker = false;
-        look.aloft = self.grab.is_some() || self.air.is_some();
+        look.aloft = self.grab.is_some() || self.air.is_some() || on_wall;
         look
+    }
+
+    /// Only the face, as it shows where she hides: its middle is at
+    /// (330, 260).
+    #[must_use]
+    pub fn bust(&self, outfit: Outfit, hair: Option<&'static str>) -> Frame {
+        let mut look = self.look(outfit, hair);
+        look.bust = true;
+        look.signs.clear();
+        let mut v = self.v.clone();
+        for k in [K::Hx, K::Hy, K::Px, K::Jump, K::Lean, K::Squash, K::ChestX] {
+            v[k] = 0.0;
+        }
+        let mut frame = Frame::default();
+        character(
+            &mut frame,
+            &v,
+            &look,
+            [[0.0; 2]; 2],
+            None,
+            self.wag,
+            self.clock,
+        );
+        frame
     }
 
     /// Her triangles now.

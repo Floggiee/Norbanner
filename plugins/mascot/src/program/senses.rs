@@ -12,7 +12,7 @@ use std::{
 
 use norbanner_mascot::{
     World,
-    roam::{Area, Ledge, Window, ledges},
+    roam::{Area, DEEP, Ledge, Nook, Side, Wall, Window, ledges, walls},
 };
 use windows::{
     Media::Control::{
@@ -66,6 +66,37 @@ pub fn areas() -> Vec<Area> {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut all as isize));
     }
     all
+}
+
+/// Where each screen has room to hide: behind its bars, and below.
+pub fn nooks() -> Vec<Nook> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
+        // SAFETY: `all` is the list below, which outlives the enumeration.
+        let all = unsafe { &mut *(all.0 as *mut Vec<Nook>) };
+        if let Some(info) = info(monitor) {
+            all.extend(behind(area(info.rcMonitor), area(info.rcWork)));
+        }
+        true.into()
+    }
+    let mut all: Vec<Nook> = Vec::new();
+    // SAFETY: The callback only fills `all`.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut all as isize));
+    }
+    all
+}
+
+/// What is left of a screen around its free part.
+fn behind(screen: Area, area: Area) -> impl Iterator<Item = Nook> {
+    [
+        (Side::Left, area.left - screen.left),
+        (Side::Right, screen.right - area.right),
+        (Side::Top, area.top - screen.top),
+        (Side::Bottom, screen.bottom - area.bottom),
+    ]
+    .into_iter()
+    .filter(|(side, deep)| *deep >= DEEP || *side == Side::Bottom)
+    .map(move |(side, deep)| Nook { area, side, deep })
 }
 
 fn area(r: RECT) -> Area {
@@ -130,6 +161,7 @@ pub fn window_at(id: isize) -> Option<[i32; 4]> {
 pub struct Windows {
     /// Their edges, where nothing hides them.
     pub ledges: Vec<Ledge>,
+    pub walls: Vec<Wall>,
     /// The screens that a game, a film or a presentation fills.
     pub filled: Vec<Area>,
 }
@@ -171,6 +203,7 @@ pub fn windows() -> Windows {
     }
     Windows {
         ledges: ledges(&seen.all),
+        walls: walls(&seen.all),
         filled: (seen.large.into_iter())
             .filter(|(_, fills, _)| *fills)
             .map(|(.., r)| area(r))
@@ -367,4 +400,31 @@ fn playing(players: &Manager) -> bool {
                 .is_ok_and(|status| status == Status::Playing)
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_is_where_the_screen_goes_on() {
+        let (left, top) = (0.0, 0.0);
+        let screen = Area {
+            left,
+            top,
+            right: 1920.0,
+            bottom: 1080.0,
+        };
+        // Norbanner's: a bar at the left and a thin frame around.
+        let area = Area {
+            left: 59.0,
+            top: 10.0,
+            right: 1910.0,
+            bottom: 1070.0,
+        };
+        let all: Vec<_> = behind(screen, area).map(|n| (n.side, n.deep)).collect();
+        assert_eq!(all, [(Side::Left, 59.0), (Side::Bottom, 10.0)]);
+        let none: Vec<_> = behind(screen, screen).map(|n| (n.side, n.deep)).collect();
+        assert_eq!(none, [(Side::Bottom, 0.0)]);
+    }
 }

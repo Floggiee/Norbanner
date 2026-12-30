@@ -10,14 +10,14 @@
       "uses": ["shelf", "weather", "language"],
       "icon": "art/icon.png",
       "description": {
-        "en": "A little shark girl who lives on your screen: she walks, sits on your windows, plays, talks and eats the files you give her.",
-        "es": "Una pequeña chica tiburón que vive en tu pantalla: camina, se sienta en tus ventanas, juega, habla y se come los archivos que le das.",
-        "fr": "Une petite fille requin qui vit sur votre écran : elle marche, s'assoit sur vos fenêtres, joue, parle et mange les fichiers que vous lui donnez.",
-        "pt": "Uma pequena garota tubarão que vive na sua tela: ela anda, senta nas suas janelas, brinca, fala e come os arquivos que você dá.",
-        "zh": "住在屏幕上的鲨鱼小女孩：她会走动、坐在窗口上、玩耍、说话，还会吃掉你给她的文件。",
-        "hi": "आपकी स्क्रीन पर रहने वाली एक नन्ही शार्क लड़की: वह चलती है, आपकी विंडो पर बैठती है, खेलती है, बोलती है और आपकी दी हुई फ़ाइलें खाती है।",
-        "ar": "فتاة قرش صغيرة تعيش على شاشتك: تمشي وتجلس على نوافذك وتلعب وتتكلم وتأكل الملفات التي تعطيها لها.",
-        "bn": "আপনার পর্দায় থাকা ছোট্ট এক হাঙর মেয়ে: সে হাঁটে, আপনার উইন্ডোতে বসে, খেলে, কথা বলে আর আপনার দেওয়া ফাইল খায়।"
+        "en": "A little shark girl who lives on your screen: she runs, climbs your windows, hides behind the bar, talks and eats the files you give her.",
+        "es": "Una pequeña chica tiburón que vive en tu pantalla: corre, trepa tus ventanas, se esconde tras la barra, habla y se come los archivos que le das.",
+        "fr": "Une petite fille requin qui vit sur votre écran : elle court, grimpe à vos fenêtres, se cache derrière la barre, parle et mange les fichiers que vous lui donnez.",
+        "pt": "Uma pequena garota tubarão que vive na sua tela: ela corre, escala suas janelas, se esconde atrás da barra, fala e come os arquivos que você dá.",
+        "zh": "住在屏幕上的鲨鱼小女孩：她会奔跑、攀爬窗口、躲在任务栏后面、说话，还会吃掉你给的文件。",
+        "hi": "आपकी स्क्रीन पर रहने वाली एक नन्ही शार्क लड़की: वह दौड़ती है, आपकी विंडो पर चढ़ती है, बार के पीछे छिपती है, बोलती है और आपकी दी हुई फ़ाइलें खाती है।",
+        "ar": "فتاة قرش صغيرة تعيش على شاشتك: تركض وتتسلق نوافذك وتختبئ خلف الشريط وتتكلم وتأكل الملفات التي تعطيها لها.",
+        "bn": "আপনার পর্দায় থাকা ছোট্ট এক হাঙর মেয়ে: সে দৌড়ায়, আপনার উইন্ডো বেয়ে ওঠে, বারের পেছনে লুকায়, কথা বলে আর আপনার দেওয়া ফাইল খায়।"
       }
     },
     {

@@ -49,10 +49,19 @@ pub enum About {
     Late,
     Back,
     Bye,
+    /// Has just hidden behind a bar.
+    Hidden,
+    /// Still there.
+    Hiding,
+    /// Found, and comes out.
+    Found,
+    Slipped,
+    /// Shows what she can do.
+    Shows,
 }
 
 impl About {
-    pub const ALL: [About; 22] = [
+    pub const ALL: [About; 27] = [
         Self::Morning,
         Self::Afternoon,
         Self::Evening,
@@ -75,6 +84,11 @@ impl About {
         Self::Late,
         Self::Back,
         Self::Bye,
+        Self::Hidden,
+        Self::Hiding,
+        Self::Found,
+        Self::Slipped,
+        Self::Shows,
     ];
 
     /// Every line there is about this.
@@ -140,16 +154,22 @@ impl About {
             ],
             Self::Bored => &[
                 [
-                    "Got any sweets?",
-                    "¿Tienes algún dulce?",
-                    "Tu as des bonbons ?",
-                    "Tem algum doce?",
-                ],
-                [
                     "I could eat a folder.",
                     "Me comería una carpeta.",
                     "Je mangerais bien un dossier.",
                     "Eu comeria uma pasta.",
+                ],
+                [
+                    "I'm not lazy. I'm saving energy.",
+                    "No es pereza. Es ahorro de energía.",
+                    "Je ne suis pas paresseuse. J'économise.",
+                    "Não é preguiça. É economia de energia.",
+                ],
+                [
+                    "Got any sweets?",
+                    "¿Tienes algún dulce?",
+                    "Tu as des bonbons ?",
+                    "Tem algum doce?",
                 ],
                 [
                     "Nice wallpaper.",
@@ -170,12 +190,6 @@ impl About {
                     "Suas janelas dão bons bancos.",
                 ],
                 [
-                    "I'm not lazy. I'm saving energy.",
-                    "No es pereza. Es ahorro de energía.",
-                    "Je ne suis pas paresseuse. J'économise.",
-                    "Não é preguiça. É economia de energia.",
-                ],
-                [
                     "Straighten your back.",
                     "Endereza la espalda.",
                     "Redresse le dos.",
@@ -191,25 +205,19 @@ impl About {
             Self::Petted => &[
                 ["…don't stop.", "…no pares.", "…continue.", "…não pare."],
                 ["Hehe.", "Jeje.", "Héhé.", "Hehe."],
-                [
-                    "Mind the hairband.",
-                    "Cuidado con la diadema.",
-                    "Attention au serre-tête.",
-                    "Cuidado com a tiara.",
-                ],
             ],
             Self::PettedTooMuch => &[
-                [
-                    "Okay, that's enough.",
-                    "Bueno, ya, ya.",
-                    "Bon, ça suffit.",
-                    "Tá bom, já chega.",
-                ],
                 [
                     "I bite, you know.",
                     "Sabes que muerdo, ¿no?",
                     "Je mords, tu sais.",
                     "Você sabe que eu mordo, né?",
+                ],
+                [
+                    "Okay, that's enough.",
+                    "Bueno, ya, ya.",
+                    "Bon, ça suffit.",
+                    "Tá bom, já chega.",
                 ],
             ],
             Self::Held => &[
@@ -226,15 +234,7 @@ impl About {
                     "Aonde vamos?",
                 ],
             ],
-            Self::Thrown => &[
-                ["Ow!", "¡Ay!", "Aïe !", "Ai!"],
-                [
-                    "Sharks don't fly!",
-                    "¡Los tiburones no vuelan!",
-                    "Les requins ne volent pas !",
-                    "Tubarões não voam!",
-                ],
-            ],
+            Self::Thrown => &[["Ow!", "¡Ay!", "Aïe !", "Ai!"]],
             Self::Climbed => &[
                 [
                     "Good view from here.",
@@ -319,12 +319,20 @@ impl About {
                 "Ta batterie est comme moi : à plat.",
                 "Sua bateria está como eu: no fim.",
             ]],
-            Self::Raining => &[[
-                "It's raining. Finally, my weather.",
-                "Está lloviendo. Por fin, mi clima.",
-                "Il pleut. Enfin un temps pour moi.",
-                "Está chovendo. Enfim, meu clima.",
-            ]],
+            Self::Raining => &[
+                [
+                    "It's raining. Finally, my weather.",
+                    "Está lloviendo. Por fin, mi clima.",
+                    "Il pleut. Enfin un temps pour moi.",
+                    "Está chovendo. Enfim, meu clima.",
+                ],
+                [
+                    "It's raining. Good day to stay in.",
+                    "Está lloviendo. Día de quedarse.",
+                    "Il pleut. On reste au chaud.",
+                    "Está chovendo. Dia de ficar em casa.",
+                ],
+            ],
             Self::Cold => &[[
                 "It's cold. I want a blanket.",
                 "Hace frío. Quiero una manta.",
@@ -360,6 +368,53 @@ impl About {
                 ],
             ],
             Self::Bye => &[["Bye!", "¡Chao!", "Salut !", "Tchau!"]],
+            Self::Hidden => &[
+                [
+                    "I hid! Find me.",
+                    "¡Me escondí! A que no me encuentras.",
+                    "Je me cache ! Trouve-moi.",
+                    "Me escondi! Vem me achar.",
+                ],
+                [
+                    "I'm not here.",
+                    "Aquí no hay nadie.",
+                    "Il n'y a personne ici.",
+                    "Não tem ninguém aqui.",
+                ],
+            ],
+            Self::Hiding => &[
+                ["Shhh…", "Shhh…", "Chut…", "Shhh…"],
+                [
+                    "Are they still looking?",
+                    "¿Todavía me buscas?",
+                    "Tu me cherches encore ?",
+                    "Ainda está me procurando?",
+                ],
+            ],
+            Self::Found => &[
+                [
+                    "You found me!",
+                    "¡Me encontraste!",
+                    "Tu m'as eu !",
+                    "Você me achou!",
+                ],
+                [
+                    "How did you know?",
+                    "¿Cómo supiste?",
+                    "Comment tu as su ?",
+                    "Como você soube?",
+                ],
+            ],
+            Self::Slipped => &[
+                ["Whoa!", "¡Uy!", "Oups !", "Opa!"],
+                [
+                    "It slips, it slips!",
+                    "¡Resbala, resbala!",
+                    "Ça glisse, ça glisse !",
+                    "Escorrega, escorrega!",
+                ],
+            ],
+            Self::Shows => &[["Ta-da!", "¡Tarán!", "Tadam !", "Tchã-rã!"]],
         }
     }
 
@@ -382,6 +437,10 @@ const PANEL: &[(&str, [&str; 4])] = &[
     ("tab_more", ["Settings", "Ajustes", "Réglages", "Ajustes"]),
     ("come", ["Come", "Ven aquí", "Viens", "Vem cá"]),
     ("walk", ["Walk", "Pasear", "Balade", "Passear"]),
+    ("run", ["Run", "Correr", "Courir", "Correr"]),
+    ("climb", ["Climb", "Trepar", "Grimper", "Escalar"]),
+    ("hide", ["Hide", "Esconderse", "Se cacher", "Esconder"]),
+    ("show", ["Show off", "Lucirse", "Briller", "Exibir-se"]),
     ("wave", ["Wave", "Saludar", "Saluer", "Acenar"]),
     ("dance", ["Dance", "Bailar", "Danser", "Dançar"]),
     ("sing", ["Sing", "Cantar", "Chanter", "Cantar"]),
@@ -411,18 +470,18 @@ const PANEL: &[(&str, [&str; 4])] = &[
         "calm_hint",
         [
             "Almost always still, with a short walk now and then.",
-            "Casi siempre quieta, con un paseo corto de vez en cuando.",
+            "Casi siempre en su sitio, con un paseo corto de vez en cuando.",
             "Presque toujours immobile, avec une petite balade parfois.",
-            "Quase sempre quieta, com um passeio curto às vezes.",
+            "Quase sempre no lugar, com um passeio curto às vezes.",
         ],
     ),
     (
         "playful_hint",
         [
-            "Walks around, climbs your windows and comes to see the pointer.",
-            "Pasea, se sube a tus ventanas y se acerca a ver el puntero.",
-            "Se promène, grimpe sur tes fenêtres et vient voir le pointeur.",
-            "Passeia, sobe nas suas janelas e vem ver o ponteiro.",
+            "Runs around, climbs your windows and hides behind the bar.",
+            "Corre, trepa tus ventanas y se esconde tras la barra.",
+            "Court, grimpe à tes fenêtres et se cache derrière la barre.",
+            "Corre, escala suas janelas e se esconde atrás da barra.",
         ],
     ),
     (

@@ -4,7 +4,7 @@ use std::{fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
 use norbanner_mascot::{
-    Mascot, STAGE,
+    Gait, Mascot, STAGE,
     poses::Pose,
     words::{About, Lang},
 };
@@ -133,6 +133,7 @@ impl Easel {
                 canvas.at.x as f32 - (STAGE.0 * unit) as f32,
                 canvas.at.y as f32 - (STAGE.1 * unit) as f32,
             ),
+            hard: false,
         };
         self.pipeline.paint(
             &self.gpu.d3d,
@@ -224,7 +225,7 @@ fn her_words_fit() -> Result<()> {
             at: POINT { x: AT.0, y: AT.1 },
             size,
         };
-        words.draw(&easel.gpu, &canvas, 0.35)?;
+        words.draw(&easel.gpu, &canvas, 0.35, false)?;
         let all = pixels(&easel.gpu, &texture, whole)?;
         save(&format!("bubble-{lang:?}"), whole, &all)?;
         let rect = canvas.rect();
@@ -273,6 +274,76 @@ fn portrait() -> Result<()> {
             size,
             &pixels(&easel.gpu, &texture, size)?,
         )?;
+    }
+    Ok(())
+}
+
+/// How she looks and moves:
+/// `MASCOT_PICTURES=<folder> cargo test her_moves -- --ignored`.
+#[test]
+#[ignore = "saves pictures"]
+fn her_moves() -> Result<()> {
+    let easel = Easel::new()?;
+    let unit = 300.0 / STAGE.3;
+    let size = (
+        (STAGE.2 * unit).ceil() as u32 + 1,
+        (STAGE.3 * unit).ceil() as u32 + 1,
+    );
+    let shoot = |name: &str, her: &mut Mascot| -> Result<()> {
+        let texture = texture(&easel.gpu, size, false)?;
+        let canvas = Canvas {
+            texture: &texture,
+            at: POINT::default(),
+            size,
+        };
+        easel.paint(her, &canvas, unit, &Settings::default())?;
+        save(name, size, &pixels(&easel.gpu, &texture, size)?)
+    };
+    {
+        for (i, pose) in [
+            Pose::Normal,
+            Pose::Waving,
+            Pose::Special,
+            Pose::Sitting,
+            Pose::Dancing,
+            Pose::Sleeping,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut her = Mascot::new(5);
+            her.keep(Some(pose));
+            for _ in 0..125 {
+                her.pass(1.0 / 60.0);
+            }
+            shoot(&format!("her-{i}"), &mut her)?;
+        }
+        // A whole stride, as it is lived: at its own speed.
+        for (pose, turns) in [
+            (Pose::Running, 2.15),
+            (Pose::Climbing, 1.7),
+            (Pose::Hauling, 0.0),
+            (Pose::Slipping, 1.0),
+        ] {
+            let mut her = Mascot::new(5);
+            for frame in 0..120 {
+                let phase = if pose == Pose::Hauling {
+                    (f64::from(frame) - 84.0).max(0.0) / 36.0
+                } else {
+                    f64::from(frame) / 60.0 * turns * std::f64::consts::TAU
+                };
+                her.go(Some(Gait {
+                    pose,
+                    dir: 1.0,
+                    phase,
+                    drive: 0.0,
+                }));
+                her.pass(1.0 / 60.0);
+                if frame >= 84 && (frame - 84) % 5 == 0 && frame < 114 {
+                    shoot(&format!("move-{pose:?}-{}", (frame - 84) / 5), &mut her)?;
+                }
+            }
+        }
     }
     Ok(())
 }

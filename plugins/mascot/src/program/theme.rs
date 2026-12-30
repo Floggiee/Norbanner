@@ -11,6 +11,8 @@ pub type Ink = [f32; 4];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// The bar's own.
+    pub bar: Ink,
     pub card: Ink,
     pub ink: Ink,
     pub soft_ink: Ink,
@@ -73,6 +75,7 @@ impl Theme {
             ink(own.unwrap_or(usual))
         };
         Self {
+            bar: color("surface", [0x10, 0x14, 0x18]),
             card: color("surfaceContainer", [0x1c, 0x20, 0x24]),
             ink: color("onSurface", [0xe0, 0xe2, 0xe8]),
             soft_ink: color("onSurfaceVariant", [0xc2, 0xc7, 0xcf]),

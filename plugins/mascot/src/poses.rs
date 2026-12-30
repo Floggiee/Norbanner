@@ -77,6 +77,12 @@ poses! {
     Leaping "Sube de un salto",
     Falling "Cae",
     Carrying "Se lleva el puntero",
+    Climbing "Trepa",
+    Slipping "Resbala",
+    Hauling "Se encarama",
+    Ducking "Se agacha",
+    Hidden "Escondida",
+    Special "Se luce",
 }
 
 /// The music's half beat, in radians a second: she dances to it.
@@ -153,13 +159,12 @@ impl Pose {
             | P::Done
             | P::Failed
             | P::Walking
-            | P::Strolling
-            | P::Running => Arms::Pocket,
+            | P::Strolling => Arms::Pocket,
             P::Sitting | P::Sad | P::Impressed | P::InRain => Arms::Lap,
-            P::Curious | P::Singing | P::Thinking => Arms::OneAtMouth,
+            P::Curious | P::Singing | P::Thinking | P::Ducking => Arms::OneAtMouth,
             P::Surprised | P::Annoyed | P::Storming => Arms::Chest,
             P::Petted | P::Scared | P::Headphones => Arms::Cheeks,
-            P::Held | P::Falling | P::Leaping => Arms::Up,
+            P::Held | P::Falling | P::Leaping | P::Climbing | P::Slipping | P::Special => Arms::Up,
             P::Shy | P::Ashamed | P::Ill | P::LookingUp => Arms::Mouth,
             P::Dancing | P::Waving | P::Farewell | P::Carrying => Arms::Wave,
             P::Enjoying => Arms::Head,
@@ -173,7 +178,10 @@ impl Pose {
             | P::Appearing
             | P::Leaving
             | P::Peeking
-            | P::Hiding => Arms::Down,
+            | P::Hiding
+            | P::Running
+            | P::Hauling
+            | P::Hidden => Arms::Down,
         }
     }
 
@@ -381,6 +389,19 @@ impl Pose {
                 (Fry, 646.0),
             ],
             P::Carrying => &[(Blush, 0.7), (Wag, 1.5), (BrowA, 8.0)],
+            P::Climbing => &[(Wag, 1.0), (BrowA, 8.0), (LookY, -0.7), (Gy, -0.55)],
+            P::Slipping => &[
+                (Wag, 1.6),
+                (Iris, 0.8),
+                (BrowA, -16.0),
+                (BrowY, -7.0),
+                (LookY, 0.6),
+                (Gy, 0.4),
+            ],
+            P::Hauling => &[(Wag, 1.0), (BrowA, 14.0), (Blush, 0.5)],
+            P::Ducking => &[(Wag, 0.8), (BrowY, -4.0), (LookX, 0.6), (Blush, 0.4)],
+            P::Hidden => &[(Tilt, 0.0), (Blush, 0.4), (BrowY, -3.0)],
+            P::Special => &[(Blush, 0.6), (Wag, 1.4), (BrowA, 6.0), (Tilt, 0.0)],
             P::Spinning => &[(Blush, 0.6), (Wag, 1.3)],
             P::Jumping => &[(Blush, 0.5), (Wag, 1.4)],
             P::Appearing => &[(Blush, 0.5)],
@@ -607,7 +628,33 @@ impl Pose {
                 ..face("open", "o", Vec::new())
             },
             P::Strolling => face("open", "gato", Vec::new()),
-            P::Running => face("open", "risa", Vec::new()),
+            P::Running => Look {
+                hands: [Some(FIST), Some(FIST)],
+                ..face("open", "risa", Vec::new())
+            },
+            P::Climbing => Look {
+                hands: [Some(OPEN), Some(OPEN)],
+                ..face("open", "seria", Vec::new())
+            },
+            P::Slipping => Look {
+                hands: [Some(OPEN), Some(OPEN)],
+                ..face("open", "grito", vec![Sign("gotas", 0, 1.1)])
+            },
+            P::Hauling => Look {
+                front: true,
+                hands: [Some(OPEN), Some(OPEN)],
+                ..face("apretado", "triste", Vec::new())
+            },
+            P::Ducking => Look {
+                front: true,
+                ..face("open", "gato", Vec::new())
+            },
+            P::Hidden => face("open", "gato", Vec::new()),
+            P::Special => Look {
+                front: true,
+                hands: [Some(OPEN), Some(OPEN)],
+                ..face("open", "risa", Vec::new())
+            },
             P::Leaping => face("open", "risa", Vec::new()),
             P::Falling => face("open", "grito", Vec::new()),
             P::Carrying => face("feliz", "gato", vec![Sign("brillo", 1, 1.0)]),
@@ -637,6 +684,7 @@ impl Pose {
                 | P::InRain
                 | P::Thinking
                 | P::LookingUp
+                | P::Hidden
         )
     }
 
@@ -713,6 +761,7 @@ impl Pose {
             P::Leaving => v[Hy] = smooth(((t % 4.0) - 1.0) / 2.2) * 150.0,
             P::Peeking => v[LookX] = sin(t * 1.4),
             P::Hiding => v[Hx] = sin(t * 20.0),
+            P::Special => special(t, v),
             _ => {}
         }
     }
@@ -726,6 +775,10 @@ impl Pose {
             Pose::Eating => eat_look(t, look),
             Pose::Storming => storm_look(t, look),
             Pose::Spinning => spin_look(t, look),
+            Pose::Special => {
+                look.spin = whole_turn(t, 0.25, 0.9);
+                look.eyes = if t > 0.25 && t < 1.2 { "feliz" } else { "open" };
+            }
             _ => return false,
         }
         true
@@ -1100,6 +1153,29 @@ fn spin_look(t: f64, look: &mut Look) {
     }
 }
 
+/// Off the ground among what is its own: notes, moons, sparks.
+fn special(t: f64, v: &mut Values) {
+    use K::*;
+    let up = smooth((t - 0.2) / 0.5);
+    let (s, c) = (sin(t * 2.6), cos(t * 2.6));
+    v.set(&[
+        (Jump, up * (26.0 + 7.0 * s)),
+        (Lx, mix(250.0, 198.0, up) + 7.0 * c),
+        (Rx, mix(410.0, 462.0, up) - 7.0 * c),
+        (Ly, mix(490.0, 376.0, up) + 12.0 * s),
+        (Ry, mix(490.0, 376.0, up) - 12.0 * s),
+        (Fl, 300.0),
+        (Fr, 360.0),
+        (Fly, 655.0 - 12.0 * up),
+        (Fry, 655.0 - 3.0 * up),
+        (Pl, 0.3 * up),
+        (Pr, -0.2 * up),
+        (Tilt, 3.0 * s),
+        (Sway, 0.5 * c),
+        (Lean, 0.03 * s),
+    ]);
+}
+
 fn stretch(t: f64, v: &mut Values) {
     use K::*;
     let c = t % 4.6;
@@ -1193,13 +1269,16 @@ fn side_on(dir: f64, v: &mut Values) {
 /// own units: her feet do not slip.
 #[must_use]
 pub fn stride_length(pose: Pose) -> f64 {
-    4.0 * stride_of(pose).0
+    match pose {
+        Pose::Running => 2.0 * RUN_HALF / RUN_DOWN,
+        Pose::Climbing => CLIMB_PULL / CLIMB_HOLDS,
+        _ => 4.0 * stride_of(pose).0,
+    }
 }
 
 /// Half a stride, how high the feet go, and how much she leans.
 fn stride_of(pose: Pose) -> (f64, f64, f64) {
     match pose {
-        Pose::Running => (34.0, 24.0, 0.075),
         Pose::Carrying => (31.0, 20.0, 0.05),
         _ => (24.0, 14.0, 0.025),
     }
@@ -1207,6 +1286,20 @@ fn stride_of(pose: Pose) -> (f64, f64, f64) {
 
 /// Going about: `phase` radians into the walk, towards `dir`.
 pub fn stride(pose: Pose, phase: f64, dir: f64, v: &mut Values) {
+    match pose {
+        Pose::Running => return run(phase, dir, v),
+        Pose::Climbing => return climb(phase, dir, v),
+        Pose::Slipping => return slip(phase, dir, v),
+        Pose::Hauling => return haul(phase, dir, v),
+        Pose::Ducking => {
+            v[K::Dip] = 20.0 * smooth(phase);
+            v[K::Squash] = 0.05 * smooth(phase);
+            v.set(&[(K::Rx, 336.0), (K::Ry, 420.0), (K::Tilt, 4.0)]);
+            return;
+        }
+        Pose::Hidden => return,
+        _ => {}
+    }
     let (half, height, lean) = stride_of(pose);
     step(phase, half, height, dir, 1.0, v);
     side_on(dir, v);
@@ -1215,6 +1308,181 @@ pub fn stride(pose: Pose, phase: f64, dir: f64, v: &mut Values) {
         // One hand is up, with what she took.
         v.set(&[(K::Rx, 492.0), (K::Ry, 346.0), (K::Gx, dir * 0.6)]);
     }
+}
+
+/// Half of how far a foot goes back on the ground while running, and the
+/// part of the stride it is on it: under a half, so both are in the air
+/// between one step and the next.
+const RUN_HALF: f64 = 36.0;
+const RUN_DOWN: f64 = 0.34;
+
+/// Running: each foot lands ahead, pushes back, kicks up behind and comes
+/// forward with the knee high, while the arms swing the other way, bent.
+fn run(phase: f64, dir: f64, v: &mut Values) {
+    use K::*;
+    let p = phase / TAU;
+    // How far ahead, how high and how much its toes point down.
+    let foot = |p: f64| {
+        let p = p.rem_euclid(1.0);
+        if p < RUN_DOWN {
+            let q = p / RUN_DOWN;
+            let toes = if q > 0.6 {
+                (q - 0.6) * 1.5
+            } else {
+                -0.35 * (1.0 - q / 0.6)
+            };
+            [RUN_HALF * (1.0 - 2.0 * q), 0.0, toes]
+        } else {
+            let q = (p - RUN_DOWN) / (1.0 - RUN_DOWN);
+            // On for a moment behind, then past the other leg.
+            let ahead = -1.0 - 0.45 * sin(clamp(q / 0.4) * PI) + 2.0 * smooth((q - 0.12) / 0.78);
+            let high = 46.0 * sin(q.powf(0.72) * PI).max(0.0);
+            [
+                RUN_HALF * ahead,
+                high,
+                mix(0.6, 1.25, smooth(q / 0.3)) - 1.6 * smooth((q - 0.3) / 0.6),
+            ]
+        }
+    };
+    let (a, b) = (foot(p), foot(p + 0.5));
+    // Lowest in the middle of a step, highest between two.
+    let bounce = cos((p - RUN_DOWN / 2.0) * 2.0 * TAU);
+    let swing = cos((p - 0.04) * TAU);
+    // A hand ahead is at the chest; behind, at the hip.
+    let hand = |s: f64| {
+        [
+            s * 40.0 + 10.0,
+            456.0 - 30.0 * s.max(0.0) + 14.0 * (-s).max(0.0),
+        ]
+    };
+    let (l, r) = (hand(-swing), hand(swing));
+    v.set(&[
+        (Fl, 306.0 + a[0] * dir),
+        (Fr, 354.0 + b[0] * dir),
+        (Fly, 655.0 - a[1]),
+        (Fry, 655.0 - b[1]),
+        (Pl, a[2] * dir),
+        (Pr, b[2] * dir),
+        (Lx, 283.0 + l[0] * dir),
+        (Ly, l[1]),
+        (Rx, 377.0 + r[0] * dir),
+        (Ry, r[1]),
+        (Dip, 2.0 + 11.0 * bounce),
+        (Squash, 0.028 * bounce),
+        (HipR, -swing * 0.05 * dir),
+        (ChestR, swing * 0.06 * dir),
+        (ChestX, 7.0 * dir),
+        (HipX, -3.0 * dir),
+        (Hy, -3.0 * bounce),
+        (Tilt, dir * 2.0 + 1.5 * sin(p * TAU)),
+        (Sway, -dir * (0.95 + 0.25 * bounce)),
+    ]);
+    side_on(dir, v);
+    v[Lean] = dir * 0.15;
+}
+
+/// How far a hand pulls the body up, and the part of the time it holds.
+const CLIMB_PULL: f64 = 52.0;
+const CLIMB_HOLDS: f64 = 0.62;
+/// From her middle to the wall she is on.
+pub const WALL: f64 = 104.0;
+
+/// Up a wall that is towards `dir`: a hand and the other side's foot at a
+/// time, each still on the wall while it holds. The hand next to the wall
+/// goes by her face and the other below her chin, so she is always seen.
+fn climb(phase: f64, dir: f64, v: &mut Values) {
+    use K::*;
+    let p = phase / TAU;
+    // How far down from its highest hold, and how far from the wall.
+    let hold = |p: f64| {
+        let p = p.rem_euclid(1.0);
+        if p < CLIMB_HOLDS {
+            [CLIMB_PULL * p / CLIMB_HOLDS, 0.0]
+        } else {
+            let q = (p - CLIMB_HOLDS) / (1.0 - CLIMB_HOLDS);
+            [CLIMB_PULL * (1.0 - smooth(q)), sin(q * PI) * 16.0]
+        }
+    };
+    let (a, b) = (hold(p), hold(p + 0.5));
+    let s = sin(p * TAU);
+    let near = [330.0 + dir * (WALL + 14.0 - a[1]), 330.0 + a[0]];
+    let far = [330.0 + dir * (WALL - 6.0 - b[1]), 420.0 + b[0]];
+    let (l, r) = if dir > 0.0 { (far, near) } else { (near, far) };
+    v.set(&[
+        (Lx, l[0]),
+        (Ly, l[1]),
+        (Rx, r[0]),
+        (Ry, r[1]),
+        (Fl, 330.0 + dir * (WALL - 40.0 - b[1])),
+        (Fly, 590.0 + b[0]),
+        (Fr, 330.0 + dir * (WALL - 40.0 - a[1])),
+        (Fry, 590.0 + a[0]),
+        (Pl, -dir * 0.55),
+        (Pr, -dir * 0.55),
+        (HipX, dir * 8.0 + s * 3.0),
+        (HipR, s * 0.06),
+        (ChestX, dir * 24.0 - s * 2.0),
+        (ChestR, -s * 0.06),
+        (Hx, -dir * 26.0),
+        (Dip, 5.0 * s.abs()),
+        (Tilt, -dir * 7.0 + s * 4.0),
+        (Sway, -dir * 0.25 + s * 0.2),
+    ]);
+    side_on(dir, v);
+    v[Gx] = dir * 0.8;
+    v[Gy] = -0.5;
+    v[LookY] = -0.6;
+    v[Lean] = dir * 0.05;
+}
+
+/// The hands give way: she goes down the wall with her feet looking for it.
+fn slip(phase: f64, dir: f64, v: &mut Values) {
+    use K::*;
+    climb(0.0, dir, v);
+    let s = sin(phase * 3.0);
+    v.set(&[
+        (Ly, if dir > 0.0 { 408.0 } else { 312.0 } + 5.0 * s),
+        (Ry, if dir > 0.0 { 312.0 } else { 408.0 } - 5.0 * s),
+        (Fl, 330.0 + dir * (34.0 + 18.0 * s)),
+        (Fr, 330.0 + dir * (34.0 - 18.0 * s)),
+        (Fly, 640.0),
+        (Fry, 650.0),
+        (Gy, 0.4),
+        (LookY, 0.7),
+        (Lean, -dir * 0.05),
+        (Squash, -0.05),
+        (Sway, 0.0),
+    ]);
+}
+
+/// Over the edge, `u` from 0 to 1: she pushes down on it, brings a knee up
+/// and stands.
+fn haul(u: f64, dir: f64, v: &mut Values) {
+    use K::*;
+    let u = clamp(u);
+    let push = smooth(u / 0.55);
+    let knee = sin(clamp((u - 0.15) / 0.75) * PI);
+    let near = 330.0 + dir * mix(WALL + 12.0, 74.0, push);
+    let far = 330.0 + dir * mix(WALL - 8.0, 22.0, push);
+    v.set(&[
+        (Lx, if dir > 0.0 { far } else { near }),
+        (Rx, if dir > 0.0 { near } else { far }),
+        (Ly, mix(if dir > 0.0 { 420.0 } else { 356.0 }, 496.0, push)),
+        (Ry, mix(if dir > 0.0 { 356.0 } else { 420.0 }, 496.0, push)),
+        (Hx, -dir * 20.0 * (1.0 - push)),
+        (Hy, 10.0 * knee),
+        (Fl, 306.0 + dir * 26.0 * knee),
+        (Fr, 354.0 + dir * 8.0 * knee),
+        (Fly, 655.0 - 46.0 * knee),
+        (Fry, 655.0 - 14.0 * knee),
+        (Pl, -dir * 0.3 * knee),
+        (Pr, dir * 0.6 * knee),
+        (Dip, 20.0 * knee),
+        (Squash, 0.03 * knee),
+        (Sway, 0.0),
+    ]);
+    side_on(dir, v);
+    v[Lean] = dir * 0.24 * knee;
 }
 
 fn walk(t: f64, v: &mut Values) {

@@ -171,6 +171,10 @@ pub struct Look {
     pub sticker: bool,
     /// Her feet are over nothing: she casts no shadow.
     pub aloft: bool,
+    /// Only the head: the face that shows where one hides.
+    pub bust: bool,
+    /// Dust behind the feet: how far into the run, and which way it goes.
+    pub dust: Option<(f64, f64)>,
 }
 
 impl Default for Look {
@@ -203,6 +207,8 @@ impl Default for Look {
             hair: None,
             sticker: true,
             aloft: false,
+            bust: false,
+            dust: None,
         }
     }
 }
@@ -538,13 +544,13 @@ impl Body<'_> {
         let low = if lying { 1.0 } else { 0.0 };
         let peek = o.peek;
         let hides = peek != 0.0;
-        let drop = if lying || hides {
+        let drop = if lying || hides || o.bust {
             0.0
         } else {
             drop_of(v) + v[K::Dip]
         };
 
-        if !hides && first && !o.aloft {
+        if !hides && first && !o.aloft && !o.bust {
             let w = (if lying { 215.0 } else { 135.0 }) * (1.0 - v[K::Jump] / 400.0);
             let x = 344.0 + v[K::Px] - 14.0 * (1.0 - v[K::Tail]) / 2.0 * 1.6;
             let mat = pen.mat.shift(x, 690.0).scale(w / 100.0, w * 0.12 / 100.0);
@@ -647,6 +653,14 @@ impl Body<'_> {
             }
         };
 
+        if o.bust {
+            head(pen);
+            pen.bent("pelo_atras", &hair(-7.0, -3.0));
+            self.face(pen, (gx, gy), &face, &slide, &narrow, &hair(13.0, 5.0));
+            pen.restore();
+            pen.restore();
+            return;
+        }
         if o.prop == Some("caja") {
             pen.piece("caja_atras");
         }
@@ -1301,6 +1315,18 @@ pub fn signs(stage: &mut dyn Stage, v: &Values, look: &Look, clock: f64) {
     if look.cloud {
         let x = 330.0 + v[K::Hx] + clock.sin() * 8.0;
         pen.at("nube", x, 130.0, 0.0, 1.4);
+    }
+    if let Some((phase, dir)) = look.dust {
+        // A puff each time a foot leaves the ground, left behind.
+        for i in 0..3 {
+            let age = (phase / PI + f64::from(i)).rem_euclid(3.0) / 3.0;
+            let x = 330.0 - dir * (46.0 + age * 150.0);
+            let size = 0.45 + 0.75 * age;
+            pen.save();
+            pen.mat = pen.mat.shift(x, 682.0 - age * 20.0).scale(size, size);
+            pen.full("polvo", None, (1.0 - age).powf(1.4) * 0.85, None);
+            pen.restore();
+        }
     }
     let lying = look.lying != Lying::No;
     let down = if lying || look.peek != 0.0 {

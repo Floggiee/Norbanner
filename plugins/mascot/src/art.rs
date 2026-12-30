@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn the_whole_drawing_is_read() {
         let art = Art::get();
-        assert_eq!(art.pieces.len(), 127);
+        assert_eq!(art.pieces.len(), 128);
         for piece in &art.pieces {
             assert!(!piece.items.is_empty(), "{}", piece.name);
             let [l, t, r, b] = piece.bounds;
