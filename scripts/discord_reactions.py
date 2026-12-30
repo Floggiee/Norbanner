@@ -31,7 +31,7 @@ What the bot does (approvals, Claude starting a fix, command answers, the
 version to approve) is told in 🤖┃bot-actividad, with a link to what started it.
 🌐 also works in every other text channel the bot can read.
 
-🎨┃themes-temas only takes `.norbanner` themes, several times a minute: any
+🎨┃temas and 🎨┃themes only take `.norbanner` themes, several times a minute: any
 other message is deleted and its author told why (see handle_themes). The bot
 adds 🎨 to the themes it has looked into.
 
@@ -68,7 +68,10 @@ ISSUES_CHANNEL = '1584751104485494855'    # 🐛┃issues: the issue cards
 PRS_CHANNEL = '1585379415112683806'       # 🔀┃pull-requests: the pull request cards
 CARD_CHANNELS = (ISSUES_CHANNEL, PRS_CHANNEL)
 ACTIVITY_CHANNEL = '1585373394717905089'  # 🤖┃bot-actividad: what the bot did, for the admins
-THEMES_CHANNEL = '1587649615686017234'    # 🎨┃themes-temas: only .norbanner themes
+THEMES_CHANNELS = {                       # only .norbanner themes, and the language of the notices
+    '1587649615686017234': 'es',  # 🎨┃temas
+    '1587655904336027869': 'en',  # 🎨┃themes
+}
 # Staff-only channels are skipped for 🌐 (the GitHub one is handled apart).
 SKIP_TRANSLATE = {'1583338482267590660', '1583346910637330442'}
 FORUMS = {
@@ -850,7 +853,7 @@ def handle_translations():
                 mark(ch['id'], msg['id'], GLOBE)
 
 
-# ---------------------------------------------------------------- 🎨┃themes-temas
+# ---------------------------------------------------------------- 🎨┃temas and 🎨┃themes
 
 PALETTE = '🎨'
 NOTICE = '-# 🎨 '          # how the bot's own notices start
@@ -932,35 +935,46 @@ def message_problem(msg):
     return None
 
 
-def handle_themes():
+def handle_themes_channel(channel, lang):
     told = set()
-    for msg in discord('GET', f'/channels/{THEMES_CHANNEL}/messages?limit=100'):
+    for msg in discord('GET', f'/channels/{channel}/messages?limit=100'):
         if msg['author']['id'] == bot_id():
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(msg['timestamp'])).total_seconds()
             if msg['content'].startswith(NOTICE) and age > NOTICE_SECONDS:
-                discord('DELETE', f'/channels/{THEMES_CHANNEL}/messages/{msg["id"]}')
+                discord('DELETE', f'/channels/{channel}/messages/{msg["id"]}')
             continue
         try:
             problem = message_problem(msg)
             if not problem:
                 if not has_mark(msg, PALETTE):
-                    mark(THEMES_CHANNEL, msg['id'], PALETTE)
+                    mark(channel, msg['id'], PALETTE)
                 continue
             print(f'  🎨 deleting message {msg["id"]}: {problem}')
-            discord('DELETE', f'/channels/{THEMES_CHANNEL}/messages/{msg["id"]}')
+            discord('DELETE', f'/channels/{channel}/messages/{msg["id"]}')
             if (msg['author']['id'], problem) in told:
                 continue
             told.add((msg['author']['id'], problem))
-            es, en = WHY_NOT[problem]
+            why = WHY_NOT[problem][0 if lang == 'es' else 1]
             who = msg['author']['id']
-            discord('POST', f'/channels/{THEMES_CHANNEL}/messages', {
-                'content': f'{NOTICE}<@{who}>\n🇪🇸 {es}\n🇬🇧 {en}', 'allowed_mentions': {'users': [who]}})
+            discord('POST', f'/channels/{channel}/messages', {
+                'content': f'{NOTICE}<@{who}> {why}', 'allowed_mentions': {'users': [who]}})
         except (OSError, RuntimeError) as e:  # left for the next look
             print(f'  🎨 message {msg["id"]}: {type(e).__name__}: {e}')
 
 
+def handle_themes():
+    errors = []
+    for channel, lang in THEMES_CHANNELS.items():
+        try:
+            handle_themes_channel(channel, lang)
+        except Exception as e:  # one channel should not stop the other
+            errors.append(f'{channel}: {type(e).__name__}: {e}')
+    if errors:
+        raise RuntimeError('; '.join(errors))
+
+
 def wait_watching_themes(seconds):
-    """Waits for the next round, looking at 🎨┃themes-temas meanwhile."""
+    """Waits for the next round, looking at the theme channels meanwhile."""
     end = time.time() + seconds
     while (left := end - time.time()) > 0:
         time.sleep(min(15, left))
