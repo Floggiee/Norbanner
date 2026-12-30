@@ -66,7 +66,7 @@ pub struct BlobScene {
     pub neon_reach: f32,
     /// Subtle monochrome film grain strength over the surface (0 = off, 1 = strong).
     pub film_grain: f32,
-    /// Film grain cell size in physical pixels (1.0 = fine, 6.0 = coarse).
+    /// Film grain cell size in physical pixels (1.0 = fine, 3.0 = coarse).
     pub film_grain_size: f32,
     /// A maximized window fills the hole, square corners included.
     pub filled: bool,
@@ -418,7 +418,7 @@ impl Pipeline {
                 scene.neon_width,
                 scene.neon_reach,
                 scene.film_grain.clamp(0.0, 1.0),
-                scene.film_grain_size.clamp(1.0, 6.0),
+                scene.film_grain_size.clamp(1.0, 3.0),
             ],
             liquid: [0.0; 4],
             liquid_tint: [0.0, 0.0, 1.0, 0.0],

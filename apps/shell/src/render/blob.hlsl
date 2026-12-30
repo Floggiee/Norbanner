@@ -382,7 +382,7 @@ float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
             pane = liquidGlass(p, d, card);
             if (neonParams.z > 0.0)
             {
-                float g = filmGrain(p, neonParams.w) * neonParams.z * 0.36;
+                float g = filmGrain(p, neonParams.w) * neonParams.z * 0.20;
                 pane.rgb = clamp(pane.rgb + g * pane.a, 0.0, pane.a);
             }
         }
@@ -414,7 +414,7 @@ float4 shadeSurface(float2 p, float d, int card, float2 dropShadow)
     }
     if (neonParams.z > 0.0)
     {
-        float g = filmGrain(p, neonParams.w) * neonParams.z * 0.36;
+        float g = filmGrain(p, neonParams.w) * neonParams.z * 0.20;
         surface.rgb = clamp(surface.rgb + g * surface.a, 0.0, surface.a);
     }
     // A thin line along the surface's edge, inside it, so the frame and the

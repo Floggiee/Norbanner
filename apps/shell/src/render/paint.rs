@@ -721,7 +721,7 @@ impl<'a> Painter<'a> {
                     h ^= h >> 16;
                     let n = (h & 0xFFFF) as f32 / 65535.0;
                     let signed = (n - 0.5) * 2.0;
-                    let alpha = (signed.abs() * 0.36 * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let alpha = (signed.abs() * 0.20 * 255.0).round().clamp(0.0, 255.0) as u8;
                     let tone = if signed >= 0.0 { alpha } else { 0 };
                     bgra.extend_from_slice(&[tone, tone, tone, alpha]);
                 }
@@ -732,10 +732,10 @@ impl<'a> Painter<'a> {
                 bgra,
             }
         });
-        let Some(bitmap) = self.bitmap(hashed("film_grain_tile_v2"), tile) else {
+        let Some(bitmap) = self.bitmap(hashed("film_grain_tile_v3"), tile) else {
             return;
         };
-        let scale = size.clamp(1.0, 6.0) / self.dpi_scale().max(0.5);
+        let scale = size.clamp(1.0, 3.0) / self.dpi_scale().max(0.5);
         // SAFETY: Drawing between BeginDraw and EndDraw with a cached bitmap.
         unsafe {
             let Ok(brush) = self.gpu.dc.CreateBitmapBrush(&bitmap, None, None) else {

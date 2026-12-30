@@ -328,7 +328,7 @@ section!(
         neon_intensity: f32 = 1.0,
         /// Subtle monochrome film grain over bars, drawers, and the start menu (0 = off, 1 = strong).
         film_grain: f32 = 0.0,
-        /// Pixel size of each film grain cell (1.0 = fine, 6.0 = coarse).
+        /// Pixel size of each film grain cell (1.0 = fine, 3.0 = coarse).
         film_grain_size: f32 = 1.5,
         /// How hard the shell works for its looks: `max` (performance
         /// first), `balanced` or `visual` (looks first). See
@@ -1757,7 +1757,7 @@ impl Config {
         a.neon_expand = a.neon_expand.clamp(0.0, 3.0);
         a.neon_intensity = a.neon_intensity.clamp(0.2, 2.0);
         a.film_grain = a.film_grain.clamp(0.0, 1.0);
-        a.film_grain_size = a.film_grain_size.clamp(1.0, 6.0);
+        a.film_grain_size = a.film_grain_size.clamp(1.0, 3.0);
         for scale in [
             &mut a.rounding,
             &mut a.spacing,
@@ -2675,7 +2675,7 @@ mod tests {
         grain.appearance.film_grain_size = 12.0;
         let grain = grain.sanitized();
         assert_eq!(grain.appearance.film_grain, 0.0);
-        assert_eq!(grain.appearance.film_grain_size, 6.0);
+        assert_eq!(grain.appearance.film_grain_size, 3.0);
     }
 
     #[test]

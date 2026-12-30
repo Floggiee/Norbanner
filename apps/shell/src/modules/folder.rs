@@ -100,7 +100,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
     let (cw, ch) = cell(&ctx);
     let side = ctx.t.folder_tile;
     let label_h = label_height(&ctx);
-    let radius = side * 0.28;
+    let rounded = ui.config.bar.workspaces.round_app_icons;
+    let radius = if rounded { side / 2.0 } else { side * 0.28 };
     let area = rect.inset(t.padding.medium);
 
     // The group's name, centred over its apps.
@@ -141,11 +142,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, folder: Option<&norbanner_config::BarFolder
         ui.click(place, Action::Launch(id.clone()));
         let (cx, cy) = tile.center();
         let icon_side = side * if over { 0.72 } else { 0.66 };
-        if !ui.app_icon(
+        if !ui.shaped_app_icon(
             id,
             tile.centered(icon_side, icon_side),
             &ui.config.bar.icon_theme,
             1.,
+            rounded,
         ) {
             ui.p.icon(icons::APPS, cx, cy, icon_side * 0.8, 0.0, pal.outline);
         }
@@ -194,11 +196,12 @@ pub fn draw_more(ui: &mut Ui, rect: Rect, apps: &[(usize, DesktopApp)], upright:
     let step = (long - side) / (apps.len().max(2) - 1) as f32;
     let front = ui.state.active.as_ref().map(|w| w.hwnd);
     let current = ui.state.desktops.current;
+    let rounded = ui.config.bar.workspaces.round_app_icons;
     for (k, (desktop, app)) in apps.iter().enumerate() {
         let along = k as f32 * step;
         let (dx, dy) = if upright { (0.0, along) } else { (along, 0.0) };
         let tile = Rect::new(area.x + dx, area.y + dy, side, side);
-        let radius = side * 0.24;
+        let radius = if rounded { side / 2.0 } else { side * 0.24 };
         let open = !app.windows.is_empty();
         if front.is_some_and(|hwnd| app.windows.contains(&hwnd)) {
             ui.p.rect(tile, radius, pal.primary.with_alpha(0.22));
@@ -215,7 +218,13 @@ pub fn draw_more(ui: &mut Ui, rect: Rect, apps: &[(usize, DesktopApp)], upright:
             *desktop == current,
         );
         let icon = tile.inset(side * if over { 0.06 } else { 0.1 });
-        if !ui.app_icon(&app.app_id, icon, &ui.config.bar.icon_theme, opacity) {
+        if !ui.shaped_app_icon(
+            &app.app_id,
+            icon,
+            &ui.config.bar.icon_theme,
+            opacity,
+            rounded,
+        ) {
             let (x, y) = tile.center();
             ui.p.circle(x, y, side / 6.0, pal.outline);
         }

@@ -900,10 +900,10 @@ export function App() {
             onChange={(v) => change({ appearance: { filmGrain: v / 100 } })} />
         </Row>
         <SubRow open={(config.appearance.filmGrain ?? 0) > 0} label={t.filmGrainSize}>
-          <Slider label={t.filmGrainSize} min={2} max={12}
-            format={(v) => `${(v / 2).toFixed(1)} px`}
-            value={Math.round((config.appearance.filmGrainSize ?? 1.5) * 2)}
-            onChange={(v) => change({ appearance: { filmGrainSize: v / 2 } })} />
+          <Slider label={t.filmGrainSize} min={10} max={30}
+            format={(v) => `${(v / 10).toFixed(1)} px`}
+            value={Math.round(Math.min(3, Math.max(1, config.appearance.filmGrainSize ?? 1.5)) * 10)}
+            onChange={(v) => change({ appearance: { filmGrainSize: v / 10 } })} />
         </SubRow>
       </Card>
       <Card id="fonts" title={t.fonts}>
