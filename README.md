@@ -46,16 +46,18 @@ Caelestia's design, not its code.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
-  sleep, restart, shut down. Arithmetic shows its result as you type.
+  sleep, restart, shut down. Arithmetic shows its result as you type. Four
+  layouts to choose from: classic, sidebar, grid and compact.
 - **Pinned apps.** Right-click an app on the bar to pin it; pinned and
-  running apps share one strip.
+  running apps share one strip. Group them in folders, with four looks.
 - **Background apps bubble.** The tray's hidden icons in a small bubble,
   icons only, with a right-click menu to open an app, show it in its folder
   or close it.
 - **Control centre** (your picture in the bar, by hovering or clicking):
   Wi-Fi, what plays, brightness and volume, screen capture, mute, Bluetooth,
-  settings, a timer, and lock, sleep, restart, shut down and sign out, with
-  keyboard navigation. The bar itself only keeps the battery.
+  settings, projecting to another screen, Windows' night light, a timer, and
+  lock, sleep, restart, shut down and sign out, with keyboard navigation.
+  The bar itself only keeps the battery.
 - **Volume and brightness sliders** on the right edge when the level changes
   or when you hover there. Brightness works on external monitors over DDC/CI.
 - **Material You.** The whole shell is coloured from the wallpaper (or

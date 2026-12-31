@@ -49,16 +49,19 @@ código.
   entre las apps del menú Inicio con sus iconos; escribe `>` para comandos —
   calculadora, selector de fondos, variante del esquema de color,
   claro/oscuro, bloquear, cerrar sesión, suspender, reiniciar, apagar. Las
-  cuentas muestran su resultado mientras escribes.
+  cuentas muestran su resultado mientras escribes. Cuatro diseños a elegir:
+  clásico, panel lateral, cuadrícula y compacto.
 - **Apps fijadas.** Clic derecho en una app de la barra para fijarla; las
-  fijadas y las abiertas comparten una tira.
+  fijadas y las abiertas comparten una tira. Agrúpalas en carpetas, con cuatro
+  estilos.
 - **Burbuja de apps en segundo plano.** Los iconos ocultos de la bandeja en
   una burbuja pequeña, solo iconos, con menú de clic derecho para abrir la
   app, mostrarla en su carpeta o cerrarla.
 - **Centro de control** (tu foto en la barra, al pasar el puntero o con un
   clic): Wi-Fi, lo que suena, brillo y volumen, captura, silenciar, Bluetooth,
-  ajustes, un temporizador, y bloquear, suspender, reiniciar, apagar y cerrar
-  sesión, navegable con el teclado. En la barra solo queda la batería.
+  ajustes, proyectar en otra pantalla, la luz nocturna de Windows, un
+  temporizador, y bloquear, suspender, reiniciar, apagar y cerrar sesión,
+  navegable con el teclado. En la barra solo queda la batería.
 - **Deslizadores de volumen y brillo** en el borde derecho cuando cambia el
   nivel o al pasar el puntero. El brillo funciona en monitores externos por
   DDC/CI.
