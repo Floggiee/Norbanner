@@ -14,6 +14,7 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **New app folders**: the folders in the bar now show each app on a tile of its icon's colour, with its whole name. In *Settings → Bar* you can also have them as *Cards*, as *Icons only*, or *Classic*, as they were.
 - The arrow keys and Enter now work inside a category and in the A–Z list, and the list follows the selection.
 - Fixed: the bubble with an app's windows could stay open under the launcher.
+- Fixed: if Windows was slow to start its media service, Norbanner did not show the music until it was opened again. Now it keeps trying.
 
 ### Español
 
@@ -21,6 +22,7 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Nuevas carpetas de apps**: las carpetas de la barra muestran cada app sobre una placa del color de su icono, con el nombre completo. En *Configuración → Barra* también puedes tenerlas como *Tarjetas*, *Solo iconos* o en *Clásico*, como eran.
 - Las flechas e Intro ya funcionan dentro de una categoría y en la lista A–Z, y la lista sigue a la selección.
 - Arreglado: la burbuja con las ventanas de una app podía quedarse abierta debajo del lanzador.
+- Arreglado: si Windows tardaba en iniciar su servicio multimedia, Norbanner no mostraba la música hasta volver a abrirlo. Ahora lo sigue intentando.
 
 ## [0.2.45]
 
