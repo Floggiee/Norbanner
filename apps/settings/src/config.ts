@@ -43,6 +43,8 @@ export interface DeskTheme {
 export interface Scale { scale: number }
 
 export type LogoFit = "cover" | "contain";
+export type LauncherStyle = "classic" | "sidebar" | "grid" | "compact";
+export type AppFolderStyle = "colour" | "cards" | "icons" | "classic";
 export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock";
 
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
@@ -95,6 +97,8 @@ export interface Config {
     side: "left" | "right" | "top" | "bottom";
     /** One with the frame, or one of the looks that go without it. */
     style?: BarStyle;
+    /** How an app folder of the bar opens. */
+    folderStyle?: AppFolderStyle;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     /** Size of its app icons. */
@@ -139,6 +143,8 @@ export interface Config {
     enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
+    /** How the launcher is laid out. */
+    style?: LauncherStyle;
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
     galleryStyle: "cinematic" | "minimal" | "neon";
     galleryAnimation: boolean;

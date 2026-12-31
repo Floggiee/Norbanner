@@ -5391,6 +5391,11 @@ impl App {
                 self.mark_all_dirty();
             }
             Action::LauncherView(view) => {
+                // From the sidebar, over the results of a search.
+                if !self.launcher.home {
+                    self.launcher.clear();
+                    self.refresh_launcher();
+                }
                 self.launcher.show(view);
                 self.request_visible_icons();
                 self.mark_all_dirty();

@@ -462,12 +462,24 @@ section!(
         /// opening as a bubble of its apps.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         folders: Vec<BarFolder> = Vec::new(),
+        /// How those folders open: `colour` (each app on a tile of its
+        /// icon's colour), `cards` (icon and name side by side), `icons`
+        /// (large icons alone) or `classic` (grey tiles).
+        folder_style: String = "colour".into(),
     }
 );
+
+impl Launcher {
+    /// The launcher's layouts; the first is the default.
+    pub const STYLES: [&str; 4] = ["classic", "sidebar", "grid", "compact"];
+}
 
 impl Bar {
     /// The looks with no frame around the screen.
     pub const FRAMELESS: [&str; 4] = ["islands", "glass", "float", "dock"];
+
+    /// The looks of an open app folder; the first is the default.
+    pub const FOLDER_STYLES: [&str; 4] = ["colour", "cards", "icons", "classic"];
 
     /// Whether the bar's look goes without the frame around the screen.
     #[must_use]
@@ -549,6 +561,10 @@ section!(
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: bottom (the default), top, left or right.
         side: Side = Side::Bottom,
+        /// How it is laid out: `classic` (pinned apps over the category
+        /// tiles), `sidebar` (the categories down the left), `grid` (large
+        /// icons on coloured tiles) or `compact` (a narrow column).
+        style: String = "classic".into(),
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
@@ -1543,6 +1559,12 @@ impl Config {
                 ),
             }
         }
+        if !Bar::FOLDER_STYLES.contains(&self.bar.folder_style.as_str()) {
+            self.bar.folder_style = Bar::FOLDER_STYLES[0].into();
+        }
+        if !Launcher::STYLES.contains(&self.launcher.style.as_str()) {
+            self.launcher.style = Launcher::STYLES[0].into();
+        }
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
         }
@@ -2192,6 +2214,21 @@ mod tests {
             (config.bar.style.clone(), config.frame_depth())
         };
         assert_eq!(depth("frame"), ("frame".into(), 10.0));
+        // The launcher's and the folders' looks: only those there are.
+        let looks = |launcher: &str, folder: &str| {
+            let mut config = Config::default();
+            config.launcher.style = launcher.into();
+            config.bar.folder_style = folder.into();
+            let config = config.sanitized();
+            (config.launcher.style, config.bar.folder_style)
+        };
+        assert_eq!(looks("?", ""), ("classic".into(), "colour".into()));
+        for style in Launcher::STYLES {
+            assert_eq!(looks(style, "cards").0, style);
+        }
+        for style in Bar::FOLDER_STYLES {
+            assert_eq!(looks("grid", style).1, style);
+        }
         assert_eq!(depth("?"), ("frame".into(), 10.0));
         for style in Bar::FRAMELESS {
             assert_eq!(depth(style), (style.into(), 0.0));

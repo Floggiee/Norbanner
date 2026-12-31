@@ -2233,3 +2233,149 @@ fn weather_cards() -> Result<()> {
     }
     Ok(())
 }
+
+/// The launcher in each of its layouts, and an app folder in each of its
+/// looks: `drawer-*.bgra` and `folder-*.bgra`, cut to their size.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn drawer_and_folder_looks() -> Result<()> {
+    use crate::modules::launcher::View;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    // This computer's own bar, for real icons; nothing of it is written.
+    let (saved, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let apps = norbanner_shell::apps::list();
+    let mut state = SystemState {
+        clock: Clock::now(),
+        apps: Arc::new(apps),
+        user_name: "Norbanner".into(),
+        ..Default::default()
+    };
+    state.icons.start(HWND::default());
+    let folders = saved.bar.folders.clone();
+    let session = SessionState::default();
+    // Every icon first, so each picture has them.
+    let ids: Vec<String> = state.apps.iter().map(|a| a.id.clone()).collect();
+    for id in ids.iter().chain(folders.iter().flat_map(|f| f.apps.iter())) {
+        let _ = state.icons.get(id);
+    }
+    // Until none has come for four seconds, or for thirty in all.
+    let start = Instant::now();
+    let mut last = start;
+    while last.elapsed() < Duration::from_secs(4) && start.elapsed() < Duration::from_secs(30) {
+        if state.icons.receive() {
+            last = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the drawer and a little around it, its size in the name.
+    let write = |what: &str, at: Rect, screen: &Screen| -> Result<()> {
+        let image = screen.surface.pixels(&gpu)?;
+        let (w, h) = (image.width as usize, image.height as usize);
+        let (x0, y0) = (
+            (at.x - 24.0).max(0.0) as usize,
+            (at.y - 24.0).max(0.0) as usize,
+        );
+        let x1 = ((at.right() + 24.0) as usize).min(w);
+        let y1 = ((at.bottom() + 24.0) as usize).min(h);
+        let part: Vec<u8> = (y0..y1)
+            .flat_map(|y| &image.bgra[(y * w + x0) * 4..(y * w + x1) * 4])
+            .copied()
+            .collect();
+        let name = format!("{what}@{}x{}.bgra", x1 - x0, y1 - y0);
+        std::fs::write(folder.join(name), part)?;
+        Ok(())
+    };
+    let views = [
+        ("classic", "home", View::Categories, ""),
+        ("sidebar", "home", View::Categories, ""),
+        ("sidebar", "category", View::Category(6), ""),
+        ("sidebar", "list", View::List, ""),
+        ("sidebar", "search", View::Categories, "c"),
+        ("grid", "home", View::Categories, ""),
+        ("grid", "category", View::Category(4), ""),
+        ("compact", "home", View::Categories, ""),
+        ("compact", "commands", View::Categories, ">"),
+    ];
+    for dark in [true, false] {
+        let palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        let mode = if dark { "dark" } else { "light" };
+        let mut config = norbanner_config::Config::default();
+        config.appearance.anim_scale = 0.0;
+        config.bar.pins.clone_from(&saved.bar.pins);
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        for (style, name, view, query) in views {
+            config.launcher.style = style.into();
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut launcher = LauncherState::default();
+            launcher.taskbar = config.bar.pins.clone().unwrap_or_default();
+            // It opens empty, as when someone types into it.
+            launcher.refresh(&state.apps, &config);
+            launcher.show(view);
+            launcher.query = query.into();
+            launcher.refresh(&state.apps, &config);
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.launcher.set(true, 0.0, Instant::now());
+            for _ in 0..3 {
+                screen.dirty = true;
+                let now = Instant::now();
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, now,
+                )?;
+            }
+            let at = screen.placements.launcher.content;
+            write(&format!("drawer-{style}-{name}-{mode}"), at, &screen)?;
+        }
+        // The user's first folder, then many apps and none.
+        let of = |name: &str, apps: &[String]| norbanner_config::BarFolder {
+            name: name.into(),
+            apps: apps.to_vec(),
+        };
+        let mine = folders.first().cloned();
+        config.bar.folders = vec![
+            mine.unwrap_or_else(|| of("Juegos", &ids[..ids.len().min(4)])),
+            of("Muchas", &ids[..ids.len().min(11)]),
+            of("Nueva", &[]),
+        ];
+        let look = norbanner_config::Bar::FOLDER_STYLES;
+        for (style, k) in look.iter().flat_map(|s| [0, 1, 2].map(|k| (*s, k))) {
+            config.bar.folder_style = style.into();
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let launcher = LauncherState::default();
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.bar_state.folder_open = Some(k);
+            screen.folder.set(true, 0.0, Instant::now());
+            for _ in 0..4 {
+                screen.dirty = true;
+                // On the first app, as it lights up.
+                let at = screen.placements.folder.content;
+                screen.pointer = (k == 0).then_some((at.x + 60.0, at.y + 80.0));
+                let now = Instant::now();
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, now,
+                )?;
+            }
+            let at = screen.placements.folder.content;
+            write(&format!("folder-{style}-{k}-{mode}"), at, &screen)?;
+        }
+    }
+    Ok(())
+}

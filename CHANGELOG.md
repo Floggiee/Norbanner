@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **The launcher, laid out your way**: in *Settings → Panels → Launcher*, choose between *Classic*, *Sidebar* (the categories down the left), *Grid* (large icons on tiles of their own colour) and *Compact* (a narrow column with every app).
+- **New app folders**: the folders in the bar now show each app on a tile of its icon's colour, with its whole name. In *Settings → Bar* you can also have them as *Cards*, as *Icons only*, or *Classic*, as they were.
+- The arrow keys and Enter now work inside a category and in the A–Z list, and the list follows the selection.
+
+### Español
+
+- **El lanzador, a tu manera**: en *Configuración → Paneles → Lanzador*, elige entre *Clásico*, *Panel lateral* (las categorías a la izquierda), *Cuadrícula* (iconos grandes sobre placas de su propio color) y *Compacto* (una columna estrecha con todas las apps).
+- **Nuevas carpetas de apps**: las carpetas de la barra muestran cada app sobre una placa del color de su icono, con el nombre completo. En *Configuración → Barra* también puedes tenerlas como *Tarjetas*, *Solo iconos* o en *Clásico*, como eran.
+- Las flechas e Intro ya funcionan dentro de una categoría y en la lista A–Z, y la lista sigue a la selección.
+
 ## [0.2.45]
 
 ### English

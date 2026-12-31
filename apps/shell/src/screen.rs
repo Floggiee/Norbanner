@@ -1071,10 +1071,8 @@ impl Screen {
                 };
                 (at(progress), Some(at(1.0).content))
             } else {
-                let apps = open
-                    .and_then(|k| config.bar.folders.get(k))
-                    .map_or(0, |f| f.apps.len());
-                let (fw, fh) = crate::modules::folder::size(ctx, apps);
+                let folder = open.and_then(|k| config.bar.folders.get(k));
+                let (fw, fh) = crate::modules::folder::size(ctx, folder);
                 // Centred on its tile.
                 let along = hug_along(anchor, across(fh, fw));
                 let out = place(inner, bar_edge, along, fw, fh, progress, radius, k);

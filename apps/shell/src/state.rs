@@ -20,6 +20,7 @@ use norbanner_shell::{
     sysinfo::Usage,
     system::Battery,
 };
+use norbanner_theme::Color;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, SYSTEMTIME, WPARAM},
@@ -509,6 +510,8 @@ type Loaded = (String, Option<(IconImage, String)>);
 pub struct Icons {
     loaded: RefCell<HashMap<String, Arc<IconImage>>>,
     names: RefCell<HashMap<String, String>>,
+    /// The main colour of each icon that has one (see [`main_colour`]).
+    tints: RefCell<HashMap<String, Color>>,
     requested: RefCell<HashSet<String>>,
     tx: Option<Sender<String>>,
     rx: Option<Receiver<Loaded>>,
@@ -569,6 +572,12 @@ impl Icons {
         self.names.borrow().get(app_id).cloned()
     }
 
+    /// The main colour of the app's icon; `None` for a grey one, or until
+    /// it has loaded.
+    pub fn tint(&self, app_id: &str) -> Option<Color> {
+        self.tints.borrow().get(app_id).copied()
+    }
+
     /// Takes in icons the worker finished. Returns whether any arrived.
     pub fn receive(&mut self) -> bool {
         let Some(rx) = &self.rx else { return false };
@@ -578,12 +587,54 @@ impl Icons {
                 if !name.is_empty() {
                     self.names.borrow_mut().insert(id.clone(), name);
                 }
+                if let Some(tint) = main_colour(&icon) {
+                    self.tints.borrow_mut().insert(id.clone(), tint);
+                }
                 self.loaded.borrow_mut().insert(id, Arc::new(icon));
                 any = true;
             }
         }
         any
     }
+}
+
+/// The colour an icon is remembered by: the average of its most present
+/// hue. An average of everything would turn a colourful icon brown. `None`
+/// when it is grey, black or white.
+fn main_colour(icon: &IconImage) -> Option<Color> {
+    const HUES: usize = 12;
+    // Red, green, blue and weight of each hue.
+    let mut hues = [[0.0_f32; 4]; HUES];
+    let mut opaque = 0.0;
+    for pixel in icon.bgra.as_chunks::<4>().0 {
+        let alpha = f32::from(pixel[3]) / 255.0;
+        if alpha < 0.3 {
+            continue;
+        }
+        opaque += alpha;
+        // Premultiplied.
+        let [b, g, r] = [0, 1, 2].map(|n| (f32::from(pixel[n]) / 255.0 / alpha).min(1.0));
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let chroma = most - least;
+        if chroma < 0.12 {
+            continue;
+        }
+        let sextant = if most == r {
+            ((g - b) / chroma).rem_euclid(6.0)
+        } else if most == g {
+            (b - r) / chroma + 2.0
+        } else {
+            (r - g) / chroma + 4.0
+        };
+        let hue = (sextant / 6.0 * HUES as f32).round() as usize % HUES;
+        let weight = chroma * alpha;
+        for (sum, value) in hues[hue].iter_mut().zip([r, g, b, 1.0]) {
+            *sum += value * weight;
+        }
+    }
+    let [r, g, b, weight] = hues.into_iter().max_by(|a, b| a[3].total_cmp(&b[3]))?;
+    (weight > opaque * 0.03 && weight > 0.0)
+        .then(|| Color::rgba(r / weight, g / weight, b / weight, 1.0))
 }
 
 /// The bar's logo: a still picture, or the frames of an animated GIF.
@@ -655,6 +706,28 @@ impl SystemState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_is_known_by_its_most_present_hue() {
+        // Blue, green and red pixels, opaque.
+        let icon = |pixels: &[[u8; 3]]| IconImage {
+            width: pixels.len() as u32,
+            height: 1,
+            bgra: pixels
+                .iter()
+                .flat_map(|&[b, g, r]| [b, g, r, 255])
+                .collect(),
+        };
+        let (red, green, white) = ([20, 20, 220], [20, 200, 20], [255; 3]);
+        let tint = main_colour(&icon(&[red, red, green, white, white]));
+        assert!(
+            tint.is_some_and(|c| c.r > 0.8 && c.g < 0.1 && c.b < 0.1),
+            "{tint:?}"
+        );
+        // Grey, black and white icons have none, nor does an empty one.
+        assert_eq!(main_colour(&icon(&[white, [0; 3], [128; 3]])), None);
+        assert_eq!(main_colour(&icon(&[])), None);
+    }
 
     #[test]
     fn each_bar_shows_its_monitors_apps() {
