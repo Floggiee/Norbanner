@@ -4258,6 +4258,10 @@ impl App {
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
             screen.dashboard_pinned = false;
+            // The bar's bubbles too, even with the pointer over a window that
+            // hides it from the shell (one run as administrator).
+            screen.windows.set(false, scale, now);
+            screen.folder.set(false, scale, now);
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
@@ -8400,7 +8404,11 @@ impl App {
                         wanted_previews = Some(app.windows.clone());
                     }
                 }
-                let want = (tile.is_some() || over_panel) && !panel_open && !carrying;
+                // The launcher may reach over where it comes out.
+                let want = (tile.is_some() || over_panel)
+                    && !panel_open
+                    && !carrying
+                    && !screen.launcher.wanted;
                 if want != screen.windows.wanted {
                     screen.windows.set(want, scale, now);
                     screen.dirty = true;
