@@ -47,6 +47,9 @@ void vidrio(float R,float w,float k){float x;vec3 n=tor(R,w,x);float e=ed(R,w);f
  glow(vec3(.75,.85,1.)*pow(abs(x),7.)*(.16+.30*sat(up*.5+.5))*k*e);}
 float dan(float x,float y){return mod(x-y+PI,TAU)-PI;}
 vec3 tm(vec3 x){float m=max(x.r,max(x.g,x.b));float k=m>.8?(.8+1.1*(1.-exp(-(m-.8)*.55)))/m:1.;x=mix(x*k,x,.12);x=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);return pow(sat(x),vec3(1./2.2));}
+/* en pequeño los filos se apagan para no tapar el dibujo */
+float chico(){return ss(.012,.024,PX);}
+void filo(float R,float w,vec3 f){vec3 c0=C;float a0=A;hilo(R,w,f);float k=1.-.62*chico();C=mix(c0,C,k);A=mix(a0,A,k);}
 //BODY
 void main(){vec2 p=((gl_FragCoord.xy-AT)/SIDE-.5)*3.;r=length(p);u=p/max(r,1e-4);a=atan(p.y,p.x);
  over(vec3(0),.42*ss(.86,1.,r)*step(r,1.004));frame(p);float e=ss(1.48,1.36,r);vec3 c=tm(C/max(A,1e-3));float al=sat(A)*e;OUT=vec4(c*al,al);}
