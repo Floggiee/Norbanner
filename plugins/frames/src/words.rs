@@ -48,8 +48,6 @@ type Word = (&'static str, [&'static str; 8]);
 #[rustfmt::skip]
 const WORDS: &[Word] = &[
     ("title", ["Frames", "Marcos", "Cadres", "Molduras", "头像框", "फ़्रेम", "الإطارات", "ফ্রেম"]),
-    ("avatar", ["Picture", "Foto", "Photo", "Foto", "头像", "फ़ोटो", "الصورة", "ছবি"]),
-    ("logo", ["Logo", "Logo", "Logo", "Logo", "徽标", "लोगो", "الشعار", "লোগো"]),
     ("none", ["No frame", "Sin marco", "Sans cadre", "Sem moldura", "无框", "कोई फ़्रेम नहीं", "بلا إطار", "ফ্রেম ছাড়া"]),
     ("pace", ["Movement", "Movimiento", "Mouvement", "Movimento", "动画", "गति", "الحركة", "গতি"]),
     ("still", ["Still", "Quieto", "Fixe", "Parado", "静止", "स्थिर", "ثابت", "স্থির"]),

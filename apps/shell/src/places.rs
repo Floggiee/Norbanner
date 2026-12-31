@@ -1,8 +1,8 @@
-//! The user's picture and the logo in the bar, for the plugins that draw
-//! around them. Where each one is, is a property of the screen's window,
-//! which any program reads without a message or a file; and a plugin that
-//! frames one says so with a command, to have it round and without the
-//! bar's own ring (see `plugins/README.md`).
+//! The user's picture in the bar, for the plugins that draw around it. Where
+//! it is, is a property of the screen's window, which any program reads
+//! without a message or a file; and a plugin that frames it says so with a
+//! command, to have it round and without the bar's own ring (see
+//! `plugins/README.md`).
 
 use norbanner_core::geom::Rect;
 use windows::{
@@ -14,7 +14,6 @@ use windows::{
 };
 
 const AVATAR: PCWSTR = w!("NorbannerAvatar");
-const LOGO: PCWSTR = w!("NorbannerLogo");
 
 /// How much of its place in the bar a framed picture takes: the rest is for
 /// the frame.
@@ -26,18 +25,17 @@ pub fn round(rect: Rect) -> Rect {
     rect.centered(side, side)
 }
 
-/// Which of them a plugin frames.
+/// Whether a plugin frames it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frames {
-    /// The plugin's window: once it is gone, so are its frames.
+    /// The plugin's window: once it is gone, so is its frame.
     by: isize,
     avatar: bool,
-    logo: bool,
 }
 
 impl Frames {
-    /// From the words after `frames`: the plugin's window, and what it
-    /// frames.
+    /// From the words after `frames`: the plugin's window, and
+    /// `avatar` when it frames it.
     pub fn read(words: &[&str]) -> Option<Self> {
         let (by, framed) = words.split_first()?;
         let mut frames = Self {
@@ -47,7 +45,6 @@ impl Frames {
         for name in framed {
             match *name {
                 "avatar" => frames.avatar = true,
-                "logo" => frames.logo = true,
                 _ => return None,
             }
         }
@@ -61,10 +58,6 @@ impl Frames {
 
     pub fn avatar(self) -> bool {
         self.avatar && self.there()
-    }
-
-    pub fn logo(self) -> bool {
-        self.logo && self.there()
     }
 }
 
@@ -83,28 +76,25 @@ fn pack(rect: Rect, solid: f32) -> u64 {
 
 /// What was told last, to tell only what is new.
 #[derive(Default)]
-pub struct Told([u64; 2]);
+pub struct Told(u64);
 
 impl Told {
-    /// Where the bar has them, in logical pixels of `scale`, and how much of
+    /// Where the bar has it, in logical pixels of `scale`, and how much of
     /// it shows (0–1).
-    pub fn tell(&mut self, hwnd: HWND, [avatar, logo]: [Option<Rect>; 2], scale: f32, solid: f32) {
-        let now =
-            [avatar, logo].map(|place| place.map_or(0, |r| pack(round(r).scale(scale), solid)));
-        for ((name, now), told) in [AVATAR, LOGO].into_iter().zip(now).zip(&mut self.0) {
-            if now == *told {
-                continue;
-            }
-            // SAFETY: Properties of our own window; the value is a number.
-            unsafe {
-                if now == 0 {
-                    let _ = RemovePropW(hwnd, name);
-                } else {
-                    let _ = SetPropW(hwnd, name, Some(HANDLE(now as usize as *mut _)));
-                }
-            }
-            *told = now;
+    pub fn tell(&mut self, hwnd: HWND, avatar: Option<Rect>, scale: f32, solid: f32) {
+        let now = avatar.map_or(0, |r| pack(round(r).scale(scale), solid));
+        if now == self.0 {
+            return;
         }
+        // SAFETY: A property of our own window; the value is a number.
+        unsafe {
+            if now == 0 {
+                let _ = RemovePropW(hwnd, AVATAR);
+            } else {
+                let _ = SetPropW(hwnd, AVATAR, Some(HANDLE(now as usize as *mut _)));
+            }
+        }
+        self.0 = now;
     }
 }
 
@@ -125,16 +115,13 @@ mod tests {
     }
 
     #[test]
-    fn frames_go_with_their_plugin() {
+    fn a_frame_goes_with_its_plugin() {
         let frames = Frames::read(&["0", "avatar"]).unwrap_or_default();
-        assert!(frames.avatar && !frames.logo);
+        assert!(frames.avatar);
         // No such window: the bar keeps its own ring.
         assert!(!frames.avatar());
-        assert_eq!(
-            Frames::read(&["12"]).map(|f| f.avatar || f.logo),
-            Some(false)
-        );
-        assert_eq!(Frames::read(&["12", "clock"]), None);
+        assert_eq!(Frames::read(&["12"]).map(|f| f.avatar), Some(false));
+        assert_eq!(Frames::read(&["12", "logo"]), None);
         assert_eq!(Frames::read(&["me", "avatar"]), None);
         assert_eq!(Frames::read(&[]), None);
     }

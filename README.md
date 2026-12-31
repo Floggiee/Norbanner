@@ -109,8 +109,8 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
 - **A mascot, if you want her.** A little shark girl who walks on your screen and
   your windows. She is a [plugin](plugins/README.md): install her in Settings →
   *Plugins*.
-- **Frames for your picture.** 44 moving round frames for your picture and your
-  logo in the bar, from gold to ones inspired by films, games and anime. Another
+- **Frames for your picture.** 44 moving round frames for your picture in the
+  bar, from gold to ones inspired by films, games and anime. Another
   [plugin](plugins/frames/README.md).
 - **An editor.** Click *Edit desktop* and each widget gets an inspector:
   style, colour (the theme's or your own), background (glass, liquid glass,

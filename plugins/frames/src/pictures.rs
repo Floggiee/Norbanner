@@ -1,5 +1,5 @@
-//! The user's picture and the logo, to show the frames around them in the
-//! panel. They are only read.
+//! The user's picture, to show the frames around it in the panel. It is only
+//! read.
 
 use std::path::{Path, PathBuf};
 
@@ -20,65 +20,37 @@ use windows::{
             Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
-        UI::Shell::SHCreateMemStream,
     },
     core::{HSTRING, PWSTR},
 };
-
-use crate::{bar::Spot, settings};
-
-static NORBANNER: &[u8] = include_bytes!("../art/norbanner.png");
 
 /// A square one, blue first and premultiplied.
 pub struct Picture {
     pub side: u32,
     pub pixels: Vec<[u8; 4]>,
-    /// Norbanner's own logo, which is not round: it goes on a tile.
-    pub own: bool,
 }
 
-/// What is framed there, `side` pixels wide. None: the user has no picture.
-pub fn of(spot: Spot, side: u32) -> Option<Picture> {
-    let made = |pixels, own| Picture { side, pixels, own };
-    match spot {
-        Spot::Avatar => read(&user()?, side).map(|p| made(p, false)),
-        Spot::Logo => settings::logo()
-            .and_then(|path| read(&path, side))
-            .map(|p| made(p, false))
-            .or_else(|| square(Source::Bytes(NORBANNER), side).map(|p| made(p, true))),
-    }
-}
-
-fn read(path: &Path, side: u32) -> Option<Vec<[u8; 4]>> {
-    square(Source::File(path), side)
-}
-
-enum Source<'a> {
-    File(&'a Path),
-    Bytes(&'a [u8]),
+/// It, `side` pixels wide. None: the user has no picture.
+pub fn picture(side: u32) -> Option<Picture> {
+    let pixels = square(&user()?, side)?;
+    Some(Picture { side, pixels })
 }
 
 /// The middle of the picture, as large as fits, `side` pixels wide.
-fn square(source: Source, side: u32) -> Option<Vec<[u8; 4]>> {
+fn square(path: &Path, side: u32) -> Option<Vec<[u8; 4]>> {
     // SAFETY: Everything lives until the pixels are copied, into a place as
     // large as told.
     unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let decoder = match source {
-            Source::File(path) => factory.CreateDecoderFromFilename(
+        let decoder = factory
+            .CreateDecoderFromFilename(
                 &HSTRING::from(path),
                 None,
                 GENERIC_READ,
                 WICDecodeMetadataCacheOnDemand,
-            ),
-            Source::Bytes(bytes) => factory.CreateDecoderFromStream(
-                &SHCreateMemStream(Some(bytes))?,
-                std::ptr::null(),
-                WICDecodeMetadataCacheOnDemand,
-            ),
-        }
-        .ok()?;
+            )
+            .ok()?;
         let frame: IWICBitmapFrameDecode = decoder.GetFrame(0).ok()?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height).ok()?;

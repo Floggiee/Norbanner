@@ -4,7 +4,7 @@
 
 # Norbanner Frames
 
-Marcos redondos animados para tu foto y tu logo en la barra de Norbanner. Finos,
+Marcos redondos animados para tu foto en la barra de Norbanner. Finos,
 perfectamente redondos y dibujados por la tarjeta gráfica.
 
 [Read it in English](README.md)
@@ -27,7 +27,7 @@ llevan logos ni personajes de nadie.
 
 Ábrelo y aparece su panel, con tu propia foto en cada marco:
 
-- **Foto** y **Logo** tienen cada uno su marco, o ninguno.
+- Pulsa un marco para ponértelo, o **Sin marco** para quitarlo.
 - **Movimiento**: quieto, lento, normal o rápido.
 - Las flechas pasan de un marco a otro y `Esc` cierra el panel.
 
@@ -44,8 +44,8 @@ barra no se ve, con un juego o una película a pantalla completa, ni con la pant
 apagada o bloqueada. Con el ahorro de batería activado, o las animaciones de
 Windows apagadas, los marcos se quedan quietos.
 
-No envía nada por internet. Lee la foto de tu cuenta y el logo que elegiste en
-Norbanner para mostrarlos en el panel. Sus ajustes están en
+No envía nada por internet. Lee la foto de tu cuenta para mostrarla en el
+panel. Sus ajustes están en
 `%APPDATA%\Norbanner\plugins\frames.json`.
 
 ## Instalar

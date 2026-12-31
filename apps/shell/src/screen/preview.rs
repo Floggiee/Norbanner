@@ -2399,9 +2399,9 @@ fn drawer_and_folder_looks() -> Result<()> {
     Ok(())
 }
 
-/// The bar as the settings have it, with a plugin framing the picture and the
-/// logo and without: `framed-*.bgra`, and where each one is (its middle and
-/// its side, in pixels) in `framed.txt`, for the plugin to draw around them.
+/// The bar as the settings have it, with a plugin framing the user's picture
+/// and without: `framed-*.bgra`, and where it is (its middle and its side, in
+/// pixels) in `framed.txt`, for the plugin to draw around it.
 #[test]
 #[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
 fn framed_pictures() -> Result<()> {
@@ -2449,9 +2449,8 @@ fn framed_pictures() -> Result<()> {
     for framed in [false, true] {
         if framed {
             let by = (screen.hwnd.0 as isize).to_string();
-            state.frames =
-                crate::places::Frames::read(&[&by, "avatar", "logo"]).unwrap_or_default();
-            assert!(state.frames.avatar() && state.frames.logo());
+            state.frames = crate::places::Frames::read(&[&by, "avatar"]).unwrap_or_default();
+            assert!(state.frames.avatar());
         }
         for _ in 0..6 {
             screen.dirty = true;
@@ -2470,19 +2469,13 @@ fn framed_pictures() -> Result<()> {
         let image = screen.surface.pixels(&gpu)?;
         std::fs::write(folder.join(format!("{name}.1920x1080.bgra")), &image.bgra)?;
     }
-    let mut places = String::new();
-    for name in [
-        windows::core::w!("NorbannerAvatar"),
-        windows::core::w!("NorbannerLogo"),
-    ] {
-        // SAFETY: Reads a number kept in our own window, as a plugin does.
-        let told = unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(screen.hwnd, name) };
-        let told = told.0 as usize as u64;
-        assert_eq!(told >> 48, 100, "it does not say where it is");
-        let short = |n: u32| (told >> n & 0xffff) as f32;
-        let (x, y, side) = (short(0) / 2.0, short(16) / 2.0, short(32) / 4.0);
-        places += &format!("{x} {y} {side}\n");
-    }
-    std::fs::write(folder.join("framed.txt"), places)?;
+    let name = windows::core::w!("NorbannerAvatar");
+    // SAFETY: Reads a number kept in our own window, as a plugin does.
+    let told = unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(screen.hwnd, name) };
+    let told = told.0 as usize as u64;
+    assert_eq!(told >> 48, 100, "it does not say where it is");
+    let short = |n: u32| (told >> n & 0xffff) as f32;
+    let (x, y, side) = (short(0) / 2.0, short(16) / 2.0, short(32) / 4.0);
+    std::fs::write(folder.join("framed.txt"), format!("{x} {y} {side}\n"))?;
     Ok(())
 }

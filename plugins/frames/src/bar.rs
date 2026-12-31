@@ -1,5 +1,5 @@
-//! Norbanner's bar: where it says the user's picture and the logo are, and
-//! telling it which of them have a frame.
+//! Norbanner's bar: where it says the user's picture is, and telling it
+//! whether it has a frame.
 
 use windows::{
     Win32::{
@@ -17,14 +17,6 @@ const SCREEN: PCWSTR = w!("NorbannerShellSurface");
 const CONTROL: PCWSTR = w!("NorbannerShellControl");
 /// Marks a command, as its `dwData`.
 const COMMAND: usize = 0x4D55_454C;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spot {
-    Avatar,
-    Logo,
-}
-
-pub const SPOTS: [Spot; 2] = [Spot::Avatar, Spot::Logo];
 
 /// A round picture on the desktop, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,15 +58,11 @@ pub fn screens() -> Vec<HWND> {
     all
 }
 
-/// Where this is in that screen's bar, if it shows.
-pub fn place(screen: HWND, spot: Spot) -> Option<Place> {
-    let name = match spot {
-        Spot::Avatar => w!("NorbannerAvatar"),
-        Spot::Logo => w!("NorbannerLogo"),
-    };
+/// Where the picture is in that screen's bar, if it shows.
+pub fn place(screen: HWND) -> Option<Place> {
     // SAFETY: Reads a number kept in the window, and where the window is.
     unsafe {
-        let told = GetPropW(screen, name).0 as usize as u64;
+        let told = GetPropW(screen, w!("NorbannerAvatar")).0 as usize as u64;
         if told == 0 {
             return None;
         }
@@ -90,16 +78,13 @@ pub fn control() -> Option<HWND> {
     unsafe { FindWindowW(CONTROL, None) }.ok()
 }
 
-/// Tells the bar what is framed, so that it draws it round and without its
-/// own ring, while the window `by` is there. False when it does not know of
+/// Tells the bar that the picture is framed, or no longer, so that it draws
+/// it round and without its own ring, while the window `by` is there. False when it does not know of
 /// frames: an older Norbanner.
-pub fn tell(control: HWND, by: HWND, framed: &[Spot]) -> bool {
+pub fn tell(control: HWND, by: HWND, framed: bool) -> bool {
     let mut words = format!("frames {}", by.0 as isize);
-    for spot in framed {
-        words += match spot {
-            Spot::Avatar => " avatar",
-            Spot::Logo => " logo",
-        };
+    if framed {
+        words += " avatar";
     }
     let data = COPYDATASTRUCT {
         dwData: COMMAND,

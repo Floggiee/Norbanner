@@ -453,7 +453,7 @@ pub struct Screen {
     transparent: bool,
     activatable: bool,
     hidden: bool,
-    /// Where the plugins were last told the picture and the logo are.
+    /// Where the plugins were last told the user's picture is.
     told: crate::places::Told,
 }
 
@@ -1427,7 +1427,7 @@ impl Screen {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
                 self.hidden = true;
-                self.told.tell(self.hwnd, [None; 2], self.scale, 0.0);
+                self.told.tell(self.hwnd, None, self.scale, 0.0);
             }
             return Ok(());
         }
@@ -1793,8 +1793,8 @@ impl Screen {
         })?;
         self.hits = hits;
         let solid = if covered { 0.0 } else { bar_solid * (1.0 - fs) };
-        let places = [self.bar_state.power, self.bar_state.logo];
-        self.told.tell(self.hwnd, places, self.scale, solid);
+        self.told
+            .tell(self.hwnd, self.bar_state.power, self.scale, solid);
         Ok(())
     }
 

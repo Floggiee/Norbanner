@@ -17,12 +17,11 @@ use windows::Win32::{
 };
 
 use crate::{
-    bar::Spot,
     frames::{FRAMES, Frame, GROUPS, named, of},
     gpu::{Canvas, Gpu},
     painter::{Painter, ROOM, Ring},
     panel::{Panel, Trouble},
-    pictures::{self, Picture},
+    pictures::Picture,
     settings::Settings,
     theme::Theme,
     words::Lang,
@@ -231,7 +230,6 @@ fn somebody(side: u32) -> Picture {
     Picture {
         side,
         pixels: pixels.collect(),
-        own: false,
     }
 }
 
@@ -245,7 +243,7 @@ fn around_the_bar() -> Result<()> {
     };
     let places = fs::read_to_string(Path::new(&folder).join("framed.txt"))?;
     let (gpu, mut painter) = easel()?;
-    let names = std::env::var("FRAMES_NAMES").unwrap_or_else(|_| "gold comet".into());
+    let names = std::env::var("FRAMES_NAMES").unwrap_or_else(|_| "gold".into());
     let mut rings = Vec::new();
     for (line, name) in places.lines().zip(names.split(' ')) {
         let numbers: Vec<f32> = (line.split(' '))
@@ -277,15 +275,10 @@ fn the_panel_is_drawn() -> Result<()> {
     let langs = [Lang::Es, Lang::En, Lang::Fr, Lang::Zh, Lang::Ar, Lang::Hi];
     for ((n, group), lang) in GROUPS.into_iter().enumerate().zip(langs) {
         let mut settings = Settings::default();
-        settings.put(Spot::Avatar, of(group).nth(1));
-        settings.put(Spot::Logo, named("comet"));
+        settings.put(of(group).nth(1));
         let mut panel = Panel::open(settings, lang, Theme::load(), 1.25);
-        let logo = pictures::of(Spot::Logo, 256);
-        assert!(logo.is_some(), "there is always a logo");
-        panel.pictures = [Some(somebody(256)), logo];
-        if n == 1 {
-            panel.spot = Spot::Logo;
-        }
+        // The second one, as who has no picture sees it.
+        panel.picture = (n != 1).then(|| somebody(256));
         panel.trouble = (n == 2).then_some(Trouble::Older);
         panel.arrange();
         let (whole, mut ground) = drawn(&gpu, panel.size(), |canvas| panel.draw(&gpu, canvas))?;

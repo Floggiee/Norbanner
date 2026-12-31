@@ -4,8 +4,8 @@
 
 # Norbanner Frames
 
-Moving round frames for your picture and your logo in Norbanner's bar. Thin,
-perfectly round and drawn by the graphics card.
+Moving round frames for your picture in Norbanner's bar. Thin, perfectly round and
+drawn by the graphics card.
 
 [Léelo en español](README.es.md)
 
@@ -27,7 +27,7 @@ carry no one's logos nor characters.
 
 Open it and its panel appears, with your own picture in every frame:
 
-- **Picture** and **Logo** have each their own frame, or none.
+- Press a frame to wear it, or **No frame** to take it off.
 - **Movement**: still, slow, normal or fast.
 - The arrow keys go from one frame to the next, and `Esc` closes the panel.
 
@@ -45,8 +45,8 @@ the bar does not show, with a game or a film in full screen, or with the screen
 off or locked. With the battery saver on, or Windows' animations off, the frames
 stay still.
 
-It sends nothing over the internet. It reads your account's picture and the logo
-you chose in Norbanner, to show them in the panel. Its settings are in
+It sends nothing over the internet. It reads your account's picture, to show it in
+the panel. Its settings are in
 `%APPDATA%\Norbanner\plugins\frames.json`.
 
 ## Install

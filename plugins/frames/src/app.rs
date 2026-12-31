@@ -1,5 +1,5 @@
-//! The program: puts a frame over each picture that has one, wherever
-//! Norbanner says it is, and opens the panel.
+//! The program: puts the frame over the user's picture, wherever Norbanner
+//! says it is, and opens the panel.
 
 use std::{
     cell::RefCell,
@@ -47,7 +47,7 @@ use windows::{
 };
 
 use crate::{
-    bar::{self, Place, SPOTS, Spot},
+    bar::{self, Place},
     gpu::{Gpu, Layer, Scene},
     log,
     marks::{self, Mark},
@@ -76,7 +76,7 @@ const START: f64 = 6.0;
 const END: f64 = 3600.0;
 /// They fade out and in around that, in seconds.
 const TURN: f64 = 0.4;
-/// The panel's pictures, in pixels.
+/// The panel's picture, in pixels.
 const PICTURE: u32 = 256;
 
 thread_local! {
@@ -114,7 +114,7 @@ struct App {
     screens: Vec<HWND>,
     looked: Option<Instant>,
     /// What the bar was last told, and whether it understood.
-    told: Option<(HWND, Vec<Spot>)>,
+    told: Option<(HWND, bool)>,
     trouble: Option<Trouble>,
     /// The frames' own time, in seconds.
     time: f64,
@@ -480,12 +480,6 @@ impl App {
         }
     }
 
-    /// Which of them have a frame.
-    fn framed(&self) -> Vec<Spot> {
-        let with_one = |spot: &Spot| self.settings.frame(*spot).is_some();
-        SPOTS.into_iter().filter(with_one).collect()
-    }
-
     /// Looks at what there is: the bars, and how the computer is.
     fn look(&mut self, now: Instant) {
         if self.looked.is_some_and(|at| now - at < LOOKS) {
@@ -493,18 +487,17 @@ impl App {
         }
         self.looked = Some(now);
         self.screens = bar::screens();
-        let framed = self.framed();
         self.trouble = match bar::control() {
             None => {
                 self.told = None;
                 Some(Trouble::Closed)
             }
             Some(control) => {
-                let news = (control, framed);
-                if self.told.as_ref() == Some(&news) {
+                let news = (control, self.settings.frame().is_some());
+                if self.told == Some(news) {
                     self.trouble.filter(|t| *t != Trouble::Closed)
                 } else {
-                    let knows = bar::tell(control, self.hwnd, &news.1);
+                    let knows = bar::tell(control, self.hwnd, news.1);
                     self.told = Some(news);
                     (!knows).then_some(Trouble::Older)
                 }
@@ -592,16 +585,10 @@ impl App {
 
     /// Draws all that shows. False when nothing does.
     fn draw(&mut self, now: Instant) -> Result<bool> {
-        let mut wanted: Vec<(HWND, Spot, usize, Place)> = Vec::new();
-        for &screen in &self.screens {
-            for spot in SPOTS {
-                if let Some(frame) = self.settings.frame(spot)
-                    && let Some(place) = bar::place(screen, spot)
-                {
-                    wanted.push((screen, spot, frame, place));
-                }
-            }
-        }
+        let frame = self.settings.frame();
+        let wanted: Vec<(HWND, usize, Place)> = (self.screens.iter())
+            .filter_map(|&screen| Some((screen, frame?, bar::place(screen)?)))
+            .collect();
         if self.stage.is_none() {
             if wanted.is_empty() && self.open.is_none() || now < self.again {
                 return Ok(false);
@@ -618,20 +605,18 @@ impl App {
         let screens = &self.screens;
         stage.marks.retain(|m| screens.contains(&m.screen));
         for mark in &mut stage.marks {
-            if !(wanted.iter())
-                .any(|(screen, spot, ..)| (*screen, *spot) == (mark.screen, mark.spot))
-            {
+            if !wanted.iter().any(|(screen, ..)| *screen == mark.screen) {
                 mark.hide();
             }
         }
         let mut changed = false;
-        for (screen, spot, frame, mut place) in wanted.iter().copied() {
+        for (screen, frame, mut place) in wanted.iter().copied() {
             place.solid *= turn;
-            let at = (stage.marks.iter()).position(|m| (m.screen, m.spot) == (screen, spot));
+            let at = (stage.marks.iter()).position(|m| m.screen == screen);
             let at = match at {
                 Some(at) => at,
                 None => {
-                    stage.marks.push(Mark::new(&stage.gpu, screen, spot)?);
+                    stage.marks.push(Mark::new(&stage.gpu, screen)?);
                     stage.marks.len() - 1
                 }
             };
@@ -684,10 +669,7 @@ impl App {
     }
 
     fn show(&self) -> Result<Open> {
-        let place = (self.screens.iter())
-            .flat_map(|screen| SPOTS.map(|spot| bar::place(*screen, spot)))
-            .flatten()
-            .next();
+        let place = self.screens.iter().find_map(|screen| bar::place(*screen));
         let (screen, mut scale) = area(place.map(|p| p.center));
         let mut panel = Panel::open(
             self.settings.clone(),
@@ -703,7 +685,7 @@ impl App {
             scale *= room / high;
             panel.scale = scale;
         }
-        panel.pictures = SPOTS.map(|spot| pictures::of(spot, PICTURE));
+        panel.picture = pictures::picture(PICTURE);
         panel.arrange();
         let size = panel.size();
         let (x, y) = beside(place, screen, size, SHADOW * scale);
@@ -753,7 +735,7 @@ impl App {
             }
         }
         if let Some(control) = bar::control() {
-            bar::tell(control, self.hwnd, &[]);
+            bar::tell(control, self.hwnd, false);
         }
     }
 }

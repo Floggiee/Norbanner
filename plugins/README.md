@@ -11,7 +11,7 @@ can remove it there too.
 | Plugin | What it does |
 | --- | --- |
 | [Norbanner Mascot](/plugins/mascot/README.md) | A little shark girl who lives on your screen. |
-| [Norbanner Frames](/plugins/frames/README.md) | Moving round frames for your picture and logo in the bar. |
+| [Norbanner Frames](/plugins/frames/README.md) | Moving round frames for your picture in the bar. |
 | [WinRaptor](https://github.com/NobodyNot543/WinRaptor) | Tunes Windows, explains what it does and undoes it. |
 
 ## What works as a plugin
@@ -63,7 +63,7 @@ Send `WM_COPYDATA` to the window of class `NorbannerShellControl`, with `dwData`
 | `wallpaper set <path>` | Changes the wallpaper. |
 | `scheme mode dark`, `scheme mode light` | Changes the theme. |
 | `workspace <n>` | Goes to a virtual desktop. |
-| `frames <hwnd> [avatar] [logo]` | Says that your window draws a frame around them (from 0.2.47). |
+| `frames <hwnd> [avatar]` | Says that your window draws a frame around the user's picture (from 0.2.47). |
 
 The language chosen in Norbanner is in `%APPDATA%\Norbanner\shell.json`, at
 `general.language` (`system` means Windows' own). Read that file, never write it.
@@ -78,12 +78,12 @@ again whenever the theme changes:
 | `rounding` | What every corner's radius is multiplied by. |
 | `colors` | `#rrggbb` for each role: `primary`, `onPrimary`, `surfaceContainer`, `onSurface`, `error`… |
 
-### Draw around the picture or the logo
+### Draw around the user's picture
 
-From 0.2.47, the bar says where they are, and lets a plugin frame them. Each
-window of class `NorbannerShellSurface` (one for each screen) has the properties
-`NorbannerAvatar` and `NorbannerLogo`, read with `GetPropW`. Each is a 64-bit
-number, or is not there while that one does not show:
+From 0.2.47, the bar says where it is, and lets a plugin frame it. Each window of
+class `NorbannerShellSurface` (one for each screen) has the property
+`NorbannerAvatar`, read with `GetPropW`. It is a 64-bit number, or is not there
+while the picture does not show:
 
 | Bits | What they are |
 | --- | --- |
@@ -91,9 +91,9 @@ number, or is not there while that one does not show:
 | 32–47 | Four times the side of the round picture. |
 | 48–55 | How much of it shows, 0–100. |
 
-Send `frames <hwnd> avatar logo`, with your window as a decimal number, and the bar
-draws those round and without its own ring for as long as that window exists.
-`frames <hwnd>` alone gives them back.
+Send `frames <hwnd> avatar`, with your window as a decimal number, and the bar draws
+the picture round and without its own ring for as long as that window exists.
+`frames <hwnd>` alone gives it back.
 
 ### Several in one repository
 

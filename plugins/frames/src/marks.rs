@@ -18,7 +18,7 @@ use windows::{
 };
 
 use crate::{
-    bar::{Place, Spot},
+    bar::Place,
     gpu::{Gpu, Layer, Scene},
     painter::{Painter, ROOM, Ring},
 };
@@ -37,7 +37,6 @@ const STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
 pub struct Mark {
     /// The bar's window it goes over.
     pub screen: HWND,
-    pub spot: Spot,
     pub hwnd: HWND,
     scene: Scene,
     layer: Layer,
@@ -48,7 +47,7 @@ pub struct Mark {
 }
 
 impl Mark {
-    pub fn new(gpu: &Gpu, screen: HWND, spot: Spot) -> Result<Self> {
+    pub fn new(gpu: &Gpu, screen: HWND) -> Result<Self> {
         // SAFETY: A popup of our own class, destroyed with the mark.
         let hwnd = unsafe {
             CreateWindowExW(
@@ -73,7 +72,6 @@ impl Mark {
         layer.place((0, 0), 1.0)?;
         Ok(Self {
             screen,
-            spot,
             hwnd,
             scene,
             layer,

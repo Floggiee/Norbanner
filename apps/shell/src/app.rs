@@ -6505,7 +6505,7 @@ impl App {
                     });
                 }
             }
-            // A plugin that draws around the user's picture or the logo.
+            // A plugin that draws around the user's picture.
             ["frames", rest @ ..] => {
                 if let Some(frames) = crate::places::Frames::read(rest) {
                     self.state.frames = frames;

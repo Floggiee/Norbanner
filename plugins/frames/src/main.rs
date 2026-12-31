@@ -1,4 +1,4 @@
-//! Moving round frames for the user's picture and the logo in Norbanner's
+//! Moving round frames for the user's picture in Norbanner's
 //! bar: a plugin of Norbanner. Each frame is a small window over the bar,
 //! see-through and out of the mouse's way.
 //!

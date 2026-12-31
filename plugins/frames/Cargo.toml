@@ -3,7 +3,7 @@ name = "norbanner-frames"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Moving round frames for your picture and logo in the bar: a plugin for Norbanner"
+description = "Moving round frames for your picture in the bar: a plugin for Norbanner"
 repository = "https://github.com/NobodyNot543/Norbanner"
 
 # Apart from Norbanner's workspace: a plugin has its own version and lock
@@ -40,7 +40,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

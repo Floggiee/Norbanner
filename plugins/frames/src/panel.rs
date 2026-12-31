@@ -5,7 +5,6 @@
 use anyhow::Result;
 
 use crate::{
-    bar::{SPOTS, Spot},
     frames::{FRAMES, GROUPS, Group, of},
     gpu::{Canvas, Gpu},
     painter::{ROOM, Ring},
@@ -31,7 +30,6 @@ const CELL: (f32, f32) = ((INNER - 4.0 * 6.0) / 5.0, 88.0);
 const CLOSE: char = '\u{e5cd}';
 const FRAME: char = '\u{e9c1}';
 const PERSON: char = '\u{f20b}';
-const LOGO: char = '\u{f720}';
 const NONE: char = '\u{f08c}';
 
 fn glyph(group: Group) -> char {
@@ -56,7 +54,6 @@ pub enum Choice {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Press {
     Close,
-    Spot(Spot),
     None,
     Group(Group),
     Frame(usize),
@@ -86,11 +83,10 @@ impl Trouble {
 
 pub struct Panel {
     pub settings: Settings,
-    pub spot: Spot,
     group: Group,
     pub trouble: Option<Trouble>,
-    /// The user's picture and the logo.
-    pub pictures: [Option<Picture>; 2],
+    /// The user's; None when there is none.
+    pub picture: Option<Picture>,
     pub theme: Theme,
     pub lang: Lang,
     pub scale: f32,
@@ -108,7 +104,6 @@ struct Page {
     large: Rect,
     name: Rect,
     kind: Rect,
-    spots: Rect,
     none: Rect,
     groups: Rect,
     grid: Rect,
@@ -133,8 +128,8 @@ impl Page {
             0.0,
         );
         let row = |top: f32, h: f32| Rect::new(beside.x, y + top, beside.w, h);
-        let (name, kind) = (row(12.0, 30.0), row(41.0, 18.0));
-        let (spots, none) = (row(68.0, 34.0), row(108.0, 32.0));
+        let (name, kind) = (row(26.0, 30.0), row(55.0, 18.0));
+        let none = row(90.0, 34.0);
         y += LARGE + 8.0;
         let groups = Rect::new(x, y, INNER, 48.0);
         y += groups.h + 10.0;
@@ -153,7 +148,6 @@ impl Page {
             large,
             name,
             kind,
-            spots,
             none,
             groups,
             grid,
@@ -194,20 +188,12 @@ fn parts(track: Rect, n: usize) -> impl Iterator<Item = Rect> {
 
 impl Panel {
     pub fn open(settings: Settings, lang: Lang, theme: Theme, scale: f32) -> Self {
-        let spot = if settings.avatar.is_empty() && !settings.logo.is_empty() {
-            Spot::Logo
-        } else {
-            Spot::Avatar
-        };
-        let group = settings
-            .frame(spot)
-            .map_or(Group::Jewel, |i| FRAMES[i].group);
+        let group = settings.frame().map_or(Group::Jewel, |i| FRAMES[i].group);
         let mut panel = Self {
             settings,
-            spot,
             group,
             trouble: None,
-            pictures: [None, None],
+            picture: None,
             theme,
             lang,
             scale,
@@ -232,9 +218,6 @@ impl Panel {
             press: Press::Close,
         }];
         let mut put = |rect, press| items.push(Item { rect, press });
-        for (rect, spot) in parts(page.spots, 2).zip(SPOTS) {
-            put(rect, Press::Spot(spot));
-        }
         put(page.none, Press::None);
         for (rect, group) in parts(page.groups, GROUPS.len()).zip(GROUPS) {
             put(rect, Press::Group(group));
@@ -299,15 +282,9 @@ impl Panel {
         let before = self.settings.clone();
         match press {
             Press::Close => return Some(Choice::Close),
-            Press::Spot(spot) => {
-                self.spot = spot;
-                if let Some(frame) = self.settings.frame(spot) {
-                    self.group = FRAMES[frame].group;
-                }
-            }
-            Press::None => self.settings.put(self.spot, None),
+            Press::None => self.settings.put(None),
             Press::Group(group) => self.group = group,
-            Press::Frame(frame) => self.settings.put(self.spot, Some(frame)),
+            Press::Frame(frame) => self.settings.put(Some(frame)),
             Press::Pace(name) => self.settings.pace = name.into(),
         }
         self.arrange();
@@ -317,7 +294,7 @@ impl Panel {
     /// The one `by` places after the chosen one, from a group to the next.
     pub fn step(&mut self, by: isize) -> Option<Choice> {
         let all: Vec<usize> = GROUPS.into_iter().flat_map(of).collect();
-        let now = self.settings.frame(self.spot);
+        let now = self.settings.frame();
         let at = now.and_then(|frame| all.iter().position(|i| *i == frame));
         let next = match at {
             Some(at) => (at as isize + by).rem_euclid(all.len() as isize) as usize,
@@ -339,7 +316,7 @@ impl Panel {
             side: square.w * self.scale,
             solid: 1.0,
         };
-        let large = self.settings.frame(self.spot);
+        let large = self.settings.frame();
         large
             .map(|frame| ring(frame, page.large))
             .into_iter()
@@ -384,8 +361,8 @@ impl Panel {
         let words = Rect::new(title.x + 30.0, title.y, title.w - 30.0, title.h);
         paper.text(self.word("title"), words, self.style(16.0, 700.0), t.ink)?;
 
-        self.picture(paper, moved(page.large))?;
-        let chosen = self.settings.frame(self.spot);
+        self.portrait(paper, moved(page.large))?;
+        let chosen = self.settings.frame();
         let name = chosen.map_or("none", |i| FRAMES[i].key);
         paper.text(
             self.word(name),
@@ -399,7 +376,7 @@ impl Panel {
         }
         let quiet = faded(t.ink, 0.09);
         let round = 11.0 * t.rounding;
-        for track in [page.spots, page.groups, page.paces] {
+        for track in [page.groups, page.paces] {
             paper.rect(moved(track), round, quiet)?;
         }
         let pace = self.style(12.5, 600.0);
@@ -458,16 +435,8 @@ impl Panel {
                 }
                 paper.icon(CLOSE, (cx, cy), 18.0, t.soft_ink)
             }
-            Press::Spot(spot) => {
-                let fg = part(spot == self.spot)?;
-                let (name, glyph) = match spot {
-                    Spot::Avatar => ("avatar", PERSON),
-                    Spot::Logo => ("logo", LOGO),
-                };
-                self.with_icon(paper, r, glyph, self.word(name), fg)
-            }
             Press::None => {
-                let on = self.settings.frame(self.spot).is_none();
+                let on = self.settings.frame().is_none();
                 paper.rect(r, round, faded(t.ink, if on { 0.16 } else { 0.05 }))?;
                 if hover > 0.0 {
                     paper.rect(r, round, faded(t.ink, hover))?;
@@ -481,7 +450,7 @@ impl Panel {
                 paper.text(self.word(words::group(group)), words, centered(10.5), fg)
             }
             Press::Frame(frame) => {
-                let on = self.settings.frame(self.spot) == Some(frame);
+                let on = self.settings.frame() == Some(frame);
                 let round = 14.0 * t.rounding;
                 if on {
                     paper.rect(r, round, faded(t.primary, 0.16))?;
@@ -490,7 +459,7 @@ impl Panel {
                 if hover > 0.0 {
                     paper.rect(r, round, faded(t.ink, hover))?;
                 }
-                self.picture(paper, ring_in(r))?;
+                self.portrait(paper, ring_in(r))?;
                 let words = Rect::new(r.x + 1.0, r.bottom() - 21.0, r.w - 2.0, 16.0);
                 let ink = if on { t.ink } else { t.soft_ink };
                 paper.text(self.word(FRAMES[frame].key), words, centered(10.5), ink)
@@ -525,15 +494,10 @@ impl Panel {
     }
 
     /// What the frame of this square goes around.
-    fn picture(&self, paper: &Paper, square: Rect) -> Result<()> {
+    fn portrait(&self, paper: &Paper, square: Rect) -> Result<()> {
         let t = &self.theme;
         let r = picture_in(square);
-        match &self.pictures[self.spot as usize] {
-            Some(picture) if picture.own => {
-                paper.rect(r, r.w / 2.0, faded(t.ink, 0.12))?;
-                let inside = r.grown(-r.w * 0.17);
-                paper.picture(&picture.pixels, picture.side, inside, 0.0)
-            }
+        match &self.picture {
             Some(picture) => paper.picture(&picture.pixels, picture.side, r, r.w / 2.0),
             None => {
                 paper.rect(r, r.w / 2.0, faded(t.ink, 0.12))?;
@@ -570,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_chosen_for_each_one() {
+    fn a_frame_is_chosen() {
         let mut panel = opened(Lang::Es);
         assert_eq!(click(&mut panel, Press::Group(Group::Games)), None);
         let turbo = named("turbo").unwrap_or(0);
@@ -581,24 +545,13 @@ mod tests {
         assert_eq!(panel.settings.avatar, "turbo");
         // Again, it is the same.
         assert_eq!(click(&mut panel, Press::Frame(turbo)), None);
-        click(&mut panel, Press::Spot(Spot::Logo));
-        click(&mut panel, Press::Group(Group::Light));
-        let comet = named("comet").unwrap_or(0);
-        assert_eq!(
-            click(&mut panel, Press::Frame(comet)),
-            Some(Choice::Changed)
-        );
         assert_eq!(
             click(&mut panel, Press::Pace("slow")),
             Some(Choice::Changed)
         );
-        // Back to the picture, on its own group.
-        click(&mut panel, Press::Spot(Spot::Avatar));
-        assert_eq!(panel.group, Group::Games);
         assert_eq!(click(&mut panel, Press::None), Some(Choice::Changed));
-        let now = &panel.settings;
-        assert_eq!((now.avatar.as_str(), now.logo.as_str()), ("", "comet"));
-        assert_eq!(now.pace, "slow");
+        assert_eq!(panel.settings.avatar, "");
+        assert_eq!(panel.settings.pace, "slow");
         assert_eq!(click(&mut panel, Press::Close), Some(Choice::Close));
     }
 
@@ -616,7 +569,7 @@ mod tests {
         let first = panel.settings.avatar.clone();
         for _ in 0..FRAMES.len() {
             assert_eq!(panel.step(1), Some(Choice::Changed));
-            let frame = panel.settings.frame(Spot::Avatar);
+            let frame = panel.settings.frame();
             assert_eq!(frame.map(|i| FRAMES[i].group), Some(panel.group));
         }
         assert_eq!(panel.settings.avatar, first);
@@ -673,9 +626,6 @@ mod tests {
             }
             for (name, _) in PACES {
                 check(name, 12.0, 600.0, page.paces.w / 4.0 - 4.0)?;
-            }
-            for name in ["avatar", "logo"] {
-                check(name, 12.0, 600.0, page.spots.w / 2.0 - 28.0)?;
             }
             check("none", 12.0, 600.0, page.none.w - 28.0)?;
             check("pace", 12.5, 600.0, page.pace.w)?;
