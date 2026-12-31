@@ -1489,6 +1489,73 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "night_light",
+        ["Night light", "Luz nocturna", "Mode nuit", "Luz noturna"],
+    ),
+    ("night_light_on", ["On", "Encendida", "Activé", "Ligada"]),
+    (
+        "night_light_off",
+        ["Off", "Apagada", "Désactivé", "Desligada"],
+    ),
+    (
+        "night_light_open",
+        [
+            "Open settings",
+            "Abrir ajustes",
+            "Ouvrir les réglages",
+            "Abrir ajustes",
+        ],
+    ),
+    ("project", ["Project", "Proyectar", "Projeter", "Projetar"]),
+    (
+        "project_internal",
+        ["PC only", "Solo PC", "PC seul", "Só o PC"],
+    ),
+    (
+        "project_clone",
+        ["Duplicate", "Duplicar", "Dupliquer", "Duplicar"],
+    ),
+    (
+        "project_extend",
+        ["Extend", "Ampliar", "Étendre", "Estender"],
+    ),
+    (
+        "project_external",
+        [
+            "Second only",
+            "Solo segunda",
+            "2e écran seul",
+            "Só a segunda",
+        ],
+    ),
+    (
+        "project_pick",
+        [
+            "Choose where to show it",
+            "Elige dónde se ve",
+            "Choisissez l'affichage",
+            "Escolha onde mostrar",
+        ],
+    ),
+    (
+        "project_alone",
+        [
+            "No other screen connected",
+            "No hay otra pantalla conectada",
+            "Aucun autre écran connecté",
+            "Nenhuma outra tela conectada",
+        ],
+    ),
+    (
+        "project_failed",
+        [
+            "The screens could not be changed",
+            "No se pudieron cambiar las pantallas",
+            "Impossible de changer les écrans",
+            "Não foi possível mudar as telas",
+        ],
+    ),
+    (
         "timer_title",
         ["Timer", "Temporizador", "Minuteur", "Temporizador"],
     ),

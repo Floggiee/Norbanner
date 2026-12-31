@@ -1265,7 +1265,26 @@ fn control_centre() -> Result<()> {
         config.theme.glass_frame = "pane".into();
         config.bar.side = side;
         state.timer = timer.then_some(counting);
-        state.timer_done = (!timer).then_some((Instant::now(), 15));
+        // The notice would cover the ways to project: only once.
+        state.timer_done = (name == "left-glass").then_some((Instant::now(), 15));
+        crate::strings::set_language(match name {
+            "right" => norbanner_config::Language::Fr,
+            _ => norbanner_config::Language::Es,
+        });
+        // Projecting to a second screen, with none, or the timer.
+        let session = SessionState {
+            projecting: !timer,
+            ..Default::default()
+        };
+        state.projection = norbanner_shell::projection::Report {
+            mode: Some(if name == "right" {
+                norbanner_shell::projection::Projection::Internal
+            } else {
+                norbanner_shell::projection::Projection::Extend
+            }),
+            connected: if name == "right" { 1 } else { 2 },
+        };
+        state.night_light = Some(timer);
         let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
         if glass {
             palette = palette.liquid(dark);
@@ -1290,7 +1309,7 @@ fn control_centre() -> Result<()> {
                 &palette,
                 &state,
                 &LauncherState::default(),
-                &SessionState::default(),
+                &session,
                 Instant::now() + Duration::from_secs(5),
             )?;
         }

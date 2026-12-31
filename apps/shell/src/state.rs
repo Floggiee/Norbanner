@@ -261,6 +261,10 @@ pub struct SystemState {
     pub timer: Option<Countdown>,
     /// The timer ended: when, and how many minutes it was.
     pub timer_done: Option<(Instant, u64)>,
+    /// How the screens show the picture, read as the control centre opens.
+    pub projection: norbanner_shell::projection::Report,
+    /// Windows' night light; `None` where it cannot be told.
+    pub night_light: Option<bool>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,

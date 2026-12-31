@@ -116,6 +116,8 @@ const WM_LANGUAGE: u32 = WM_APP + 43;
 /// The built-in panel's brightness jumped (a brightness key, not the light
 /// sensor's small steps).
 const WM_BRIGHTNESS: u32 = WM_APP + 44;
+/// Windows' night light went on or off.
+const WM_NIGHT_LIGHT: u32 = WM_APP + 45;
 
 const TIMER_POLL: usize = 1;
 const TIMER_SECOND: usize = 2;
@@ -232,6 +234,8 @@ enum Work {
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
+    /// How the screens show the picture, and whether changing it worked.
+    Projection(norbanner_shell::projection::Report, bool),
     /// The weather, with the place of the settings it was asked for.
     Weather(String, Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
@@ -1252,6 +1256,7 @@ pub struct App {
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
     wallpaper_watch: Option<RegistryWatch>,
+    night_light_watch: Option<RegistryWatch>,
     /// Wallpaper Engine's folder, while it runs: its wallpaper decides the
     /// colours, and it changes without Windows' wallpaper changing.
     engine_watch: Option<FileWatch>,
@@ -1542,6 +1547,12 @@ impl App {
                 true,
                 control.0 as isize,
                 WM_DESKTOPS,
+            ),
+            night_light_watch: RegistryWatch::new(
+                norbanner_shell::night_light::WATCH_KEY,
+                false,
+                control.0 as isize,
+                WM_NIGHT_LIGHT,
             ),
             wallpaper_watch: RegistryWatch::new(
                 w!(r"Control Panel\Desktop"),
@@ -4875,7 +4886,41 @@ impl App {
 
     /// What the control centre shows of the Wi-Fi, looked at as it opens
     /// unless it is recent.
+    /// Reads how the screens show the picture, after changing it to `mode`
+    /// if one is given: Windows can take some seconds over it.
+    fn projection_work(&self, mode: Option<norbanner_shell::projection::Projection>) {
+        use norbanner_shell::projection;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("projection".into())
+            .spawn(move || {
+                let done = mode.is_none_or(projection::set);
+                let _ = tx.send(Work::Projection(projection::read(), done));
+                // SAFETY: As in `start_workers`.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(control as *mut _)),
+                        WM_WORKER,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+
+    fn read_night_light(&mut self) {
+        let on = norbanner_shell::night_light::is_on();
+        if self.state.night_light != on {
+            self.state.night_light = on;
+            self.mark_all_dirty();
+        }
+    }
+
     fn control_centre_opened(&mut self) {
+        self.session.projecting = false;
+        self.read_night_light();
+        self.projection_work(None);
         if !self.state.wifi.scanning
             && self.state.wifi.joining.is_none()
             && self
@@ -5485,6 +5530,36 @@ impl App {
                 }
             }
             Action::IgnoreClick => {}
+            Action::ToggleProjection => {
+                self.session.projecting = !self.session.projecting;
+                if self.session.projecting {
+                    // A screen may have been connected since it opened.
+                    self.projection_work(None);
+                }
+                self.mark_all_dirty();
+            }
+            Action::Project(mode) => {
+                // The screens are about to change under the panel.
+                self.close_keyboard_drawers();
+                self.session.projecting = false;
+                self.projection_work(Some(mode));
+            }
+            Action::ProjectWireless => {
+                self.close_keyboard_drawers();
+                open_uri("ms-settings-connectabledevices:devicediscovery");
+            }
+            Action::NightLight(on) => {
+                if norbanner_shell::night_light::set(on) {
+                    self.read_night_light();
+                } else {
+                    self.close_keyboard_drawers();
+                    open_uri("ms-settings:nightlight");
+                }
+            }
+            Action::OpenNightLightSettings => {
+                self.close_keyboard_drawers();
+                open_uri("ms-settings:nightlight");
+            }
             Action::TimerStart(minutes) => {
                 let total = Duration::from_secs(u64::from(minutes) * 60);
                 self.state.timer = Some(crate::state::Countdown {
@@ -7324,6 +7399,12 @@ impl App {
                 }
                 self.refresh_desktops();
             }
+            WM_NIGHT_LIGHT => {
+                if let Some(watch) = &mut self.night_light_watch {
+                    watch.arm();
+                }
+                self.read_night_light();
+            }
             WM_WALLPAPER => {
                 if let Some(watch) = &mut self.wallpaper_watch {
                     watch.arm();
@@ -7567,6 +7648,19 @@ impl App {
                         }
                     }
                     self.mark_all_dirty();
+                }
+                Work::Projection(report, done) => {
+                    if self.state.projection != report {
+                        self.state.projection = report;
+                        self.mark_all_dirty();
+                    }
+                    if !done {
+                        self.tell(
+                            crate::modules::notice::Kind::Failed,
+                            strings::word("project_failed"),
+                            "",
+                        );
+                    }
                 }
                 Work::Wifi(mut report) => {
                     let view = &mut self.state.wifi;
