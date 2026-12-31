@@ -251,6 +251,8 @@ pub struct Countdown {
 #[derive(Default)]
 pub struct SystemState {
     pub clock: Clock,
+    /// What a plugin frames in the bar.
+    pub frames: crate::places::Frames,
     pub volume: Option<Volume>,
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,

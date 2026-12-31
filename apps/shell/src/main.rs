@@ -44,6 +44,7 @@ mod modules;
 mod notes;
 mod pace;
 mod picker;
+mod places;
 mod popup;
 mod previews;
 mod render;

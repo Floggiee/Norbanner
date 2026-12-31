@@ -453,6 +453,8 @@ pub struct Screen {
     transparent: bool,
     activatable: bool,
     hidden: bool,
+    /// Where the plugins were last told the picture and the logo are.
+    told: crate::places::Told,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -651,6 +653,7 @@ impl Screen {
             transparent: true,
             activatable: false,
             hidden: false,
+            told: crate::places::Told::default(),
         })
     }
 
@@ -1424,6 +1427,7 @@ impl Screen {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
                 self.hidden = true;
+                self.told.tell(self.hwnd, [None; 2], self.scale, 0.0);
             }
             return Ok(());
         }
@@ -1570,6 +1574,10 @@ impl Screen {
             .map(|d| (d.app_id.clone(), d.at))
             .or_else(|| self.desk_ghost.clone());
         let only = in_parts.then_some(parts.as_slice());
+        // How much of the bar shows, for what plugins draw on it: nothing
+        // under what covers the whole screen.
+        let covered = state.overlay.is_some() || power_confirm;
+        let mut bar_solid = 0.0;
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, only, |p| {
             p.glass = glass;
             let mut ui = Ui {
@@ -1597,6 +1605,7 @@ impl Screen {
                 && let Some((key, before)) = bar_kept.as_ref()
                 && ui.p.draw_kept(*key, whole)
             {
+                bar_solid = 1.0;
                 ui.hits.extend_from_slice(before);
             } else if bar_shows {
                 let full = bar::width(
@@ -1607,6 +1616,7 @@ impl Screen {
                 let reveal = ((placements.bar_width - config.frame_depth())
                     / (full - config.frame_depth()).max(1.0))
                 .clamp(0.0, 1.0);
+                bar_solid = reveal;
                 let key = ui.p.keep_key(("bar", monitor));
                 let keep = bar_still
                     .then(|| {
@@ -1781,6 +1791,9 @@ impl Screen {
             }
         })?;
         self.hits = hits;
+        let solid = if covered { 0.0 } else { bar_solid * (1.0 - fs) };
+        let places = [self.bar_state.power, self.bar_state.logo];
+        self.told.tell(self.hwnd, places, self.scale, solid);
         Ok(())
     }
 

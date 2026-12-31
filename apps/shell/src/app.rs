@@ -456,6 +456,7 @@ pub fn is_known_command(command: &str) -> bool {
             | ["wallpaper", "set", ..]
             | ["shelf", "add", _, ..]
             | ["weather", "now"]
+            | ["frames", _, ..]
             | ["scheme", "variant" | "mode", _]
             | ["mpris", "playPause" | "next" | "previous"]
             | ["lyrics", "toggle"]
@@ -6502,6 +6503,13 @@ impl App {
                         files: vec![path],
                         picture: None,
                     });
+                }
+            }
+            // A plugin that draws around the user's picture or the logo.
+            ["frames", rest @ ..] => {
+                if let Some(frames) = crate::places::Frames::read(rest) {
+                    self.state.frames = frames;
+                    self.mark_all_dirty();
                 }
             }
             ["scheme", "variant", v] => self.perform(Action::SetVariant((*v).to_string())),

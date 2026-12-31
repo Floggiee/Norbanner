@@ -1096,11 +1096,30 @@ fn claude_quota(
 /// Norbanner's, with the corners set in `bar.logo_rounding`. It grows a little under the pointer. Click: the launcher.
 pub fn logo_picture(ui: &mut Ui, rect: Rect) {
     let hovered = ui.hovered(rect);
+    let framed = ui.state.frames.logo();
     let side = rect.w.min(rect.h) * if hovered { 0.92 } else { 0.82 };
-    let image = rect.centered(side, side);
+    let image = if framed {
+        crate::places::round(rect)
+    } else {
+        rect.centered(side, side)
+    };
+    let side = image.w;
+    // Norbanner's own is no circle: inside of the frame, on a round tile.
+    let own = ui.state.logo.as_ref().is_none_or(|(_, logo)| logo.own);
+    let image = if framed && own {
+        let (cx, cy) = image.center();
+        let tile = ui.pal.surface_container_high;
+        ui.p.circle(cx, cy, side / 2.0, tile);
+        image.centered(side * 0.66, side * 0.66)
+    } else {
+        image
+    };
+    let side = image.w;
     if let Some((n, logo)) = ui.state.logo.clone() {
         let rounding = if logo.own {
             0.0
+        } else if framed {
+            1.0
         } else {
             ui.config.bar.logo_rounding as f32 / 100.0
         };
@@ -2297,7 +2316,15 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     let side = rect.w.min(rect.h) * 0.9;
     let shape = rect.centered(side, side);
     let (cx, cy) = shape.center();
+    // A plugin's frame takes the place of the ring.
+    let framed = ui.state.frames.avatar();
+    let round = crate::places::round(rect);
     if let Some(picture) = ui.state.avatar.clone() {
+        if framed {
+            let key = crate::state::image_key("avatar");
+            ui.p.image(key, &picture, round, round.w / 2.0);
+            return;
+        }
         avatar(ui, shape, &picture, (a, b), hovered);
         return;
     }
@@ -2309,8 +2336,12 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     } else {
         (pal.surface_container_high, a, b)
     };
-    ui.p.rect_gradient(shape, side / 2.0, a, b);
-    ui.p.circle(cx, cy, side / 2.0 - 2.5, inner);
+    if framed {
+        ui.p.circle(cx, cy, round.w / 2.0, inner);
+    } else {
+        ui.p.rect_gradient(shape, side / 2.0, a, b);
+        ui.p.circle(cx, cy, side / 2.0 - 2.5, inner);
+    }
     // The power symbol, drawn: an open ring and a stem through its gap.
     let r = side * 0.24;
     let stroke = (side * 0.075).max(2.0);
