@@ -644,7 +644,11 @@
     "tasks": "任务管理器",
     "settings": "设置",
     "lock": "锁定",
-    "sleep": "睡眠"
+    "sleep": "睡眠",
+    "weather": "仪表板：天气",
+    "workspaces": "仪表板：工作区",
+    "media": "仪表板：媒体",
+    "notifications": "仪表板：通知"
   },
   "hotkeyCustomSuper": "轻按 Super 键",
   "superKey": "Super 键",
@@ -665,5 +669,8 @@
   "superNumbersAppsHint": "Super + 数字打开或显示栏中对应应用。Ctrl + Super + 数字切换到对应桌面。",
   "superNumbersDesktopsHint": "Super + 数字立即切换到对应桌面（若为下一个则新建）。Ctrl + Super + 数字打开或显示对应应用。",
   "shortcutsHintSuper": "点击命令并按下组合键，或点击 Super + 后轻按任意键。按退格键清除。",
-  "shortcutSuperHint": "使用自定义 Super 键作为此快捷键的前缀"
+  "shortcutSuperHint": "使用自定义 Super 键作为此快捷键的前缀",
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "已启用 Game-Safe 构建",
+  "gameSafeBannerBody": "已移除全局键盘钩子、输入注入、窗口捕获以及全屏显示器上的顶层覆盖。"
 }

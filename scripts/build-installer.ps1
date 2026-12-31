@@ -1,5 +1,9 @@
 # Builds the one-step installer: Norbanner_<version>_x64-setup.exe.
-# Usage: scripts/build-installer.ps1   (from any folder)
+# Usage: scripts/build-installer.ps1 [-GameSafe]   (from any folder)
+#
+# With -GameSafe, compiles `norbanner` and `norbanner-settings` with
+# `--features game-safe` (no WH_KEYBOARD_LL hook, SendInput, AttachThreadInput,
+# PrintWindow, or game-process OpenProcess calls).
 #
 # With TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) set,
 # it also writes the updater signature (<installer>.sig). Without them it
@@ -8,6 +12,10 @@
 #
 # Uses the MSVC toolchain when Visual Studio's build tools are installed (as
 # in CI) and the GNU one otherwise, with a MinGW from winget (WinLibs) on PATH.
+
+param(
+    [switch]$GameSafe
+)
 
 # Not 'Stop': Windows PowerShell turns cargo's progress on stderr into errors;
 # each native step checks $LASTEXITCODE instead.
@@ -34,8 +42,13 @@ try {
         $release = "$triple/release"
     }
 
+    $featureArgs = if ($GameSafe) { @('--features', 'game-safe') } else { @() }
+    if ($GameSafe) {
+        Write-Host 'Building Norbanner with --features game-safe...'
+    }
+
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
-    cargo build --release -p norbanner @targetArgs
+    cargo build --release -p norbanner @featureArgs @targetArgs
     if ($LASTEXITCODE) { throw 'cargo build norbanner failed' }
     # The animated window the installer shows (see installer/hooks.nsh).
     cargo build --release -p norbanner-splash @targetArgs
@@ -72,7 +85,7 @@ try {
 
     Push-Location (Join-Path $root 'apps/settings')
     try {
-        pnpm tauri build @targetArgs @configs
+        pnpm tauri build @featureArgs @targetArgs @configs
         if ($LASTEXITCODE) { throw 'tauri build failed' }
     } finally { Pop-Location }
 

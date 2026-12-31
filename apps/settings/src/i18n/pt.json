@@ -644,7 +644,11 @@
     "tasks": "Gerenciador de Tarefas",
     "settings": "Configurações",
     "lock": "Bloquear",
-    "sleep": "Suspender"
+    "sleep": "Suspender",
+    "weather": "Painel: Tempo",
+    "workspaces": "Painel: Espaços",
+    "media": "Painel: Mídia",
+    "notifications": "Painel: Notificações"
   },
   "hotkeyCustomSuper": "Tocar na tecla Super",
   "superKey": "Tecla Super",
@@ -665,5 +669,8 @@
   "superNumbersAppsHint": "Super + número abre ou mostra esse aplicativo da barra. Ctrl + Super + número vai para essa área de trabalho.",
   "superNumbersDesktopsHint": "Super + número vai para essa área de trabalho na hora e a cria se for a próxima. Ctrl + Super + número abre ou mostra esse aplicativo.",
   "shortcutsHintSuper": "Clique em um comando e pressione as teclas, ou clique em Super + e toque em qualquer tecla. Backspace remove.",
-  "shortcutSuperHint": "Usar sua tecla Super personalizada como prefixo deste atalho"
+  "shortcutSuperHint": "Usar sua tecla Super personalizada como prefixo deste atalho",
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "Compilação Game-Safe ativa",
+  "gameSafeBannerBody": "Hooks de teclado, injeção de entrada, captura de janelas e sobreposições em monitores em tela cheia estão removidos."
 }

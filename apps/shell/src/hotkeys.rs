@@ -34,7 +34,7 @@ use std::{
     env,
     sync::{
         OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering},
     },
     thread,
     time::Duration,
@@ -43,15 +43,16 @@ use std::{
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    System::SystemInformation::GetTickCount64,
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
             MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_A,
-            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT,
-            VK_LWIN, VK_MENU, VK_N, VK_NUMLOCK, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
-            VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE,
-            VK_VOLUME_UP,
+            VK_APPS, VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU,
+            VK_LSHIFT, VK_LWIN, VK_MENU, VK_N, VK_NUMLOCK, VK_RCONTROL, VK_RETURN, VK_RIGHT,
+            VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
+            VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -137,6 +138,13 @@ static CUSTOM_SUPER_NUMBER_DESKTOPS: AtomicBool = AtomicBool::new(false);
 static CUSTOM_SUPER_HELD: AtomicBool = AtomicBool::new(false);
 static CUSTOM_SUPER_USED: AtomicBool = AtomicBool::new(false);
 static CUSTOM_SUPER_SWALLOWED: AtomicU16 = AtomicU16::new(0);
+static CUSTOM_SUPER_HAS_COMMANDS: AtomicBool = AtomicBool::new(false);
+/// Recent modifier keydown timestamps (ms from `GetTickCount64`) so 1-packet
+/// HID remapped chords (e.g. `Alt+App` arriving <1ms apart) are recognized
+/// before `GetAsyncKeyState` updates, without ever sticking after missed ups.
+static LAST_CTRL_DOWN_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_ALT_DOWN_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_SHIFT_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 static CUSTOM_SUPER_COMMANDS: OnceLock<RwLock<Vec<SuperCommand>>> = OnceLock::new();
 
 fn super_commands() -> &'static RwLock<Vec<SuperCommand>> {
@@ -145,6 +153,33 @@ fn super_commands() -> &'static RwLock<Vec<SuperCommand>> {
 
 pub fn custom_super_held() -> bool {
     CUSTOM_SUPER_HELD.load(Ordering::Relaxed)
+}
+
+/// Checks live hardware state for the custom Super trigger key.
+pub fn custom_super_vk_down() -> bool {
+    let vk = CUSTOM_SUPER_VK.load(Ordering::Relaxed);
+    // SAFETY: Read-only asynchronous key state query.
+    vk != 0 && unsafe { GetAsyncKeyState(i32::from(vk)) } < 0
+}
+
+/// Marks the custom Super key as held when `WM_HOTKEY` arrived while an
+/// elevated foreground window was blocking `WH_KEYBOARD_LL`; once Norbanner
+/// takes foreground, the hook receives the subsequent chord key and release.
+pub fn begin_custom_super_hold() {
+    CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
+    CUSTOM_SUPER_HELD.store(true, Ordering::Relaxed);
+}
+
+/// Marks the currently held custom Super press as consumed so its release
+/// will not emit a second `CustomSuperTap`.
+pub fn mark_custom_super_used() {
+    CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
+}
+
+/// Whether any hold-chords (`super+<key>` commands or `super+1..9`) are active.
+pub fn custom_super_has_chords() -> bool {
+    CUSTOM_SUPER_NUMBERS.load(Ordering::Relaxed)
+        || CUSTOM_SUPER_HAS_COMMANDS.load(Ordering::Relaxed)
 }
 
 pub fn super_numbers_enabled() -> bool {
@@ -204,9 +239,6 @@ fn super_mods_match(
 pub const HOTKEY_LAUNCHER: i32 = 1;
 pub const HOTKEY_SESSION: i32 = 2;
 pub const HOTKEY_SUPER: i32 = 3;
-const HOTKEY_SUPER_CTRL: i32 = 4;
-const HOTKEY_SUPER_SHIFT: i32 = 5;
-const HOTKEY_SUPER_CTRL_SHIFT: i32 = 6;
 /// Shortcuts of launcher commands have ids from here on, in the order they
 /// were given to [`Hooks::configure`].
 pub const HOTKEY_COMMANDS: i32 = 100;
@@ -372,6 +404,9 @@ fn key_trace_enabled() -> bool {
 
 fn is_trace_key(vk: u16) -> bool {
     matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0x10..=0x12 | 0xA0..=0xA5)
+        || (CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed)
+            && vk != 0
+            && vk == CUSTOM_SUPER_VK.load(Ordering::Relaxed))
 }
 
 /// Captures the foreground window and its monitor work area. Called only
@@ -595,9 +630,45 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
         // on down (granting foreground rights and swallowing it from games),
         // while this hook tracks hold chords (`super+<key>`, `super+1..9`)
         // and emits tap on release.
-        if !injected && CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed) {
+        if CUSTOM_SUPER_ENABLED.load(Ordering::Relaxed) {
+            // SAFETY: Monotonic millisecond clock query.
+            let now_ms = unsafe { GetTickCount64() };
+            if down {
+                match vk {
+                    VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
+                        LAST_CTRL_DOWN_MS.store(now_ms, Ordering::Relaxed);
+                    }
+                    VK_MENU | VK_LMENU | VK_RMENU => {
+                        LAST_ALT_DOWN_MS.store(now_ms, Ordering::Relaxed);
+                    }
+                    VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {
+                        LAST_SHIFT_DOWN_MS.store(now_ms, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            } else if up {
+                match vk {
+                    VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
+                        LAST_CTRL_DOWN_MS.store(0, Ordering::Relaxed);
+                    }
+                    VK_MENU | VK_LMENU | VK_RMENU => {
+                        LAST_ALT_DOWN_MS.store(0, Ordering::Relaxed);
+                    }
+                    VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {
+                        LAST_SHIFT_DOWN_MS.store(0, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+            let recent = |stamp: &AtomicU64| {
+                let at = stamp.load(Ordering::Relaxed);
+                at != 0 && now_ms.saturating_sub(at) <= 30
+            };
             let super_vk = CUSTOM_SUPER_VK.load(Ordering::Relaxed);
             let super_mods = CUSTOM_SUPER_MODS.load(Ordering::Relaxed);
+            let mod_ctrl = held(VK_CONTROL) || recent(&LAST_CTRL_DOWN_MS);
+            let mod_alt = held(VK_MENU) || recent(&LAST_ALT_DOWN_MS);
+            let mod_shift = held(VK_SHIFT) || recent(&LAST_SHIFT_DOWN_MS);
             if CUSTOM_SUPER_HELD.load(Ordering::Relaxed)
                 && down
                 && vk.0 != super_vk
@@ -613,9 +684,9 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 return (LRESULT(1), true);
             }
             if down && vk.0 == super_vk {
-                let mods_down = (super_mods & 1 == 0 || held(VK_CONTROL))
-                    && (super_mods & 2 == 0 || held(VK_MENU))
-                    && (super_mods & 4 == 0 || held(VK_SHIFT))
+                let mods_down = (super_mods & 1 == 0 || mod_ctrl)
+                    && (super_mods & 2 == 0 || mod_alt)
+                    && (super_mods & 4 == 0 || mod_shift)
                     && !win_down;
                 if mods_down {
                     if !CUSTOM_SUPER_HELD.swap(true, Ordering::Relaxed) {
@@ -634,19 +705,21 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 && vk.0 == super_vk
                 && CUSTOM_SUPER_HELD.swap(false, Ordering::Relaxed)
             {
-                events::push(Event::CustomSuperKey(false));
                 if !CUSTOM_SUPER_USED.swap(false, Ordering::Relaxed)
                     && !NUMBERS_SHOWN.load(Ordering::Relaxed)
                 {
                     events::push(Event::CustomSuperTap);
                 }
+                events::push(Event::CustomSuperKey(false));
+                // Swallow the release so keys like VK_APPS never trigger
+                // context menus (WM_CONTEXTMENU fires on WM_KEYUP) in apps
+                // like Explorer. HOTKEY_SUPER is registered without
+                // MOD_NOREPEAT so swallowing UP never blocks future presses.
                 return (LRESULT(1), true);
             } else if CUSTOM_SUPER_HELD.load(Ordering::Relaxed) && down && !is_modifier_vk(vk) {
                 if CUSTOM_SUPER_SWALLOWED.load(Ordering::Relaxed) == vk.0 {
                     return (LRESULT(1), true);
                 }
-                let (h_ctrl, h_alt, h_shift) =
-                    (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT));
                 let matched_cmd = super_commands()
                     .read()
                     .ok()
@@ -655,8 +728,8 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                             .find(|c| {
                                 c.vk == vk.0
                                     && super_mods_match(
-                                        super_mods, c.ctrl, c.alt, c.shift, h_ctrl, h_alt,
-                                        h_shift,
+                                        super_mods, c.ctrl, c.alt, c.shift, mod_ctrl, mod_alt,
+                                        mod_shift,
                                     )
                             })
                             .map(|c| c.place)
@@ -670,10 +743,10 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 if (0x31..=0x39).contains(&vk.0)
                     && CUSTOM_SUPER_NUMBERS.load(Ordering::Relaxed)
                 {
-                    let extra_alt = (super_mods & 2 == 0) && h_alt;
+                    let extra_alt = (super_mods & 2 == 0) && mod_alt;
                     if !extra_alt {
-                        let ctrl = (super_mods & 1 == 0) && h_ctrl;
-                        let shift = (super_mods & 4 == 0) && h_shift;
+                        let ctrl = (super_mods & 1 == 0) && mod_ctrl;
+                        let shift = (super_mods & 4 == 0) && mod_shift;
                         CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
                         CUSTOM_SUPER_SWALLOWED.store(vk.0, Ordering::Relaxed);
                         let number = usize::from(vk.0 - 0x30);
@@ -692,7 +765,6 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                         return (LRESULT(1), true);
                     }
                 }
-                CUSTOM_SUPER_USED.store(true, Ordering::Relaxed);
             }
         }
         // The hidden taskbar and overlay must never consume a modified
@@ -869,6 +941,7 @@ fn parse_key_name(part: &str) -> Option<u32> {
         "insert" | "ins" => Some(0x2D),
         "escape" | "esc" => Some(0x1B),
         "tab" => Some(0x09),
+        "apps" | "menu" => Some(VK_APPS.0 as u32),
         "left" => Some(VK_LEFT.0 as u32),
         "right" => Some(VK_RIGHT.0 as u32),
         "up" => Some(VK_UP.0 as u32),
@@ -991,6 +1064,10 @@ impl Hooks {
         CUSTOM_SUPER_HELD.store(false, Ordering::Relaxed);
         CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
         CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
+        CUSTOM_SUPER_HAS_COMMANDS.store(false, Ordering::Relaxed);
+        LAST_CTRL_DOWN_MS.store(0, Ordering::Relaxed);
+        LAST_ALT_DOWN_MS.store(0, Ordering::Relaxed);
+        LAST_SHIFT_DOWN_MS.store(0, Ordering::Relaxed);
         let mut super_cmds = Vec::new();
         let mut taken = Vec::new();
 
@@ -1001,8 +1078,13 @@ impl Hooks {
                 Some((modifiers, key))
                     if types_nothing(modifiers, key) && !is_windows_navigation(modifiers, key) =>
                 {
+                    // Register without MOD_NOREPEAT because the hook swallows
+                    // the key-up (preventing VK_APPS context menus in Explorer);
+                    // the hook already swallows desktop key-repeats.
+                    let super_reg_mods = HOT_KEY_MODIFIERS(modifiers.0 & !MOD_NOREPEAT.0);
                     // SAFETY: Registers the custom Super chord for this window.
-                    let ok = unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_SUPER, modifiers, key) };
+                    let ok =
+                        unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_SUPER, super_reg_mods, key) };
                     match ok {
                         Ok(()) => {
                             self.registered.push(HOTKEY_SUPER);
@@ -1014,26 +1096,6 @@ impl Hooks {
                             CUSTOM_SUPER_NUMBER_DESKTOPS
                                 .store(custom_super.number_desktops, Ordering::Relaxed);
                             CUSTOM_SUPER_ENABLED.store(true, Ordering::Relaxed);
-                            // Best-effort registrations for Ctrl/Shift + Super so
-                            // holding Ctrl or Shift before Super still swallows
-                            // the trigger key and grants foreground rights.
-                            let variants = [
-                                (HOTKEY_SUPER_CTRL, MOD_CONTROL),
-                                (HOTKEY_SUPER_SHIFT, MOD_SHIFT),
-                                (HOTKEY_SUPER_CTRL_SHIFT, MOD_CONTROL | MOD_SHIFT),
-                            ];
-                            for (vid, extra) in variants {
-                                if modifiers.0 & extra.0 == 0 {
-                                    // SAFETY: Registers a modifier variant for this window.
-                                    if unsafe {
-                                        RegisterHotKey(Some(self.hwnd), vid, modifiers | extra, key)
-                                    }
-                                    .is_ok()
-                                    {
-                                        self.registered.push(vid);
-                                    }
-                                }
-                            }
                         }
                         Err(_) => {
                             norbanner_shell::log::line(&format!(
@@ -1110,6 +1172,7 @@ impl Hooks {
                 }
             }
         }
+        CUSTOM_SUPER_HAS_COMMANDS.store(!super_cmds.is_empty(), Ordering::Relaxed);
         if let Ok(mut guard) = super_commands().write() {
             *guard = super_cmds;
         }
@@ -1117,10 +1180,12 @@ impl Hooks {
     }
 }
 
-/// Whether a chord writes nothing in a text: with Ctrl, Alt or Windows, or a
-/// function key.
+/// Whether a chord writes nothing in a text: with Ctrl, Alt or Windows, a
+/// function key, or the Menu/Apps key.
 fn types_nothing(modifiers: HOT_KEY_MODIFIERS, key: u32) -> bool {
-    modifiers.0 & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0) != 0 || (0x70..=0x87).contains(&key)
+    modifiers.0 & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0) != 0
+        || (0x70..=0x87).contains(&key)
+        || key == u32::from(VK_APPS.0)
 }
 
 impl Drop for Hooks {
@@ -1182,6 +1247,7 @@ mod tests {
     fn a_shortcut_never_takes_a_key_from_typing() {
         let ok = |spec| parse(spec).is_some_and(|(m, k)| types_nothing(m, k));
         assert!(ok("ctrl+shift+w") && ok("alt+k") && ok("f8") && ok("win+f5"));
+        assert!(ok("apps") && ok("menu") && ok("alt+apps"));
         assert!(!ok("w") && !ok("shift+a") && !ok("space"));
     }
 

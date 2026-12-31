@@ -65,6 +65,10 @@ pub(crate) fn hide_if_toast(hwnd: HWND) -> bool {
         if pid == 0 {
             return false;
         }
+        #[cfg(feature = "game-safe")]
+        if norbanner_shell::tracker::is_fullscreen_pid(pid) {
+            return false;
+        }
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return false;
         };

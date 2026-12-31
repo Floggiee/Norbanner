@@ -644,7 +644,11 @@
     "tasks": "Gestionnaire des tâches",
     "settings": "Réglages",
     "lock": "Verrouiller",
-    "sleep": "Veille"
+    "sleep": "Veille",
+    "weather": "Tableau de bord : Météo",
+    "workspaces": "Tableau de bord : Espaces",
+    "media": "Tableau de bord : Médias",
+    "notifications": "Tableau de bord : Notifications"
   },
   "hotkeyCustomSuper": "Appuyer sur la touche Super",
   "superKey": "Touche Super",
@@ -665,5 +669,8 @@
   "superNumbersAppsHint": "Super + chiffre ouvre ou affiche cette application de la barre. Ctrl + Super + chiffre va sur ce bureau.",
   "superNumbersDesktopsHint": "Super + chiffre va immédiatement sur ce bureau et le crée s’il suit. Ctrl + Super + chiffre ouvre ou affiche cette application.",
   "shortcutsHintSuper": "Cliquez sur une commande et appuyez sur les touches, ou cliquez sur Super + puis sur une touche. Retour arrière supprime.",
-  "shortcutSuperHint": "Utiliser votre touche Super personnalisée comme préfixe"
+  "shortcutSuperHint": "Utiliser votre touche Super personnalisée comme préfixe",
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "Version Game-Safe active",
+  "gameSafeBannerBody": "Les hooks clavier, l’injection d’entrée, la capture de fenêtres et les superpositions sur les écrans plein écran sont exclus."
 }

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, isGameSafe, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
   BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type ScreenCorner, type UpdateInfo,
 } from "./config";
@@ -279,8 +279,7 @@ const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
 const SUPER_CHORDS = [
   "alt+space",
   "alt+shift+space",
-  "f13",
-  "f24",
+  "alt+apps",
   "alt+f13",
   "alt+f24",
   "alt+shift+f13",
@@ -305,6 +304,7 @@ export function App() {
   const [installFailed, setInstallFailed] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
+  const [gameSafe, setGameSafe] = useState(false);
   /** How many setups came from a file: the gallery looks again after each. */
   const [setups, setSetups] = useState(0);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
@@ -331,6 +331,7 @@ export function App() {
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
+    isGameSafe().then(setGameSafe).catch(() => {});
     claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
   }, []);
 
@@ -1994,7 +1995,10 @@ export function App() {
           <div>
             <h2 className="about-title">Norbanner</h2>
             <p className="about-body">{t.aboutBody}</p>
-            <p className="about-version">{t.version} {version}</p>
+            <p className="about-version">
+              {t.version} {version}
+              {gameSafe ? <>{" "}<span className="game-safe-pill">{t.gameSafeBadge}</span></> : null}
+            </p>
           </div>
         </div>
         <Row label={t.repository}>
@@ -2025,6 +2029,7 @@ export function App() {
         <div className="nav-foot" data-tauri-drag-region>
           <span className="nav-foot-dot" />
           <span>Norbanner{version ? ` v${version}` : ""}</span>
+          {gameSafe ? <span className="game-safe-pill">{t.gameSafeBadge}</span> : null}
         </div>
       </nav>
       <main className="content">
@@ -2117,6 +2122,20 @@ export function App() {
             </button>
           </span>
         </header>
+        {gameSafe ? (
+          <section className="game-safe-banner" role="status">
+            <span className="game-safe-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />
+                <path d="m9.5 12 1.8 1.8 3.5-3.6" />
+              </svg>
+            </span>
+            <div className="game-safe-text">
+              <p className="game-safe-title">{t.gameSafeBannerTitle}</p>
+              <p className="game-safe-detail">{t.gameSafeBannerBody}</p>
+            </div>
+          </section>
+        ) : null}
         {update && !updateHidden ? (
           <UpdateBanner t={t} info={update} progress={progress} installing={installing} failed={installFailed}
             onInstall={() => {

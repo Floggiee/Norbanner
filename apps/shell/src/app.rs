@@ -42,7 +42,6 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::CF_UNICODETEXT,
-            Threading::{AttachThreadInput, GetCurrentThreadId},
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
@@ -163,8 +162,6 @@ const TIMER_BAR: usize = 70;
 const BAR_LEFT: Duration = Duration::from_millis(350);
 /// The visualizer's eye is about to blink.
 pub(crate) const TIMER_BLINK: usize = 45;
-/// Grace window waiting for a second tap of the custom Super key.
-const TIMER_SUPER_TAP: usize = 46;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -507,6 +504,11 @@ fn belongs_to_an_app(point: POINT) -> bool {
 }
 
 /// Moves the pointer to `point` (screen pixels) and clicks there.
+#[cfg(feature = "game-safe")]
+fn click_at(_point: POINT) {}
+
+/// Moves the pointer to `point` (screen pixels) and clicks there.
+#[cfg(not(feature = "game-safe"))]
 fn click_at(point: POINT) {
     use windows::Win32::UI::{
         Input::KeyboardAndMouse::{
@@ -590,9 +592,24 @@ fn monitors() -> Vec<displays::Monitor> {
     displays::list()
 }
 
+/// Gives `hwnd` the keyboard without `AttachThreadInput` or `SendInput`
+/// (in `game-safe` builds, `WM_HOTKEY` grants foreground natively).
+#[cfg(feature = "game-safe")]
+pub(crate) fn take_focus(hwnd: HWND) {
+    // SAFETY: Standard foreground/focus request on our own window.
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() == hwnd {
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+}
+
 /// Gives `hwnd` the keyboard even though another app is in front: Windows
 /// only lets the foreground thread do that, so borrow its input state.
+#[cfg(not(feature = "game-safe"))]
 pub(crate) fn take_focus(hwnd: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     // SAFETY: Thread attachment is undone before returning.
     unsafe {
         let front = GetForegroundWindow();
@@ -1463,8 +1480,14 @@ pub struct App {
     last_app: isize,
     /// When the launcher took the place of Start (see `START_GRACE`).
     start_replaced: Option<Instant>,
-    /// A single custom Super tap is waiting for a possible second tap.
-    super_tap_pending: bool,
+    /// When the custom Super key was last tapped, for double-tap detection.
+    super_tap_at: Option<Instant>,
+    /// Last unhandled-hook `WM_HOTKEY(HOTKEY_SUPER)` timestamp to filter OS key-repeat.
+    super_hotkey_at: Option<Instant>,
+    /// Screen index holding invisible foreground ownership while the custom
+    /// Super key is held, so tap-on-release and chords keep `WM_HOTKEY`'s
+    /// foreground grant without flashing any panel.
+    super_armed: Option<usize>,
     /// The keyboard language just asked for, and the window it was asked of.
     language_asked: Option<(norbanner_shell::keyboard::Context, isize)>,
     /// When each app and window was first seen, so the bar keeps them in
@@ -1694,7 +1717,9 @@ impl App {
             start_checks: 0,
             last_app: 0,
             start_replaced: None,
-            super_tap_pending: false,
+            super_tap_at: None,
+            super_hotkey_at: None,
+            super_armed: None,
             language_asked: None,
             first_seen: std::collections::HashMap::new(),
             window_seen: std::collections::HashMap::new(),
@@ -2844,10 +2869,17 @@ impl App {
     }
 
     fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
+        let mut any = false;
         for screen in &mut self.screens {
             let fullscreen = tracker::window_is_fullscreen(foreground, screen.rect);
+            any |= fullscreen;
             screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
         }
+        tracker::set_fullscreen_pid(if any {
+            tracker::window_pid(foreground)
+        } else {
+            0
+        });
     }
 
     /// Which screens have a maximized window: the frame covers its square
@@ -4638,13 +4670,15 @@ impl App {
             self.session.focused = None;
         }
         screen.set_activatable(true);
+        screen.reveal();
         screen.dirty = true;
         let hwnd = screen.hwnd;
         let id = screen.id();
         let front = tracker::foreground_window();
-        if !self.screens.iter().any(|s| s.id() == front) {
+        if !self.screens.iter().any(|s| s.id() == front) && front != self.control.0 as isize {
             self.previous_front = front;
         }
+        self.super_armed = None;
         self.keyboard = Some(id);
         if launcher {
             self.request_visible_icons();
@@ -4828,9 +4862,10 @@ impl App {
         screen.set_activatable(true);
         let (hwnd, id) = (screen.hwnd, screen.id());
         let front = tracker::foreground_window();
-        if !self.screens.iter().any(|s| s.id() == front) {
+        if !self.screens.iter().any(|s| s.id() == front) && front != self.control.0 as isize {
             self.previous_front = front;
         }
+        self.super_armed = None;
         self.keyboard = Some(id);
         take_focus(hwnd);
         match panel {
@@ -5273,6 +5308,19 @@ impl App {
         true
     }
 
+    /// Screen where a user-invoked panel (launcher, dashboard, session) should
+    /// open. Under `--features game-safe`, redirects away from any fullscreen
+    /// game monitor to a non-fullscreen monitor so the game stays uncovered
+    /// while cleanly releasing cursor lock.
+    pub(super) fn panel_screen(&self) -> Option<usize> {
+        let preferred = self.pointer_screen()?;
+        #[cfg(feature = "game-safe")]
+        if self.screens[preferred].is_fullscreen {
+            return self.screens.iter().position(|s| !s.is_fullscreen);
+        }
+        Some(preferred)
+    }
+
     fn toggle_launcher(&mut self) {
         if !self.config.launcher.enabled {
             return;
@@ -5281,8 +5329,19 @@ impl App {
         if open {
             self.close_keyboard_drawers();
             self.return_focus();
-        } else if let Some(i) = self.pointer_screen() {
+        } else if let Some(i) = self.panel_screen() {
             self.open_keyboard_drawer(i, true);
+        } else {
+            // All monitors are fullscreen under `game-safe`: focus the desktop
+            // cleanly via WM_HOTKEY so the game releases cursor lock without
+            // revealing any overlay over it.
+            #[cfg(feature = "game-safe")]
+            unsafe {
+                let shell = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+                if !shell.is_invalid() {
+                    let _ = SetForegroundWindow(shell);
+                }
+            }
         }
     }
 
@@ -5293,20 +5352,57 @@ impl App {
                 || l.hotkey.trim().eq_ignore_ascii_case(l.super_key.trim()))
     }
 
-    fn handle_custom_super_tap(&mut self) {
-        let action = self.config.launcher.super_double_tap.as_str();
-        if action == "none" {
-            if self.custom_super_opens_launcher() {
-                self.toggle_launcher();
-            }
-            return;
+    /// Claims foreground ownership invisibly inside `WM_HOTKEY` while the
+    /// custom Super key is held, so a tap on release or a `Super + <key>`
+    /// chord can open over any window without flashing the launcher first.
+    /// Returns `true` if our shell window now owns foreground.
+    fn arm_custom_super(&mut self) -> bool {
+        if self.keyboard.is_some() {
+            return true;
         }
-        if self.super_tap_pending {
-            self.super_tap_pending = false;
-            // SAFETY: Stops the pending single-tap timer on our own window.
-            unsafe {
-                let _ = KillTimer(Some(self.control), TIMER_SUPER_TAP);
+        let Some(i) = self.pointer_screen() else {
+            return false;
+        };
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) && front != self.control.0 as isize {
+            self.previous_front = front;
+        }
+        let screen = &mut self.screens[i];
+        screen.set_activatable(true);
+        screen.reveal();
+        let hwnd = screen.hwnd;
+        self.super_armed = Some(i);
+        take_focus(hwnd);
+        tracker::foreground_window() == hwnd.0 as isize
+    }
+
+    fn disarm_custom_super(&mut self, restore_focus: bool) {
+        let Some(i) = self.super_armed.take() else {
+            return;
+        };
+        if self.keyboard.is_none()
+            && let Some(screen) = self.screens.get_mut(i)
+        {
+            screen.set_activatable(false);
+            if restore_focus && !screen.dashboard.wanted {
+                self.return_focus();
             }
+        }
+    }
+
+    fn handle_custom_super_tap(&mut self) {
+        self.super_armed = None;
+        let now = Instant::now();
+        let action = self.config.launcher.super_double_tap.as_str();
+        let grace = Duration::from_millis(u64::from(
+            self.config.launcher.super_double_tap_ms.clamp(100, 600),
+        ));
+        let double = action != "none"
+            && self
+                .super_tap_at
+                .is_some_and(|prev| now.duration_since(prev) <= grace);
+        if double {
+            self.super_tap_at = None;
             match action {
                 "commands" => {
                     let prefix = self.config.launcher.action_prefix.clone();
@@ -5321,13 +5417,11 @@ impl App {
                 "dashboard" => self.toggle_dashboard(),
                 _ => {}
             }
-        } else {
-            self.super_tap_pending = true;
-            let grace = self.config.launcher.super_double_tap_ms.clamp(100, 600);
-            // SAFETY: One-shot timer on our own window.
-            unsafe {
-                SetTimer(Some(self.control), TIMER_SUPER_TAP, grace, None);
-            }
+            return;
+        }
+        self.super_tap_at = (action != "none").then_some(now);
+        if self.custom_super_opens_launcher() {
+            self.toggle_launcher();
         }
     }
 
@@ -5395,7 +5489,7 @@ impl App {
             for screen in &mut self.screens {
                 screen.session_dismissed = true;
             }
-        } else if let Some(i) = self.pointer_screen() {
+        } else if let Some(i) = self.panel_screen() {
             self.open_keyboard_drawer(i, false);
             self.refresh_wifi_if_stale(Duration::from_secs(30));
         }
@@ -5405,7 +5499,7 @@ impl App {
         if !self.config.dashboard.enabled {
             return;
         }
-        let Some(i) = self.pointer_screen() else {
+        let Some(i) = self.panel_screen() else {
             return;
         };
         let now = Instant::now();
@@ -5420,6 +5514,9 @@ impl App {
         }
         screen.dashboard.set(open, scale, now);
         screen.dashboard_pinned = open;
+        if open {
+            screen.reveal();
+        }
         screen.dirty = true;
         if open {
             match screen.dash_state.page {
@@ -5452,25 +5549,27 @@ impl App {
         }
     }
 
-    /// The bar's weather item: the dashboard opens (and stays, as after a
-    /// click) on its weather page; a second click closes it again.
-    fn open_weather(&mut self) {
+    /// Opens the dashboard directly on `page` (and pins it); pressing the same
+    /// tab's shortcut again while it is already showing closes the dashboard.
+    fn open_dashboard_page(&mut self, page: crate::modules::dashboard::Page) {
+        use crate::modules::dashboard::Page;
         if !self.config.dashboard.enabled {
             return;
         }
-        let Some(i) = self.pointer_screen() else {
+        if page == Page::Notifications && !self.config.notifications.enabled {
+            return;
+        }
+        let Some(i) = self.panel_screen() else {
             return;
         };
         let now = Instant::now();
         let scale = self.config.appearance.anim();
-        if self.screens[i].dashboard.wanted
-            && self.screens[i].dash_state.page == crate::modules::dashboard::Page::Weather
-        {
+        if self.screens[i].dashboard.wanted && self.screens[i].dash_state.page == page {
             self.toggle_dashboard();
             return;
         }
         // Never both: the dashboard asks the launcher to make way (which
-        // also puts the weather page away, so this comes first).
+        // also resets the page, so this comes first).
         let notification_open = self.screens[i].notifications.wanted;
         if notification_open {
             self.return_focus();
@@ -5479,15 +5578,31 @@ impl App {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
-        screen
-            .dash_state
-            .select(crate::modules::dashboard::Page::Weather, scale, now);
+        screen.dash_state.select(page, scale, now);
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
+        screen.reveal();
         screen.dirty = true;
-        if self.weather_stale() {
-            self.weather_work();
+        match page {
+            Page::Dashboard => {
+                self.state.usage = self.sampler.sample();
+                self.keep_spectrum();
+            }
+            Page::Weather => {
+                if self.weather_stale() {
+                    self.weather_work();
+                }
+            }
+            Page::Media => self.keep_spectrum(),
+            Page::Notifications => self.state.view_notifications(),
+            Page::Workspaces => {}
         }
+    }
+
+    /// The bar's weather item: the dashboard opens (and stays, as after a
+    /// click) on its weather page; a second click closes it again.
+    fn open_weather(&mut self) {
+        self.open_dashboard_page(crate::modules::dashboard::Page::Weather);
     }
 
     /// Whether the weather should be looked up again: never looked up, or
@@ -5833,6 +5948,7 @@ impl App {
                     self.weather_work();
                 }
             }
+            Action::OpenDashboardPage(page) => self.open_dashboard_page(page),
             Action::OpenWeather => self.open_weather(),
             Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
@@ -7776,21 +7892,45 @@ impl App {
                     && !hotkeys::super_number_desktops();
                 self.show_app_numbers(win || custom);
             }
-            Event::Timer(TIMER_SUPER_TAP) => {
-                // SAFETY: One-shot: stop it.
-                unsafe {
-                    let _ = KillTimer(Some(self.control), TIMER_SUPER_TAP);
-                }
-                if std::mem::take(&mut self.super_tap_pending)
-                    && self.custom_super_opens_launcher()
-                {
-                    self.toggle_launcher();
-                }
-            }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
+            Event::Hotkey(hotkeys::HOTKEY_SUPER) => {
+                if !hotkeys::custom_super_held() {
+                    // HOTKEY_SUPER is registered without MOD_NOREPEAT; filter
+                    // ~30ms OS auto-repeats if the key is held over an elevated app.
+                    let now = Instant::now();
+                    let repeat = self
+                        .super_hotkey_at
+                        .is_some_and(|at| now.duration_since(at) < Duration::from_millis(60));
+                    self.super_hotkey_at = Some(now);
+                    if repeat {
+                        return;
+                    }
+                    if hotkeys::custom_super_has_chords() && self.arm_custom_super() {
+                        // Now that our own window is foreground, Windows
+                        // unblocks WH_KEYBOARD_LL even after an elevated game.
+                        // If the key is still down, wait for a chord or release;
+                        // if already released (very fast tap), fire immediately.
+                        if hotkeys::custom_super_vk_down() {
+                            hotkeys::begin_custom_super_hold();
+                        } else {
+                            self.handle_custom_super_tap();
+                        }
+                    } else {
+                        self.handle_custom_super_tap();
+                    }
+                } else if !hotkeys::custom_super_has_chords() {
+                    hotkeys::mark_custom_super_used();
+                    self.handle_custom_super_tap();
+                } else {
+                    self.arm_custom_super();
+                }
+            }
             Event::CustomSuperTap => self.handle_custom_super_tap(),
-            Event::CustomSuperCommand(place) => self.run_shortcut(place),
+            Event::CustomSuperCommand(place) => {
+                self.run_shortcut(place);
+                self.disarm_custom_super(true);
+            }
             Event::CustomSuperKey(down) => {
                 // SAFETY: One-shot timer on our own window.
                 unsafe {
@@ -7802,6 +7942,7 @@ impl App {
                 }
                 if !down {
                     self.show_app_numbers(false);
+                    self.disarm_custom_super(true);
                 }
             }
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
@@ -7809,12 +7950,19 @@ impl App {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
             Event::Hop(index) => {
+                self.disarm_custom_super(false);
                 self.request_desktop(index, true, Vec::new(), None);
             }
-            Event::Workspace(index) => self.perform(Action::GoToDesktop(index)),
+            Event::Workspace(index) => {
+                self.disarm_custom_super(false);
+                self.perform(Action::GoToDesktop(index));
+            }
             Event::WorkspaceStep(step) => self.perform(Action::StepDesktop(step)),
             Event::Notifications => self.perform(Action::ToggleNotifications),
-            Event::AppKey { index, new } => self.app_key(index, new),
+            Event::AppKey { index, new } => {
+                self.disarm_custom_super(false);
+                self.app_key(index, new);
+            }
             Event::WinKey(down) => {
                 // SAFETY: One-shot timer on our own window.
                 unsafe {

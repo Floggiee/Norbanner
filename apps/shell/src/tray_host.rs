@@ -160,6 +160,10 @@ fn guid_of(data: &IconData) -> Option<GUID> {
 }
 
 fn program_of(pid: u32) -> String {
+    #[cfg(feature = "game-safe")]
+    if norbanner_shell::tracker::is_fullscreen_pid(pid) {
+        return String::new();
+    }
     // SAFETY: Queries another process's image name with a limited handle,
     // closed before returning; the buffer has the size passed.
     unsafe {

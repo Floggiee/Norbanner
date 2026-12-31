@@ -926,7 +926,49 @@ fn catalogue(config: &Config) -> Vec<Item> {
         word("cmd_dashboard"),
         word("cmd_dashboard_desc"),
         icons::GRAPHIC_EQ,
-        Kind::Run(Action::ToggleDashboard),
+        Kind::Run(Action::OpenDashboardPage(
+            crate::modules::dashboard::Page::Dashboard,
+        )),
+    );
+    add(
+        TOOLS,
+        "weather",
+        word("tab_weather"),
+        word("cmd_dashboard_desc"),
+        icons::LIGHT_MODE,
+        Kind::Run(Action::OpenDashboardPage(
+            crate::modules::dashboard::Page::Weather,
+        )),
+    );
+    add(
+        TOOLS,
+        "workspaces",
+        word("tab_workspaces"),
+        word("cmd_dashboard_desc"),
+        icons::WORK,
+        Kind::Run(Action::OpenDashboardPage(
+            crate::modules::dashboard::Page::Workspaces,
+        )),
+    );
+    add(
+        TOOLS,
+        "media",
+        word("tab_media"),
+        word("cmd_dashboard_desc"),
+        icons::MUSIC_NOTE,
+        Kind::Run(Action::OpenDashboardPage(
+            crate::modules::dashboard::Page::Media,
+        )),
+    );
+    add(
+        TOOLS,
+        "notifications",
+        word("notification_center"),
+        word("cmd_dashboard_desc"),
+        icons::NOTIFICATIONS,
+        Kind::Run(Action::OpenDashboardPage(
+            crate::modules::dashboard::Page::Notifications,
+        )),
     );
     add(
         TOOLS,

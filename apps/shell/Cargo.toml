@@ -5,6 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+# Compiles out WH_KEYBOARD_LL, SendInput, AttachThreadInput, PrintWindow,
+# and keeps fullscreen game monitors strictly hidden (SW_HIDE).
+game-safe = ["norbanner-shell/game-safe"]
+
 [lints]
 workspace = true
 

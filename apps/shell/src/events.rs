@@ -9,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg_attr(
+    feature = "game-safe",
+    expect(dead_code, reason = "hook-driven variants are omitted in game-safe builds")
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     MouseMove {

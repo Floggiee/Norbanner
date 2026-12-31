@@ -644,7 +644,11 @@
     "tasks": "टास्क मैनेजर",
     "settings": "सेटिंग्स",
     "lock": "लॉक करें",
-    "sleep": "स्लीप"
+    "sleep": "स्लीप",
+    "weather": "डैशबोर्ड: मौसम",
+    "workspaces": "डैशबोर्ड: कार्यस्थान",
+    "media": "डैशबोर्ड: मीडिया",
+    "notifications": "डैशबोर्ड: सूचनाएँ"
   },
   "hotkeyCustomSuper": "Super कुंजी टैप करें",
   "superKey": "Super कुंजी",
@@ -665,5 +669,8 @@
   "superNumbersAppsHint": "Super + नंबर बार का वह ऐप खोलता या दिखाता है। Ctrl + Super + नंबर उस डेस्कटॉप पर जाता है।",
   "superNumbersDesktopsHint": "Super + नंबर तुरंत उस डेस्कटॉप पर जाता है और अगला होने पर उसे जोड़ता है। Ctrl + Super + नंबर वह ऐप खोलता है।",
   "shortcutsHintSuper": "कमांड पर क्लिक करें और कुंजियाँ दबाएँ, या Super + क्लिक करके कोई भी कुंजी दबाएँ। Backspace इसे हटाता है।",
-  "shortcutSuperHint": "इस शॉर्टकट के उपसर्ग के रूप में अपनी कस्टम Super कुंजी उपयोग करें"
+  "shortcutSuperHint": "इस शॉर्टकट के उपसर्ग के रूप में अपनी कस्टम Super कुंजी उपयोग करें",
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "Game-Safe बिल्ड सक्रिय है",
+  "gameSafeBannerBody": "कीबोर्ड हुक, इनपुट इंजेक्शन, विंडो कैप्चर और फुलस्क्रीन मॉनिटर पर ओवरले हटा दिए गए हैं।"
 }

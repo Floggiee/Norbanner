@@ -7,9 +7,19 @@
 //!
 //! Icons are decoded with WIC: call [`running`] on a thread with COM.
 
+#[cfg(not(feature = "game-safe"))]
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::Foundation::WAIT_OBJECT_0;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::System::{
+    ProcessStatus::K32EnumProcesses,
+    Threading::{PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject},
+};
+#[cfg(any(not(feature = "game-safe"), test))]
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, IsWindowVisible};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_SUCCESS},
@@ -18,27 +28,63 @@ use windows::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
                 TH32CS_SNAPPROCESS,
             },
-            ProcessStatus::K32EnumProcesses,
             Registry::{
                 HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegCloseKey,
                 RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
             },
             Threading::{
                 OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-                TerminateProcess, WaitForSingleObject,
+                QueryFullProcessImageNameW,
             },
         },
         UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
-            PostMessageW, WM_CLOSE,
+            EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
         },
     },
     core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
 /// How long an app gets to close itself before it is ended.
+#[cfg(not(feature = "game-safe"))]
 const GRACE: Duration = Duration::from_secs(2);
+
+/// Closes the program at `path` politely (`WM_CLOSE` only) under
+/// `--features game-safe`, without `PROCESS_TERMINATE` or scanning all PIDs.
+#[cfg(feature = "game-safe")]
+pub fn quit(path: &str) -> bool {
+    let target = leaf(path);
+    if target.is_empty() {
+        return false;
+    }
+    let mut leaves = std::collections::HashSet::with_capacity(1);
+    leaves.insert(target);
+    let pids: Vec<u32> = running_programs_matching(&leaves)
+        .into_iter()
+        .filter(|(_, running)| running.eq_ignore_ascii_case(path))
+        .map(|(pid, _)| pid)
+        .collect();
+    if pids.is_empty() {
+        return true;
+    }
+    unsafe extern "system" fn ask(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the address of `pids` for this enumeration.
+        let pids = unsafe { &*(data.0 as *const Vec<u32>) };
+        let mut pid = 0u32;
+        // SAFETY: Plain window queries; the message is posted by value.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+            if pids.contains(&pid) {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        BOOL(1)
+    }
+    // SAFETY: `pids` outlives the synchronous enumeration.
+    unsafe {
+        let _ = EnumWindows(Some(ask), LPARAM(&raw const pids as isize));
+    }
+    true
+}
 
 /// Closes the program at `path` for good: asks each of its windows (hidden
 /// ones too, where tray apps keep theirs) to close, so that it can save what
@@ -46,6 +92,7 @@ const GRACE: Duration = Duration::from_secs(2);
 /// Manager does. Its helpers go with it (see [`helpers`]). Whether nothing
 /// is left: a program running as administrator cannot be ended from here.
 /// Blocks: call it off the UI thread.
+#[cfg(not(feature = "game-safe"))]
 pub fn quit(path: &str) -> bool {
     let programs = running_programs();
     let mut pids: Vec<u32> = programs
@@ -109,6 +156,7 @@ pub fn quit(path: &str) -> bool {
 /// The processes started by `pids`, or by those in turn, whose program is in
 /// the folder of `path`: what a launcher or a browser inside an app leaves
 /// behind. What it started from elsewhere is another program.
+#[cfg(any(not(feature = "game-safe"), test))]
 fn helpers(
     path: &str,
     pids: &[u32],
@@ -156,12 +204,14 @@ fn helpers(
 }
 
 /// Folders that say whose the programs in them are; lower case, ending in `\`.
+#[cfg(any(not(feature = "game-safe"), test))]
 struct Places {
     windows: String,
     /// Where each installed app has a folder of its own.
     apps: Vec<String>,
 }
 
+#[cfg(not(feature = "game-safe"))]
 impl Places {
     fn here() -> Self {
         let folder = |name: &str| {
@@ -179,6 +229,7 @@ impl Places {
 }
 
 /// Every process with the one that started it.
+#[cfg(not(feature = "game-safe"))]
 fn parents() -> Vec<(u32, u32)> {
     let mut all = Vec::new();
     // SAFETY: A snapshot read into an entry of the size it says, and closed.
@@ -202,6 +253,7 @@ fn parents() -> Vec<(u32, u32)> {
 
 /// Whether any of these processes has a window the user can see, minimized
 /// ones included (a titled one: tray apps keep blank helpers).
+#[cfg(any(not(feature = "game-safe"), test))]
 fn shows_window(pids: &[u32]) -> bool {
     struct Search<'a> {
         pids: &'a [u32],
@@ -243,10 +295,21 @@ pub struct TrayApp {
 /// The tray's apps, in the order Windows lists them.
 #[must_use]
 pub fn running() -> Vec<TrayApp> {
+    let items = entries();
+    #[cfg(feature = "game-safe")]
+    let processes = {
+        let leaves: std::collections::HashSet<String> = items
+            .iter()
+            .map(|entry| leaf(&entry.program))
+            .filter(|name| !name.is_empty() && name != "explorer.exe")
+            .collect();
+        running_programs_matching(&leaves)
+    };
+    #[cfg(not(feature = "game-safe"))]
     let processes = running_programs();
     let mut seen = std::collections::HashSet::new();
     let mut apps = Vec::new();
-    for entry in entries() {
+    for entry in items {
         // Explorer draws the system's own icons (volume, network…).
         if leaf(&entry.program) == "explorer.exe" {
             continue;
@@ -421,7 +484,59 @@ unsafe fn binary(key: HKEY, sub: &HSTRING, value: PCWSTR) -> Option<Vec<u8>> {
     }
 }
 
+/// Running programs whose executable filename matches `leaves`, resolved
+/// without calling `OpenProcess` on unrelated processes (games, anti-cheats).
+#[cfg(feature = "game-safe")]
+fn running_programs_matching(leaves: &std::collections::HashSet<String>) -> Vec<(u32, String)> {
+    let mut map = Vec::new();
+    if leaves.is_empty() {
+        return map;
+    }
+    // SAFETY: Snapshot and process handles are closed before returning.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return map;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
+        while more {
+            let pid = entry.th32ProcessID;
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+            if leaves.contains(&name)
+                && !crate::tracker::is_fullscreen_pid(pid)
+                && let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            {
+                let mut buffer = [0u16; 1024];
+                let mut len = buffer.len() as u32;
+                if QueryFullProcessImageNameW(
+                    process,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(buffer.as_mut_ptr()),
+                    &raw mut len,
+                )
+                .is_ok()
+                {
+                    map.push((pid, String::from_utf16_lossy(&buffer[..len as usize])));
+                }
+                let _ = CloseHandle(process);
+            }
+            more = Process32NextW(snapshot, &raw mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    map
+}
+
 /// Every running program: its process id and full path.
+#[cfg(not(feature = "game-safe"))]
 fn running_programs() -> Vec<(u32, String)> {
     let mut map = Vec::new();
     let mut pids = vec![0u32; 4096];
@@ -458,8 +573,11 @@ fn running_programs() -> Vec<(u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Places, helpers, leaf, quit, same_program, shows_window, stem};
+    #[cfg(not(feature = "game-safe"))]
+    use super::quit;
+    use super::{Places, helpers, leaf, same_program, shows_window, stem};
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn closing_a_program_ends_it_and_its_helpers() -> std::io::Result<()> {
         use std::{fs, os::windows::process::CommandExt, process};

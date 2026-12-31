@@ -13,6 +13,8 @@ pub enum Action {
     ToggleDashboard,
     /// Switches the dashboard category.
     DashboardPage(crate::modules::dashboard::Page),
+    /// Opens the dashboard directly on `page` (or closes it if already on that page).
+    OpenDashboardPage(crate::modules::dashboard::Page),
     /// Opens the dashboard on its weather page (the bar's weather item).
     OpenWeather,
     /// Looks the weather up again.

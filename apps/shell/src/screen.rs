@@ -929,12 +929,57 @@ impl Screen {
         .any(|drawer| drawer.wanted)
     }
 
+    /// Whether a panel that can show directly over a full-screen app is open
+    /// (or the custom Super key is held and awaiting a tap/chord).
+    /// Under `--features game-safe`, fullscreen game monitors stay strictly hidden.
+    #[cfg(feature = "game-safe")]
+    fn has_overlay_panel(&self) -> bool {
+        false
+    }
+
+    /// Whether a panel that can show directly over a full-screen app is open
+    /// (or the custom Super key is held and awaiting a tap/chord).
+    #[cfg(not(feature = "game-safe"))]
+    fn has_overlay_panel(&self) -> bool {
+        self.osd.wanted
+            || self.launcher.wanted
+            || self.dashboard.wanted
+            || self.session.wanted
+            || self.notifications.wanted
+            || crate::hotkeys::custom_super_held()
+    }
+
+    /// Shows the shell window topmost if it was hidden for a full-screen app,
+    /// so focus and panels appear immediately over it.
+    pub fn reveal(&mut self) {
+        #[cfg(feature = "game-safe")]
+        if self.is_fullscreen {
+            return;
+        }
+        if self.hidden {
+            // SAFETY: Shows our own window again without focusing it, over
+            // an app that went topmost after it.
+            unsafe {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+            }
+            self.hidden = false;
+        }
+    }
+
     /// Whether the window is still up over a full-screen app with nothing left
     /// to show: one more draw hides it, and the app is presented directly.
     pub fn lingers(&self, state: &SystemState, now: Instant) -> bool {
         self.is_fullscreen
             && !self.hidden
-            && !self.osd.wanted
+            && !self.has_overlay_panel()
             && state.confirm_power.is_none()
             && !self.animating(now)
     }
@@ -982,7 +1027,7 @@ impl Screen {
         // The intro or the Game Over covers the whole screen. Under a
         // full-screen app nothing is the shell's.
         self.covered
-            || !self.is_fullscreen
+            || (!self.is_fullscreen || self.has_overlay_panel())
                 && (self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y)))
     }
 
@@ -1342,7 +1387,25 @@ impl Screen {
         } else {
             Edge::from(config.dashboard.side)
         };
-        let dash_along = edge_center(inner, dash_edge);
+        // Both dashboard and launcher use the final deployed bar rectangle for
+        // their along-edge center so they never drift sideways/vertically
+        // while an orthogonal bar slides in or out.
+        let deployed_bar = if self.show_bar {
+            whole(full_bar)
+        } else {
+            whole(config.frame_depth())
+        };
+        let deployed = if gnome {
+            Rect::new(
+                0.0,
+                deployed_bar,
+                w,
+                (h - deployed_bar - bottom_reserved).max(0.0),
+            )
+        } else {
+            hole(w, h, effective_side, deployed_bar, whole(config.frame_depth()))
+        };
+        let dash_along = edge_center(deployed, dash_edge);
         let dash_shared = match dash_edge {
             Edge::Top => self.top_shared,
             Edge::Left => self.left_shared,
@@ -1478,15 +1541,6 @@ impl Screen {
             launcher_scale,
             launcher: {
                 let edge = Edge::from(config.launcher.side);
-                // Match the dashboard's final center from the very first
-                // frame, even when the bar is hidden or still sliding in.
-                let deployed = hole(
-                    w,
-                    h,
-                    effective_side,
-                    whole(full_bar),
-                    whole(config.frame_depth()),
-                );
                 place(
                     launcher_bounds,
                     edge,
@@ -1864,9 +1918,9 @@ impl Screen {
 
         let fs = self.fullscreen.value(now);
         let power_confirm = state.confirm_power.is_some();
-        // What shows over a full-screen app too: the power confirmation, and
-        // the sliders while the volume or the brightness changes.
-        let over = power_confirm || self.osd.wanted;
+        // What shows over a full-screen app too: the power confirmation,
+        // sliders, and any explicitly opened launcher/dashboard/session panel.
+        let over = power_confirm || self.has_overlay_panel();
         if self.is_fullscreen && fs >= 0.999 && !self.animating(now) && !over {
             if !self.hidden {
                 // SAFETY: Hides our own window so the full-screen app can be
@@ -1878,21 +1932,8 @@ impl Screen {
             }
             return Ok(());
         }
-        if over && self.hidden {
-            // SAFETY: Shows our own window again without focusing it, over
-            // an app that went topmost after it.
-            unsafe {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-                );
-            }
-            self.hidden = false;
+        if over {
+            self.reveal();
         }
 
         let transparency = &config.appearance.transparency;
@@ -3262,6 +3303,32 @@ mod tests {
         assert_eq!(edge_center(bounds(Side::Bottom), Edge::Right), 510.0);
         assert_eq!(edge_center(bounds(Side::Top), Edge::Bottom), 960.0);
         assert_eq!(edge_center(bounds(Side::Left), Edge::Right), 540.0);
+    }
+
+    #[test]
+    fn dashboard_and_launcher_stay_fixed_while_orthogonal_bar_opens() {
+        let cases = [
+            (Side::Left, Edge::Top, Edge::Bottom),
+            (Side::Right, Edge::Top, Edge::Bottom),
+            (Side::Top, Edge::Left, Edge::Right),
+            (Side::Bottom, Edge::Left, Edge::Right),
+        ];
+        for (bar_side, dash_edge, launcher_edge) in cases {
+            let deployed = hole(1920.0, 1080.0, bar_side, 70.0, 10.0);
+            let dash_target = edge_center(deployed, dash_edge);
+            let launcher_target = edge_center(deployed, launcher_edge);
+            for bar_w in [10.0_f32, 35.0, 70.0] {
+                let inner = hole(1920.0, 1080.0, bar_side, bar_w, 10.0);
+                let dash = place(inner, dash_edge, dash_target, 520.0, 360.0, 1.0, 16.0, 10.0);
+                let menu = place(inner, launcher_edge, launcher_target, 520.0, 360.0, 1.0, 16.0, 10.0);
+                let axis = |edge, p: crate::modules::Placement| match edge {
+                    Edge::Top | Edge::Bottom => p.content.center().0,
+                    Edge::Left | Edge::Right => p.content.center().1,
+                };
+                assert_eq!(axis(dash_edge, dash), dash_target);
+                assert_eq!(axis(launcher_edge, menu), launcher_target);
+            }
+        }
     }
 
     #[test]

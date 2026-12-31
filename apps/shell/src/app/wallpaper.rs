@@ -79,7 +79,7 @@ impl App {
             return;
         }
         if !self.screens.iter().any(|s| s.launcher.wanted)
-            && let Some(i) = self.pointer_screen()
+            && let Some(i) = self.panel_screen()
         {
             self.open_keyboard_drawer(i, true);
         }

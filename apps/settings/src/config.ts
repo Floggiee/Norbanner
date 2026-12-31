@@ -378,6 +378,7 @@ export const listFonts = () => invoke<string[]>("list_fonts");
 export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
+export const isGameSafe = () => invoke<boolean>("is_game_safe");
 
 export interface UpdateInfo {
   version: string;

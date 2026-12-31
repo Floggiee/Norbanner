@@ -4,25 +4,36 @@
 //! itself (GPU-drawn apps included) into a bitmap, which is scaled down to
 //! a thumbnail. It runs on a worker thread: a window that does not answer
 //! delays only its own picture, never the shell.
+//!
+//! Under `--features game-safe`, `PrintWindow` is compiled out completely so
+//! no live pixel capture API exists in the binary.
 
 use norbanner_shell::icons::IconImage;
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ,
-        ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
-    },
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::{GetWindowRect, IsIconic, PW_RENDERFULLCONTENT},
-};
-
-/// Thumbnails are at most this wide and tall, in pixels.
-const MAX_W: i32 = 360;
-const MAX_H: i32 = 220;
 
 /// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.
+#[cfg(feature = "game-safe")]
+pub fn capture(_hwnd: isize) -> Option<IconImage> {
+    None
+}
+
+/// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.
+#[cfg(not(feature = "game-safe"))]
 pub fn capture(hwnd: isize) -> Option<IconImage> {
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
+            CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ,
+            ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+        },
+        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+        UI::WindowsAndMessaging::{GetWindowRect, IsIconic, PW_RENDERFULLCONTENT},
+    };
+
+    /// Thumbnails are at most this wide and tall, in pixels.
+    const MAX_W: i32 = 360;
+    const MAX_H: i32 = 220;
+
     let window = HWND(hwnd as *mut _);
     // SAFETY: Plain GDI on objects created and released here; `bits` points
     // into the DIB section, which lives until it is deleted below.

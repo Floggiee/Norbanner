@@ -664,6 +664,13 @@
     "tasks": "Task Manager",
     "settings": "Settings",
     "lock": "Lock",
-    "sleep": "Sleep"
-  }
+    "sleep": "Sleep",
+    "weather": "Dashboard: Weather",
+    "workspaces": "Dashboard: Workspaces",
+    "media": "Dashboard: Media",
+    "notifications": "Dashboard: Notifications"
+  },
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "Game-Safe build active",
+  "gameSafeBannerBody": "Keyboard hooks, input injection, window capture, and overlays on fullscreen monitors are compiled out."
 }

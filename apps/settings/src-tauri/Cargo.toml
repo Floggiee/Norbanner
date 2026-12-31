@@ -36,3 +36,4 @@ windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell", 
 # a plain `cargo build` yields a working app; `tauri dev` turns it off.
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+game-safe = ["norbanner-shell/game-safe"]

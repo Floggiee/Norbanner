@@ -5,7 +5,9 @@ export const SHORTCUT_COMMANDS = [
   "wallpaper", "next", "live", "still", "walls",
   "dark", "light", "variant", "neon", "glass",
   "widgets", "icons", "folder",
-  "calc", "keyboard", "screenshot", "dashboard", "tasks", "settings",
+  "calc", "keyboard", "screenshot",
+  "dashboard", "weather", "workspaces", "media", "notifications",
+  "tasks", "settings",
   "lock", "sleep",
 ] as const;
 
@@ -13,6 +15,7 @@ export const SHORTCUT_COMMANDS = [
 const NAMED: Record<number, string> = {
   9: "tab", 13: "enter", 32: "space", 35: "end", 36: "home",
   37: "left", 38: "up", 39: "right", 40: "down", 45: "insert", 46: "delete",
+  93: "apps",
 };
 
 export interface Keys {
@@ -34,7 +37,7 @@ function keyName(code: number): string | null {
 export function shortcutOf(event: Keys): { keys: string } | "pending" | "typing" {
   const key = keyName(event.keyCode);
   if (!key) return "pending";
-  if (!event.ctrlKey && !event.altKey && !event.metaKey && !/^f\d+$/.test(key)) return "typing";
+  if (!event.ctrlKey && !event.altKey && !event.metaKey && !/^f\d+$/.test(key) && key !== "apps") return "typing";
   return {
     keys: [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "win", key]
       .filter(Boolean).join("+"),
@@ -56,7 +59,10 @@ export function shortcutWithSuper(event: Keys, superChord = ""): { keys: string 
 
 /** `ctrl+shift+w` as `Ctrl + Shift + W`. */
 export const showShortcut = (keys: string) =>
-  keys.split("+").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" + ");
+  keys
+    .split("+")
+    .map((part) => (part === "apps" || part === "menu" ? "App / Menu" : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(" + ");
 
 /** Modifiers in one order, so the same keys always compare equal. */
 export function sameShortcut(a: string, b: string): boolean {

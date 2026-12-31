@@ -38,6 +38,11 @@ fn get_config() -> Result<Config, String> {
     read_config(&norbanner_config::default_path())
 }
 
+#[tauri::command]
+fn is_game_safe() -> bool {
+    cfg!(feature = "game-safe")
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BarPin {
@@ -923,6 +928,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            is_game_safe,
             get_bar_pins,
             pin_status,
             get_launcher_pins,

@@ -56,6 +56,10 @@ struct Session {
 }
 
 fn process_path(pid: u32) -> Option<String> {
+    #[cfg(feature = "game-safe")]
+    if crate::tracker::is_fullscreen_pid(pid) {
+        return None;
+    }
     // SAFETY: The buffer has the length passed; the handle is closed.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

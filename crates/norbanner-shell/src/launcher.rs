@@ -6,23 +6,20 @@ use std::{
 use thiserror::Error;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
         },
-        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
             Com::{
                 COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
             },
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
-            Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
         },
         UI::{
             Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-                SendInput, VIRTUAL_KEY, VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N,
-                VK_RETURN, VK_S, VK_TAB, VK_V, VK_W,
+                VIRTUAL_KEY, VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N, VK_RETURN,
+                VK_S, VK_TAB, VK_V, VK_W,
             },
             Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
@@ -39,6 +36,16 @@ use windows::{
         },
     },
     core::{HSTRING, PCWSTR, w},
+};
+
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+    System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+    UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    },
 };
 
 #[derive(Debug, Error)]
@@ -207,6 +214,14 @@ pub fn foreground_is_elevated() -> bool {
 
 /// See [`foreground_is_elevated`].
 #[must_use]
+#[cfg(feature = "game-safe")]
+pub fn process_is_elevated(_pid: u32) -> bool {
+    false
+}
+
+/// See [`foreground_is_elevated`].
+#[must_use]
+#[cfg(not(feature = "game-safe"))]
 pub fn process_is_elevated(pid: u32) -> bool {
     // SAFETY: Read-only queries; both handles are closed before returning.
     unsafe {
@@ -253,6 +268,10 @@ pub fn open_emoji_panel() {
     ]);
 }
 
+#[cfg(feature = "game-safe")]
+pub(crate) fn tap(_keys: &[VIRTUAL_KEY]) {}
+
+#[cfg(not(feature = "game-safe"))]
 pub(crate) fn tap(keys: &[VIRTUAL_KEY]) {
     if foreground_is_elevated() {
         // SAFETY: Looks up the dock's own window and focuses it.
@@ -285,6 +304,12 @@ pub(crate) fn tap(keys: &[VIRTUAL_KEY]) {
 
 /// Sends a mouse event that does nothing: Windows lets the program behind the
 /// last input bring its window to the front.
+#[cfg(feature = "game-safe")]
+pub fn claim_input() {}
+
+/// Sends a mouse event that does nothing: Windows lets the program behind the
+/// last input bring its window to the front.
+#[cfg(not(feature = "game-safe"))]
 pub fn claim_input() {
     let input = INPUT {
         r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_MOUSE,
@@ -540,6 +565,17 @@ pub fn close(windows: &[isize]) {
 /// for one that does not answer. Returns whether every one could be ended
 /// (Windows' own and those running as administrator cannot).
 #[must_use]
+#[cfg(feature = "game-safe")]
+pub fn end(windows: &[isize]) -> bool {
+    close(windows);
+    false
+}
+
+/// Ends the programs the windows belong to at once, as Task Manager does:
+/// for one that does not answer. Returns whether every one could be ended
+/// (Windows' own and those running as administrator cannot).
+#[must_use]
+#[cfg(not(feature = "game-safe"))]
 pub fn end(windows: &[isize]) -> bool {
     use windows::Win32::System::Threading::{
         GetCurrentProcessId, PROCESS_TERMINATE, TerminateProcess,
@@ -572,6 +608,7 @@ pub fn end(windows: &[isize]) -> bool {
 /// The program a window belongs to. A Store app's window is a frame of
 /// Windows' that every such app shares: the program is the one of the window
 /// inside, and none is given when it cannot be found.
+#[cfg(not(feature = "game-safe"))]
 fn window_process(window: isize) -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetClassNameW};
     let owner = |hwnd: HWND| {

@@ -1,12 +1,12 @@
 //! The desktop wallpaper: which one is set, its colours (the shell's
 //! Material You source) and changing it from the launcher's switcher.
 
+#[cfg(not(feature = "game-safe"))]
+use std::{collections::HashSet, sync::Mutex};
 use std::{
-    collections::HashSet,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 use windows::{
@@ -208,6 +208,52 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
 /// The path of Wallpaper Engine's running program, if it runs. Looked for
 /// every few seconds: only the programs started since the last look are
 /// asked their name, as asking all of them kept the processor busy.
+///
+/// Under `--features game-safe`, matches `szExeFile` from a ToolHelp snapshot
+/// first and only calls `OpenProcess` on `wallpaper64.exe`/`wallpaper32.exe`
+/// so games and anti-cheat processes are never opened.
+#[cfg(feature = "game-safe")]
+fn engine_program() -> Option<PathBuf> {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    // SAFETY: Snapshot handle is closed before returning; `dwSize` matches the struct.
+    let pid = unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return None;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut matched = None;
+        let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
+        while more {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+            if name.eq_ignore_ascii_case("wallpaper64.exe")
+                || name.eq_ignore_ascii_case("wallpaper32.exe")
+            {
+                matched = Some(entry.th32ProcessID);
+                break;
+            }
+            more = Process32NextW(snapshot, &raw mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        matched
+    }?;
+    process_path(pid).filter(|path| is_engine(path))
+}
+
+#[cfg(not(feature = "game-safe"))]
 fn engine_program() -> Option<PathBuf> {
     /// The programs that are not it, and the one that is.
     type Known = (HashSet<u32>, Option<(u32, PathBuf)>);
@@ -247,6 +293,7 @@ fn is_engine(program: &Path) -> bool {
 }
 
 /// The number of every running program.
+#[cfg(not(feature = "game-safe"))]
 fn processes() -> Option<HashSet<u32>> {
     use windows::Win32::System::ProcessStatus::K32EnumProcesses;
     let mut ids = vec![0_u32; 1024];
@@ -384,6 +431,10 @@ pub fn snapshot(rect: windows::Win32::Foundation::RECT) -> Option<IconImage> {
 /// wallpaper instead of setting Windows'.
 #[must_use]
 pub fn capture(rect: windows::Win32::Foundation::RECT, side: u32) -> Option<IconImage> {
+    #[cfg(feature = "game-safe")]
+    if crate::tracker::has_fullscreen_pid() {
+        return None;
+    }
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
         DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ, ReleaseDC, SRCCOPY,
@@ -471,6 +522,10 @@ pub fn capture(rect: windows::Win32::Foundation::RECT, side: u32) -> Option<Icon
 /// all of them are off it.
 #[must_use]
 pub fn colour_at(places: &[(i32, i32)]) -> Option<[f32; 3]> {
+    #[cfg(feature = "game-safe")]
+    if crate::tracker::has_fullscreen_pid() {
+        return None;
+    }
     use windows::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
     let mut sum = [0.0f32; 3];
     let mut seen = 0.0f32;
@@ -587,6 +642,7 @@ mod tests {
     #[test]
     fn running_programs_are_found_by_name() {
         let me = std::process::id();
+        #[cfg(not(feature = "game-safe"))]
         assert!(processes().is_some_and(|all| all.contains(&me)));
         let path = process_path(me);
         assert_eq!(path, std::env::current_exe().ok());

@@ -577,6 +577,10 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
 /// Whether process `pid` is a wallpaper program (Wallpaper Engine, Lively).
 fn is_wallpaper_program(pid: u32) -> bool {
+    #[cfg(feature = "game-safe")]
+    if norbanner_shell::tracker::is_fullscreen_pid(pid) {
+        return false;
+    }
     use windows::{
         Win32::{
             Foundation::CloseHandle,

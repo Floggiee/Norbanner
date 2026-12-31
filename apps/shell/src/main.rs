@@ -31,6 +31,10 @@ mod events;
 mod exclusive;
 mod flyouts;
 mod guard;
+#[cfg(not(feature = "game-safe"))]
+mod hotkeys;
+#[cfg(feature = "game-safe")]
+#[path = "hotkeys_safe.rs"]
 mod hotkeys;
 mod icons;
 mod inbox;

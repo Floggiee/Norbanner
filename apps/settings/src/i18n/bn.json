@@ -644,7 +644,11 @@
     "tasks": "টাস্ক ম্যানেজার",
     "settings": "সেটিংস",
     "lock": "লক",
-    "sleep": "স্লিপ"
+    "sleep": "স্লিপ",
+    "weather": "ড্যাশবোর্ড: আবহাওয়া",
+    "workspaces": "ড্যাশবোর্ড: ওয়ার্কস্পেস",
+    "media": "ড্যাশবোর্ড: মিডিয়া",
+    "notifications": "ড্যাশবোর্ড: বিজ্ঞপ্তি"
   },
   "hotkeyCustomSuper": "Super কী ট্যাপ করুন",
   "superKey": "Super কী",
@@ -665,5 +669,8 @@
   "superNumbersAppsHint": "Super + সংখ্যা বারের সেই অ্যাপ খোলে বা দেখায়। Ctrl + Super + সংখ্যা সেই ডেস্কটপে যায়।",
   "superNumbersDesktopsHint": "Super + সংখ্যা সঙ্গে সঙ্গে সেই ডেস্কটপে যায় এবং পরবর্তী হলে তৈরি করে। Ctrl + Super + সংখ্যা সেই অ্যাপ খোলে।",
   "shortcutsHintSuper": "কমান্ডে ক্লিক করে কী চাপুন, অথবা Super + ক্লিক করে যেকোনো কী ট্যাপ করুন। Backspace দিয়ে মুছুন।",
-  "shortcutSuperHint": "এই শর্টকাটের প্রিফিক্স হিসেবে আপনার কাস্টম Super কী ব্যবহার করুন"
+  "shortcutSuperHint": "এই শর্টকাটের প্রিফিক্স হিসেবে আপনার কাস্টম Super কী ব্যবহার করুন",
+  "gameSafeBadge": "Game-Safe",
+  "gameSafeBannerTitle": "Game-Safe বিল্ড সক্রিয়",
+  "gameSafeBannerBody": "কীবোর্ড হুক, ইনপুট ইনজেকশন, উইন্ডো ক্যাপচার এবং ফুলস্ক্রিন মনিটরে ওভারলে বাদ দেওয়া হয়েছে।"
 }

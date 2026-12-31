@@ -4,7 +4,62 @@
 //! and display name: the lowercase executable path or, for packaged (Store) apps
 //! and web apps that Windows lists on their own, `shell:AppsFolder\<AppUserModelID>`.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+static FULLSCREEN_PID: AtomicU32 = AtomicU32::new(0);
+
+/// Records the PID currently running fullscreen (or `0` when none), so
+/// `game-safe` builds skip `OpenProcess` calls against protected games.
+pub fn set_fullscreen_pid(pid: u32) {
+    FULLSCREEN_PID.store(pid, Ordering::Relaxed);
+}
+
+/// Returns whether `pid` is the currently active fullscreen app PID.
+#[must_use]
+pub fn is_fullscreen_pid(pid: u32) -> bool {
+    pid != 0 && FULLSCREEN_PID.load(Ordering::Relaxed) == pid
+}
+
+/// Returns whether any monitor currently has an active fullscreen app.
+#[must_use]
+pub fn has_fullscreen_pid() -> bool {
+    FULLSCREEN_PID.load(Ordering::Relaxed) != 0
+}
+
+/// Returns the PID owning `window`, or `0` if unavailable.
+#[must_use]
+pub fn window_pid(window: isize) -> u32 {
+    let hwnd = HWND(window as *mut _);
+    if hwnd.is_invalid() {
+        return 0;
+    }
+    let mut pid = 0u32;
+    // SAFETY: Read-only query on a window handle.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid
+}
+
+#[cfg(feature = "game-safe")]
+unsafe fn window_fills_its_monitor(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+    };
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+    if monitor.is_invalid() {
+        return false;
+    }
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let got = unsafe { GetMonitorInfoW(monitor, &raw mut info).as_bool() };
+    got && fills_screen(hwnd, info.rcMonitor)
+}
 
 use windows::{
     Win32::{
@@ -640,6 +695,10 @@ fn app_id(hwnd: HWND) -> Option<String> {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        #[cfg(feature = "game-safe")]
+        if is_fullscreen_pid(pid) || window_fills_its_monitor(hwnd) {
+            return None;
+        }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
 
         let mut buffer = [0u16; 1024];
