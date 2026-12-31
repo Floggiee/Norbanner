@@ -248,6 +248,7 @@
   "pluginsInstalled": "Instalado",
   "pluginsUses": "Usa do Norbanner:",
   "pluginsUseNames": {
+    "bar": "a barra",
     "shelf": "a estante",
     "weather": "o clima",
     "language": "seu idioma"

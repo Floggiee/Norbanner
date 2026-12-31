@@ -11,6 +11,7 @@ ahí mismo los puedes quitar.
 | Plugin | Qué hace |
 | --- | --- |
 | [Norbanner Mascot](/plugins/mascot/README.es.md) | Una pequeña chica tiburón que vive en tu pantalla. |
+| [Norbanner Frames](/plugins/frames/README.es.md) | Marcos redondos animados para tu foto y tu logo en la barra. |
 | [WinRaptor](https://github.com/NobodyNot543/WinRaptor) | Optimiza Windows, explica lo que hace y lo deshace. |
 
 ## Qué sirve como plugin
@@ -64,6 +65,7 @@ Envía `WM_COPYDATA` a la ventana de clase `NorbannerShellControl`, con `dwData`
 | `wallpaper set <ruta>` | Cambia el fondo de pantalla. |
 | `scheme mode dark`, `scheme mode light` | Cambia el tema. |
 | `workspace <n>` | Va a un escritorio virtual. |
+| `frames <hwnd> [avatar] [logo]` | Dice que tu ventana dibuja un marco alrededor (desde 0.2.47). |
 
 El idioma elegido en Norbanner está en `%APPDATA%\Norbanner\shell.json`, en
 `general.language` (`system` es el de Windows). Lee ese archivo, nunca lo escribas.
@@ -77,6 +79,23 @@ de nuevo cada vez que cambia el tema:
 | `font` | El tipo de letra. |
 | `rounding` | Por cuánto se multiplica el radio de cada esquina. |
 | `colors` | `#rrggbb` de cada papel: `primary`, `onPrimary`, `surfaceContainer`, `onSurface`, `error`… |
+
+### Dibujar alrededor de la foto o del logo
+
+Desde 0.2.47, la barra dice dónde están y deja que un plugin les ponga un marco.
+Cada ventana de clase `NorbannerShellSurface` (una por pantalla) tiene las
+propiedades `NorbannerAvatar` y `NorbannerLogo`, que se leen con `GetPropW`. Cada
+una es un número de 64 bits, o no está mientras eso no se ve:
+
+| Bits | Qué son |
+| --- | --- |
+| 0–15, 16–31 | El doble de la x y de la y de su centro, en píxeles de esa ventana. |
+| 32–47 | Cuatro veces el lado de la imagen redonda. |
+| 48–55 | Cuánto se ve, 0–100. |
+
+Envía `frames <hwnd> avatar logo`, con tu ventana como número decimal, y la barra
+los dibuja redondos y sin su propio anillo mientras esa ventana exista.
+`frames <hwnd>` solo los devuelve.
 
 ### Varios en un repositorio
 

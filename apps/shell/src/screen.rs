@@ -1616,7 +1616,8 @@ impl Screen {
                 let reveal = ((placements.bar_width - config.frame_depth())
                     / (full - config.frame_depth()).max(1.0))
                 .clamp(0.0, 1.0);
-                bar_solid = reveal;
+                // Its width is in whole pixels: all of it may be a little less.
+                bar_solid = if reveal > 0.97 { 1.0 } else { reveal };
                 let key = ui.p.keep_key(("bar", monitor));
                 let keep = bar_still
                     .then(|| {

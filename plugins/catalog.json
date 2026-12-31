@@ -21,6 +21,25 @@
       }
     },
     {
+      "id": "NobodyNot543/Norbanner/plugins/frames",
+      "name": "Norbanner Frames",
+      "kind": "widget",
+      "official": true,
+      "stays": true,
+      "uses": ["bar", "language"],
+      "icon": "art/icon.png",
+      "description": {
+        "en": "Moving round frames for your picture and your logo in the bar: 44, from gold and neon to ones inspired by films, games and anime.",
+        "es": "Marcos redondos animados para tu foto y tu logo en la barra: 44, desde oro y neón hasta otros inspirados en cine, juegos y anime.",
+        "fr": "Des cadres ronds animés pour votre photo et votre logo dans la barre : 44, de l'or et du néon à ceux inspirés du cinéma, des jeux et des animes.",
+        "pt": "Molduras redondas animadas para sua foto e seu logo na barra: 44, do ouro e neon às inspiradas em filmes, jogos e anime.",
+        "zh": "为栏中的头像和徽标加上圆形动态边框：共 44 款，从黄金、霓虹到以电影、游戏和动漫为灵感的款式。",
+        "hi": "बार में आपकी फ़ोटो और लोगो के लिए चलते हुए गोल फ़्रेम: कुल 44, सोने और नियॉन से लेकर फ़िल्मों, गेम और एनिमे से प्रेरित तक।",
+        "ar": "إطارات دائرية متحركة لصورتك وشعارك في الشريط: 44 إطارًا، من الذهب والنيون إلى إطارات مستوحاة من الأفلام والألعاب والأنمي.",
+        "bn": "বারে আপনার ছবি ও লোগোর জন্য চলমান গোল ফ্রেম: মোট ৪৪টি, সোনা ও নিয়ন থেকে সিনেমা, গেম ও অ্যানিমে থেকে অনুপ্রাণিত পর্যন্ত।"
+      }
+    },
+    {
       "id": "NobodyNot543/WinRaptor",
       "name": "WinRaptor",
       "kind": "tool",

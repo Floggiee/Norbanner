@@ -248,6 +248,7 @@
   "pluginsInstalled": "इंस्टॉल है",
   "pluginsUses": "Norbanner से उपयोग करता है:",
   "pluginsUseNames": {
+    "bar": "बार",
     "shelf": "शेल्फ़",
     "weather": "मौसम",
     "language": "आपकी भाषा"

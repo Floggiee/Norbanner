@@ -631,7 +631,7 @@ export function App() {
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
     { section: "plugins", label: t.pluginsAdd, hint: t.pluginsHint, target: "plugins-add", keywords: "plugins github repository repositorio aplicacion extension" },
     { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados autostart inicio" },
-    { section: "plugins", label: t.pluginsCompatible, hint: t.pluginsCompatibleHint, target: "plugins-compatible", keywords: "plugins compatible mascot mascota tiburon shark winraptor catalogo catalogue" },
+    { section: "plugins", label: t.pluginsCompatible, hint: t.pluginsCompatibleHint, target: "plugins-compatible", keywords: "plugins compatible mascot mascota tiburon shark frames marcos avatar winraptor catalogo catalogue" },
     { section: "plugins", label: t.pluginsWhat, hint: t.pluginsWhatHint, target: "plugins-what", keywords: "plugins readme crear make guide guia" },
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
     { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },

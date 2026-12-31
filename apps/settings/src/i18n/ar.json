@@ -248,6 +248,7 @@
   "pluginsInstalled": "مثبّت",
   "pluginsUses": "يستخدم من Norbanner:",
   "pluginsUseNames": {
+    "bar": "الشريط",
     "shelf": "الرف",
     "weather": "الطقس",
     "language": "لغتك"

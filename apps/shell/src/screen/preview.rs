@@ -2398,3 +2398,91 @@ fn drawer_and_folder_looks() -> Result<()> {
     }
     Ok(())
 }
+
+/// The bar as the settings have it, with a plugin framing the picture and the
+/// logo and without: `framed-*.bgra`, and where each one is (its middle and
+/// its side, in pixels) in `framed.txt`, for the plugin to draw around them.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn framed_pictures() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    let (config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let logo = std::path::Path::new(&config.bar.logo);
+    let mut state = SystemState {
+        clock: Clock::now(),
+        avatar: norbanner_shell::user::picture()
+            .and_then(|p| wallpaper::thumbnail(&p, 160))
+            .map(Arc::new),
+        logo: norbanner_shell::imagery::logo(logo, config.bar.logo_covers()).map(|image| {
+            let logo = crate::state::Logo {
+                frames: vec![image],
+                delays: Vec::new(),
+                start: Instant::now(),
+                own: false,
+            };
+            (1, Arc::new(logo))
+        }),
+        ..Default::default()
+    };
+    let scale = 1.25;
+    let tokens = Tokens::for_scale(&config, scale);
+    let mut screen = Screen::new(&gpu, 1, rect, scale)?;
+    for framed in [false, true] {
+        if framed {
+            let by = (screen.hwnd.0 as isize).to_string();
+            state.frames =
+                crate::places::Frames::read(&[&by, "avatar", "logo"]).unwrap_or_default();
+            assert!(state.frames.avatar() && state.frames.logo());
+        }
+        for _ in 0..6 {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let name = if framed { "framed-on" } else { "framed-off" };
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("{name}.1920x1080.bgra")), &image.bgra)?;
+    }
+    let mut places = String::new();
+    for name in [
+        windows::core::w!("NorbannerAvatar"),
+        windows::core::w!("NorbannerLogo"),
+    ] {
+        // SAFETY: Reads a number kept in our own window, as a plugin does.
+        let told = unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(screen.hwnd, name) };
+        let told = told.0 as usize as u64;
+        assert_eq!(told >> 48, 100, "it does not say where it is");
+        let short = |n: u32| (told >> n & 0xffff) as f32;
+        let (x, y, side) = (short(0) / 2.0, short(16) / 2.0, short(32) / 4.0);
+        places += &format!("{x} {y} {side}\n");
+    }
+    std::fs::write(folder.join("framed.txt"), places)?;
+    Ok(())
+}

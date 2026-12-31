@@ -8,7 +8,7 @@ on:
   push:
     branches: [main, dev]
     paths: ['plugins/**', '.github/workflows/plugins.yml']
-    tags: ['mascot-v*']
+    tags: ['mascot-v*', 'frames-v*']
   pull_request:
     paths: ['plugins/**', '.github/workflows/plugins.yml']
   workflow_dispatch:
@@ -17,19 +17,24 @@ permissions:
   contents: read
 
 jobs:
-  mascot:
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        # All of them, or only the one the tag is of.
+        plugin: ${{ fromJSON(github.ref_type != 'tag' && '["mascot", "frames"]' || startsWith(github.ref_name, 'mascot-') && '["mascot"]' || '["frames"]') }}
     runs-on: windows-latest
     permissions:
       contents: write
     defaults:
       run:
-        working-directory: plugins/mascot
+        working-directory: plugins/${{ matrix.plugin }}
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: plugins/mascot
+          workspaces: plugins/${{ matrix.plugin }}
 
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -40,8 +45,8 @@ jobs:
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v7
         with:
-          name: norbanner-mascot
-          path: plugins/mascot/target/release/norbanner-mascot.exe
+          name: norbanner-${{ matrix.plugin }}
+          path: plugins/${{ matrix.plugin }}/target/release/norbanner-${{ matrix.plugin }}.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -49,7 +54,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages[0].version
-          if ($env:GITHUB_REF_NAME -ne "mascot-v$version") {
+          if ($env:GITHUB_REF_NAME -ne "${{ matrix.plugin }}-v$version") {
             throw "The tag is $env:GITHUB_REF_NAME, but the plugin's version is $version."
           }
           $lines = Get-Content CHANGELOG.md
@@ -71,12 +76,12 @@ jobs:
         if: github.ref_type == 'tag'
         timeout-minutes: 20
         working-directory: .
-        run: ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path plugins/mascot/target/release/norbanner-mascot.exe
+        run: ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path plugins/${{ matrix.plugin }}/target/release/norbanner-${{ matrix.plugin }}.exe
 
       - name: Publish the plugin
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME target/release/norbanner-mascot.exe `
-            --latest=false --notes-file notes.md --title "Norbanner Mascot $env:VERSION"
+          gh release create $env:GITHUB_REF_NAME target/release/norbanner-${{ matrix.plugin }}.exe `
+            --latest=false --notes-file notes.md --title "Norbanner $((Get-Culture).TextInfo.ToTitleCase('${{ matrix.plugin }}')) $env:VERSION"

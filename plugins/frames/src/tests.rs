@@ -17,12 +17,12 @@ use windows::Win32::{
 };
 
 use crate::{
-    bar::{SPOTS, Spot},
+    bar::Spot,
     frames::{FRAMES, Frame, GROUPS, named, of},
     gpu::{Canvas, Gpu},
-    painter::{Painter, Ring},
+    painter::{Painter, ROOM, Ring},
     panel::{Panel, Trouble},
-    pictures,
+    pictures::{self, Picture},
     settings::Settings,
     theme::Theme,
     words::Lang,
@@ -99,12 +99,15 @@ fn easel() -> Result<(Gpu, Painter)> {
     Ok((gpu, painter))
 }
 
+/// As large as it says, and its pixels.
+type Drawing = ((u32, u32), Vec<[u8; 4]>);
+
 /// Draws in a layer `size` large inside of a larger texture.
 fn drawn(
     gpu: &Gpu,
     size: (u32, u32),
     paint: impl FnOnce(&Canvas) -> Result<()>,
-) -> Result<((u32, u32), Vec<[u8; 4]>)> {
+) -> Result<Drawing> {
     let whole = (size.0 + 30, size.1 + 20);
     let texture = texture(gpu, whole, false)?;
     paint(&Canvas {
@@ -191,7 +194,78 @@ fn many_are_drawn_at_once() -> Result<()> {
     let (whole, all) = drawn(&gpu, (11 * 57, 4 * 57), |canvas| {
         painter.draw(&gpu, canvas, &small, 6.0)
     })?;
-    save("small", whole, &all)
+    save("small", whole, &all)?;
+    // For the plugin's icon.
+    let icon = Ring {
+        frame: named("silk").context("no silk")?,
+        corner: (0.0, 0.0),
+        side: 336.0,
+        solid: 1.0,
+    };
+    let (whole, all) = drawn(&gpu, (336, 336), |canvas| {
+        painter.draw(&gpu, canvas, &[icon], 6.0)
+    })?;
+    save("icon", whole, &all)
+}
+
+/// Somebody, for the pictures of the README: nobody's own picture.
+fn somebody(side: u32) -> Picture {
+    let half = side as f32 / 2.0;
+    let pixels = (0..side * side).map(|i| {
+        let at = |v: u32| (v as f32 + 0.5 - half) / half;
+        let (x, y) = (at(i % side), at(i / side));
+        let head = x.hypot(y + 0.22) - 0.34;
+        let body = (x / 1.25).hypot(y - 0.92) - 0.52;
+        let ink = (0.5 - head.min(body) * half).clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let down = (y + 1.0) / 2.0;
+        let ground = [
+            mix(196.0, 122.0, down),
+            mix(142.0, 78.0, down),
+            mix(122.0, 74.0, down),
+        ];
+        let [b, g, r] =
+            [(0, 246.0), (1, 236.0), (2, 232.0)].map(|(c, light)| mix(ground[c], light, ink) as u8);
+        [b, g, r, 255]
+    });
+    Picture {
+        side,
+        pixels: pixels.collect(),
+        own: false,
+    }
+}
+
+/// The rings around what `NORBANNER_PREVIEW`'s `framed_pictures` of the shell
+/// says in `framed.txt`, to put over its picture of the bar.
+#[test]
+#[ignore = "writes a picture; needs FRAMES_PICTURES with framed.txt"]
+fn around_the_bar() -> Result<()> {
+    let Some(folder) = std::env::var_os("FRAMES_PICTURES") else {
+        return Ok(());
+    };
+    let places = fs::read_to_string(Path::new(&folder).join("framed.txt"))?;
+    let (gpu, mut painter) = easel()?;
+    let names = std::env::var("FRAMES_NAMES").unwrap_or_else(|_| "gold comet".into());
+    let mut rings = Vec::new();
+    for (line, name) in places.lines().zip(names.split(' ')) {
+        let numbers: Vec<f32> = (line.split(' '))
+            .map(str::parse)
+            .collect::<Result<_, _>>()?;
+        let &[x, y, side] = numbers.as_slice() else {
+            anyhow::bail!("not a place: {line}");
+        };
+        let side = side * ROOM;
+        rings.push(Ring {
+            frame: named(name).context("no such frame")?,
+            corner: (x - side / 2.0, y - side / 2.0),
+            side,
+            solid: 1.0,
+        });
+    }
+    let (whole, all) = drawn(&gpu, (1920, 1080), |canvas| {
+        painter.draw(&gpu, canvas, &rings, 6.0)
+    })?;
+    save("framed-rings", whole, &all)
 }
 
 /// The panel, with each group, in several languages.
@@ -206,8 +280,9 @@ fn the_panel_is_drawn() -> Result<()> {
         settings.put(Spot::Avatar, of(group).nth(1));
         settings.put(Spot::Logo, named("comet"));
         let mut panel = Panel::open(settings, lang, Theme::load(), 1.25);
-        panel.pictures = SPOTS.map(|spot| pictures::of(spot, 256));
-        assert!(panel.pictures[1].is_some(), "there is always a logo");
+        let logo = pictures::of(Spot::Logo, 256);
+        assert!(logo.is_some(), "there is always a logo");
+        panel.pictures = [Some(somebody(256)), logo];
         if n == 1 {
             panel.spot = Spot::Logo;
         }

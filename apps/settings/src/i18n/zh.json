@@ -248,6 +248,7 @@
   "pluginsInstalled": "已安装",
   "pluginsUses": "使用 Norbanner 的：",
   "pluginsUseNames": {
+    "bar": "栏",
     "shelf": "暂存架",
     "weather": "天气",
     "language": "你的语言"
