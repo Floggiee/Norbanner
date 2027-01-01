@@ -23,6 +23,10 @@ use windows::{
 
 /// What a process runs.
 fn program(pid: u32) -> Option<String> {
+    #[cfg(feature = "game-safe")]
+    if crate::tracker::is_protected_pid(pid) || crate::tracker::is_fullscreen_pid(pid) {
+        return None;
+    }
     // SAFETY: The handle is closed here; the buffer is as long as told.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -68,6 +72,41 @@ pub fn of(path: &str) -> Vec<u32> {
         return Vec::new();
     }
     let path = Path::new(path);
+    #[cfg(feature = "game-safe")]
+    {
+        let Some(target_name) = path.file_name().and_then(|n| n.to_str()) else {
+            return Vec::new();
+        };
+        let mut pids = vec![0_u32; 4096];
+        let mut bytes = 0;
+        // SAFETY: The list is as large as told.
+        let listed = unsafe {
+            EnumProcesses(
+                pids.as_mut_ptr(),
+                size_of_val(pids.as_slice()) as u32,
+                &mut bytes,
+            )
+        };
+        if listed.is_err() {
+            return Vec::new();
+        }
+        pids.truncate(bytes as usize / size_of::<u32>());
+        return pids
+            .into_iter()
+            .filter(|&pid| {
+                pid != 0
+                    && crate::tracker::process_name_by_pid(pid)
+                        .is_some_and(|n| n.eq_ignore_ascii_case(target_name))
+            })
+            .filter(|&pid| {
+                program(pid).is_some_and(|p| {
+                    path.as_os_str()
+                        .eq_ignore_ascii_case(Path::new(&p).as_os_str())
+                })
+            })
+            .collect();
+    }
+    #[cfg(not(feature = "game-safe"))]
     all()
         .into_iter()
         .filter(|(_, p)| {

@@ -2368,7 +2368,7 @@ fn weather_cards() -> Result<()> {
             });
             let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
             screen.dashboard.set(true, 0.0, Instant::now());
-            screen.dash_state.select(page, Instant::now());
+            screen.dash_state.select(page, 0.0, Instant::now());
             for _ in 0..6 {
                 screen.dirty = true;
                 screen.draw(

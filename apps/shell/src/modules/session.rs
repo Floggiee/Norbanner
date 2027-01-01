@@ -991,7 +991,10 @@ mod tests {
 
     #[test]
     fn focus_can_reach_hibernate_and_wraps_over_the_new_button() {
-        let mut session = SessionState { focused: Some(1) };
+        let mut session = SessionState {
+            focused: Some(1),
+            ..SessionState::default()
+        };
 
         session.move_focus(1);
         assert_eq!(
