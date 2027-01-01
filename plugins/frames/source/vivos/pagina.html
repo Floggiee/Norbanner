@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Marcos vivos de Norbanner</title>
+<meta name="claude:search" content="Galería de marcos vivos: personajes en 3D que se mueven alrededor de una foto redonda y reaccionan al ratón. Hay un dragón mecánico con compuertas, un gato que pasea y salta, un dragón de jade que echa fuego, peces koi, un pulpo, un tiburón, un duelo de sables de luz, una batalla de naves y una tormenta de rayos. Se elige uno, se ve en grande y a tamaño real en una barra de ejemplo, se prueba con una foto propia y se marca cuáles gustan. Fondo oscuro.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:dark;background:#131313;color:#ececec;font:400 16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+#desk{display:grid;grid-template-columns:76px minmax(0,1fr);background:var(--tint,#222);transition:background .4s}
+#bar{background:#131313;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:14px;padding:10px 0 12px}
+#bar.light{background:#f4f2f5;color:#1b1b1f}
+#bar .pill{display:grid;justify-items:center;gap:8px;padding:12px 0;width:48px;border-radius:22px;background:#8883;font-weight:700;font-size:14px;line-height:1.1}
+#bar b{font-size:22px;line-height:1.1;text-align:center}
+#mini{width:75px;height:75px;display:block;cursor:pointer;margin-top:-4px}
+#show{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:8px 32px;padding:16px clamp(16px,4vw,56px)}
+#big{width:min(100%,72vh,560px);aspect-ratio:1;justify-self:center;display:block;cursor:pointer;touch-action:manipulation}
+h1{margin:0 0 10px;font-weight:700;font-size:clamp(32px,4.6vw,50px);line-height:1.05}
+#show p{margin:0 0 12px;font-size:17px;max-width:32em}#near{color:#ffffffc8;margin-bottom:22px!important}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+.seg{display:flex;padding:3px;border-radius:14px;background:#0005}
+button,.file{font:500 15px/1 Rubik,system-ui,sans-serif;color:inherit;border:0;cursor:pointer;min-height:44px;padding:0 15px;border-radius:12px;background:#0005;display:inline-flex;align-items:center;gap:8px}
+.seg button{background:none;border-radius:11px;min-height:38px}
+button:hover,.file:hover{background:#0008}
+button[aria-pressed=true],#act{background:#fff;color:#161616}#act:hover{background:#ddd}
+button:focus-visible,.file:focus-within,.pick:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+#all{max-width:1320px;margin:auto;padding:26px clamp(12px,3vw,40px) 40px}
+#intro{margin:0 0 16px;color:#bdbdbd}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+article{background:var(--tint);border-radius:22px;padding:8px 14px 14px;display:flex;flex-direction:column}
+article.on{outline:3px solid #fff}
+.pick{all:unset;cursor:pointer;display:block;flex:1;border-radius:16px}
+article canvas{display:block;width:min(100%,270px);margin:2px auto 4px;aspect-ratio:1}
+h2{margin:0;font-size:20px;line-height:1.2}article p{margin:4px 0 12px;font-size:15px;line-height:1.4;color:#ffffffd0}
+.vote{display:grid;grid-template-columns:1fr 1fr;gap:6px}.vote button{justify-content:center;padding:0 6px}
+#sum{position:sticky;bottom:0;background:#f3f1ec;color:#161616;padding:10px clamp(16px,4vw,40px);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+#sum p{margin:0;font-size:15px}#sum button{background:#161616;color:#fff}
+@media(max-width:860px){#show{grid-template-columns:minmax(0,1fr);padding:8px 16px 18px}#big{width:min(100%,380px)}#grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+@media(max-width:480px){article{padding:4px 8px 8px}.vote{grid-template-columns:1fr}}
+</style></head><body>
+<section id="desk">
+ <div id="bar" aria-label="Barra de ejemplo a tamaño real"><div class="pill"><span>ES</span><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 5.5h3L8 2v12L4 10.5H1Z"/><path d="M10.5 5a4 4 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>88</span></div><b id="clock">13<br>25</b><canvas id="mini"></canvas></div>
+ <div id="show"><canvas id="big" aria-label="Marco elegido, en grande"></canvas>
+  <div><h1 id="name">Dragón mecánico</h1><p id="what"></p><p id="near"></p>
+   <div class="row"><button id="act">Que actúe</button><button id="play">Pausar</button></div>
+   <div class="row"><div class="seg" id="speed"><button data-v="0.6">Lento</button><button data-v="1">Normal</button><button data-v="1.5">Rápido</button></div></div>
+   <div class="row"><button id="tone">Barra clara</button><label class="file"><input type="file" id="photo" accept="image/*">Usar mi foto</label></div>
+  </div></div>
+</section>
+<section id="all"><p id="intro">Acerca el ratón a cada uno y tócalo: reaccionan. A la izquierda lo ves a tamaño real en la barra. La foto que elijas no sale de tu navegador.</p><div id="grid"></div></section>
+<div id="sum"><p id="count"></p><button id="copy">Copiar mi lista</button></div>
+<script>
+/*TODO*/
+/* Avatar de muestra: una silueta a contraluz, sin nadie en particular. */
+const muestra=(()=>{const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');let g=x.createLinearGradient(0,0,0,512);g.addColorStop(0,'#0c1626');g.addColorStop(.55,'#38506b');g.addColorStop(.78,'#b98a6a');g.addColorStop(1,'#2a2024');x.fillStyle=g;x.fillRect(0,0,512,512);
+ g=x.createRadialGradient(330,300,0,330,300,250);g.addColorStop(0,'#ffe2b8');g.addColorStop(.18,'#f3b98099');g.addColorStop(1,'#f3b98000');x.fillStyle=g;x.fillRect(0,0,512,512);
+ const m=(y,a,q,s)=>{x.fillStyle=q;x.beginPath();x.moveTo(0,512);for(let i=0;i<=512;i+=6)x.lineTo(i,y+Math.sin(i*.011+s)*a+Math.sin(i*.031+s*3)*a*.4+Math.sin(i*.09+s)*a*.12);x.lineTo(512,512);x.fill()};x.filter='blur(3px)';m(345,34,'#5d5a69',1);x.filter='blur(1.500px)'.replace('00','');m(385,26,'#33323f',3);x.filter='none';
+ const b=new Path2D('M118 512C120 440 158 412 204 396 214 390 216 378 214 366 188 346 176 312 176 270 172 206 206 164 256 164 306 164 340 206 336 270 336 312 324 346 298 366 296 378 298 390 308 396 354 412 392 440 394 512Z');x.save();x.shadowColor='#ffcf9a';x.shadowBlur=26;x.fillStyle='#0b0d13';x.fill(b);x.restore();
+ x.save();x.clip(b);g=x.createLinearGradient(230,0,400,0);g.addColorStop(0,'#10131b');g.addColorStop(.62,'#1a1c25');g.addColorStop(1,'#a8765a');x.fillStyle=g;x.fillRect(0,0,512,512);x.filter='blur(7px)';x.strokeStyle='#ffd3a0';x.lineWidth=11;x.stroke(b);x.restore();return c})();
+const verMuestra=x=>x.drawImage(muestra,-1.02,-1.02,2.04,2.04);
+{
+const $=i=>document.getElementById(i),all=PERSONAJES,dpr=Math.min(2,devicePixelRatio||1);
+let cur=all[0],speed=1,last=0,on=!matchMedia('(prefers-reduced-motion: reduce)').matches,photo=null,votes={};
+try{votes=JSON.parse(localStorage.getItem('marcos-vivos-votos'))||{}}catch{}
+all.forEach(f=>{f.n=0;f.cerca=0;f.toca=false});
+const pic=c=>{if(!photo)return verMuestra(c);const w=photo.width,h=photo.height,k=2.02/Math.min(w,h);c.drawImage(photo,-w*k/2,-h*k/2,w*k,h*k)};
+const paint=(cv,f,ss,tope=400)=>{const s=Math.round(Math.min(tope,cv.clientWidth*Math.max(dpr,1.45)));if(!s)return;if(cv.width!==s)cv.width=cv.height=s;pinta(cv.getContext('2d'),f,s,{pic,ss:ss||1})};
+$('grid').innerHTML=all.map(f=>`<article id="m-${f.id}" style="--tint:${f.bg}"><button class="pick" data-id="${f.id}"><canvas></canvas><h2>${f.name}</h2><p>${f.what}</p></button><div class="vote"><button data-id="${f.id}" data-v="si">Me gusta</button><button data-id="${f.id}" data-v="no">Cambiar</button></div></article>`).join('');
+const cards=all.map(f=>({f,el:$('m-'+f.id),cv:$('m-'+f.id).querySelector('canvas'),seen:true}));
+const eye=new IntersectionObserver(es=>es.forEach(e=>{const k=cards.find(k=>k.el===e.target);k.seen=e.isIntersecting}),{rootMargin:'40px'});cards.forEach(k=>eye.observe(k.el));
+let top=true;const eye2=new IntersectionObserver(e=>{top=e[0].isIntersecting});eye2.observe($('desk'));
+/* El ratón, en medidas del marco: la foto tiene radio 1. */
+const sigue=(cv,who)=>{const at=e=>{const b=cv.getBoundingClientRect();who().m=[((e.clientX-b.left)/b.width*2-1)*1.8,-((e.clientY-b.top)/b.height*2-1)*1.8]};cv.addEventListener('pointermove',e=>{at(e);who().cerca=1});cv.addEventListener('pointerleave',()=>all.forEach(f=>f.cerca=0));cv.addEventListener('pointerdown',e=>{at(e);who().toca=true;if(e.pointerType!=='mouse')setTimeout(()=>who().cerca=0,1600)})};
+sigue($('big'),()=>cur);sigue($('mini'),()=>cur);cards.forEach(k=>sigue(k.cv,()=>k.f));
+const frame=(todo)=>{if(top){paint($('big'),cur,1,nitidez);paint($('mini'),cur,3)}const v=cards.filter(k=>k.seen);if(todo)v.forEach(k=>paint(k.cv,k.f));else{const k=v.find(k=>k.f.cerca);if(k)paint(k.cv,k.f);for(let i=0;i<Math.min(porVuelta,v.length);i++){const q=v[turno++%v.length];if(q!==k)paint(q.cv,q.f)}}};
+/* Si el equipo va justo, baja la nitidez de la grande y mueve menos tarjetas a la vez. */let nitidez=660,porVuelta=2,turno=0,lentas=0;Motor.ok&&location.hash!=='#prueba'&&Motor.fondo();const intro=$('intro').textContent;
+const prepara=()=>{if(!Motor.ok){$('intro').textContent='Este navegador no puede dibujarlos: necesita WebGL 2. Prueba en Chrome o Edge.';return}
+ const n=all.filter(f=>Motor.ready(f)||Motor.err[f.id]).length;if(n<all.length){$('intro').textContent=`Despertando a los personajes: ${n} de ${all.length}. Solo tarda la primera vez.`;setTimeout(prepara,120)}else $('intro').textContent=Object.keys(Motor.err).length?'Alguno no se pudo preparar en este equipo.':intro;if(!on)frame(true)};
+const tell=v=>all.filter(f=>votes[f.id]===v).map(f=>f.name);
+const sync=()=>{$('name').textContent=cur.name;$('what').textContent=cur.what;$('near').textContent=cur.acerca;$('desk').style.setProperty('--tint',cur.bg);cards.forEach(k=>k.el.classList.toggle('on',k.f===cur));
+ document.querySelectorAll('.vote button').forEach(b=>b.setAttribute('aria-pressed',votes[b.dataset.id]===b.dataset.v));$('speed').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.v===speed));
+ $('play').textContent=on?'Pausar':'Animar';$('tone').textContent=$('bar').classList.contains('light')?'Barra oscura':'Barra clara';$('count').textContent=`Te gustan ${tell('si').length} de ${all.length}. Por cambiar: ${tell('no').length}.`;frame(true)};
+const go=now=>{requestAnimationFrame(go);if(now-last<30)return;const d=Math.min(.08,(now-last)/1000);last=now;if(!on||document.hidden)return;lentas=d>.060?lentas+1:Math.max(0,lentas-.5);if(lentas>12){lentas=0;nitidez=Math.max(300,nitidez-90);porVuelta=Math.max(1,porVuelta-1)}all.forEach(f=>{f.n=suave(f.n,f.cerca,7,d);f.mueve(d*speed,f.n,f.m,f.toca);f.toca=false});frame()};
+$('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.v){votes[b.dataset.id]=votes[b.dataset.id]===b.dataset.v?undefined:b.dataset.v;try{localStorage.setItem('marcos-vivos-votos',JSON.stringify(votes))}catch{}}else cur=all.find(f=>f.id===b.dataset.id);sync()};
+$('act').onclick=()=>{on=true;cur.m=[.4,.3];cur.toca=true;sync()};$('play').onclick=()=>{on=!on;sync()};$('speed').onclick=e=>{if(e.target.dataset.v){speed=+e.target.dataset.v;sync()}};$('tone').onclick=()=>{$('bar').classList.toggle('light');sync()};
+$('photo').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{photo=im;sync()};im.src=URL.createObjectURL(f)};
+$('copy').onclick=async()=>{const b=$('copy');try{await navigator.clipboard.writeText(`Me gustan: ${tell('si').join(', ')||'ninguno aún'}. Cambiar: ${tell('no').join(', ')||'ninguno'}.`);b.textContent='Copiado'}catch{b.textContent='No se pudo copiar'}setTimeout(()=>b.textContent='Copiar mi lista',1600)};
+const n=new Date();$('clock').innerHTML=String(n.getHours()).padStart(2,'0')+'<br>'+String(n.getMinutes()).padStart(2,'0');
+addEventListener('resize',()=>frame(true));sync();requestAnimationFrame(go);prepara();
+}
+</script></body></html>
