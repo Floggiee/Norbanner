@@ -133,6 +133,8 @@ fn shaders() -> Result<(), String> {
                 while let Some(name) = names.lock().ok().and_then(|mut all| all.pop_front()) {
                     let made = read(&format!("shaders/{name}.hlsl"))
                         .and_then(|own| {
+                            // That one is a picture: see `steam.hlsl`.
+                            let end = if name == "steam" { "" } else { end.as_str() };
                             let whole = format!("{common}\n#line 1\n{own}\n{end}");
                             compile(&whole, s!("ps"), s!("ps_4_0"))
                         })

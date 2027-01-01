@@ -1,6 +1,10 @@
 //! Drawn into memory, with nothing on the screen.
 
-use std::{fs, path::Path, time::Instant};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use windows::Win32::{
@@ -17,12 +21,14 @@ use windows::Win32::{
 };
 
 use crate::{
+    film::Film,
     frames::{FRAMES, Frame, GROUPS, named, of},
     gpu::{Canvas, Gpu},
-    painter::{Painter, ROOM, Ring},
-    panel::{Panel, Trouble},
+    painter::{Painter, ROOM, Ring, What},
+    panel::{Need, Panel, Trouble},
     pictures::Picture,
     settings::Settings,
+    steam::{News, Steam},
     theme::Theme,
     words::Lang,
 };
@@ -125,7 +131,7 @@ fn every_frame_is_a_ring() -> Result<()> {
     for side in [57_u32, 240] {
         for (frame, Frame { key, .. }) in FRAMES.iter().enumerate() {
             let ring = Ring {
-                frame,
+                what: What::Own(frame),
                 corner: (0.0, 0.0),
                 side: side as f32,
                 solid: 1.0,
@@ -133,7 +139,7 @@ fn every_frame_is_a_ring() -> Result<()> {
             let mut before = Vec::new();
             for time in [6.0, 9.5, 3599.0] {
                 let (whole, all) = drawn(&gpu, (side, side), |canvas| {
-                    painter.draw(&gpu, canvas, &[ring], time)
+                    painter.draw(&gpu, canvas, std::slice::from_ref(&ring), time)
                 })?;
                 let mut covered = 0.0;
                 let middle = side as f32 / 2.0;
@@ -171,7 +177,7 @@ fn many_are_drawn_at_once() -> Result<()> {
     let side = 130.0;
     let rings: Vec<Ring> = (0..FRAMES.len())
         .map(|frame| Ring {
-            frame,
+            what: What::Own(frame),
             corner: ((frame % 11) as f32 * side, (frame / 11) as f32 * side),
             side,
             solid: 1.0,
@@ -183,11 +189,11 @@ fn many_are_drawn_at_once() -> Result<()> {
     save("all", whole, &all)?;
     let row = |y: i32| ((y + AT.1) as u32 * whole.0) as usize;
     assert!(all[row(130)..row(131)].iter().all(|p| p[3] == 0));
-    let small: Vec<Ring> = (rings.iter())
-        .map(|r| Ring {
-            corner: ((r.frame % 11) as f32 * 57.0, (r.frame / 11) as f32 * 57.0),
+    let small: Vec<Ring> = (rings.iter().enumerate())
+        .map(|(i, r)| Ring {
+            corner: ((i % 11) as f32 * 57.0, (i / 11) as f32 * 57.0),
             side: 57.0,
-            ..*r
+            ..r.clone()
         })
         .collect();
     let (whole, all) = drawn(&gpu, (11 * 57, 4 * 57), |canvas| {
@@ -196,7 +202,7 @@ fn many_are_drawn_at_once() -> Result<()> {
     save("small", whole, &all)?;
     // For the plugin's icon.
     let icon = Ring {
-        frame: named("silk").context("no silk")?,
+        what: What::Own(named("silk").context("no silk")?),
         corner: (0.0, 0.0),
         side: 336.0,
         solid: 1.0,
@@ -254,7 +260,7 @@ fn around_the_bar() -> Result<()> {
         };
         let side = side * ROOM;
         rings.push(Ring {
-            frame: named(name).context("no such frame")?,
+            what: What::Own(named(name).context("no such frame")?),
             corner: (x - side / 2.0, y - side / 2.0),
             side,
             solid: 1.0,
@@ -264,6 +270,126 @@ fn around_the_bar() -> Result<()> {
         painter.draw(&gpu, canvas, &rings, 6.0)
     })?;
     save("framed-rings", whole, &all)
+}
+
+/// The panel with its frames over it.
+fn panel_drawn(gpu: &Gpu, painter: &mut Painter, panel: &mut Panel, time: f32) -> Result<Drawing> {
+    let (whole, mut ground) = drawn(gpu, panel.size(), |canvas| panel.draw(gpu, canvas))?;
+    let (_, rings) = drawn(gpu, panel.size(), |canvas| {
+        painter.draw(gpu, canvas, &panel.rings(), time)
+    })?;
+    for (under, over) in ground.iter_mut().zip(&rings) {
+        let left = 255 - u32::from(over[3]);
+        for (u, o) in under.iter_mut().zip(over) {
+            *u = (u32::from(*o) + u32::from(*u) * left / 255).min(255) as u8;
+        }
+    }
+    Ok((whole, ground))
+}
+
+/// Steam's own, as the user sees them: the first page, a later one, and a
+/// chosen one.
+#[test]
+#[ignore = "asks Steam"]
+fn steam_s_are_drawn() -> Result<()> {
+    // SAFETY: Plain call, for the pictures.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let (gpu, mut painter) = easel()?;
+    let steam = Steam::new();
+    let mut panel = Panel::open(Settings::default(), Lang::Es, Theme::load(), 1.25);
+    panel.picture = Some(somebody(256));
+    panel.show_steam();
+    for page in [0_usize, 5] {
+        let from = Instant::now();
+        while panel.at_page() < page {
+            panel.turn(true);
+            settle(&mut panel, &steam, &from)?;
+        }
+        settle(&mut panel, &steam, &from)?;
+        println!("page {}: {:?}", page + 1, from.elapsed());
+        assert_eq!(panel.rings().iter().filter(|r| r.what.square()).count(), 10);
+        let (whole, all) = panel_drawn(&gpu, &mut painter, &mut panel, 6.0)?;
+        save(&format!("steam-{page}"), whole, &all)?;
+    }
+    // The one that moves the most, of three.
+    let mut best: Option<std::sync::Arc<Film>> = None;
+    for n in 0..3 {
+        panel.take(n);
+        let item = panel.settings.steam().context("none is chosen")?.clone();
+        steam.film(item.clone());
+        let from = Instant::now();
+        let film = loop {
+            match steam.news() {
+                Some(News::Film(name, film)) if name == item.moving => break film,
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+            anyhow::ensure!(from.elapsed().as_secs() < 40, "it does not come");
+        };
+        let film = film.context("it is not a frame")?;
+        println!(
+            "{}: {} pictures in {:?}",
+            item.title,
+            film.pictures.len(),
+            from.elapsed()
+        );
+        if best
+            .as_ref()
+            .is_none_or(|b| film.pictures.len() > b.pictures.len())
+        {
+            best = Some(film.clone());
+            panel.film = Some(film);
+            let (whole, all) = panel_drawn(&gpu, &mut painter, &mut panel, 6.0)?;
+            save("steam-chosen", whole, &all)?;
+        }
+    }
+    let film = best.context("none came")?;
+    let what = What::Film(film);
+    let side = (46.0 * what.room()) as u32;
+    let texture = texture(&gpu, (side, side), false)?;
+    let canvas = Canvas {
+        texture: &texture,
+        at: POINT::default(),
+        size: (side, side),
+    };
+    let ring = Ring {
+        what,
+        corner: (0.0, 0.0),
+        side: side as f32,
+        solid: 1.0,
+    };
+    painter.draw(&gpu, &canvas, std::slice::from_ref(&ring), 6.0)?;
+    pixels(&gpu, &texture, (side, side))?;
+    let from = Instant::now();
+    for i in 0..200 {
+        painter.draw(&gpu, &canvas, std::slice::from_ref(&ring), i as f32 / 30.0)?;
+    }
+    pixels(&gpu, &texture, (side, side))?;
+    println!("each time: {:?}", from.elapsed() / 200);
+    Ok(())
+}
+
+/// Until all the panel needs is here.
+fn settle(panel: &mut Panel, steam: &Steam, from: &Instant) -> Result<()> {
+    loop {
+        for need in panel.needs() {
+            match need {
+                Need::Lot(next) => steam.lot(next, Lang::Es),
+                Need::Stills(page, items) => steam.stills(page, items.into_iter()),
+            }
+        }
+        while let Some(news) = steam.news() {
+            match news {
+                News::Lot(lot) => panel.lot(Some(lot.context("Steam did not answer")?)),
+                News::Still(name, film) => panel.still(name, film),
+                News::Film(..) => {}
+            }
+        }
+        if panel.is_whole() {
+            return Ok(());
+        }
+        anyhow::ensure!(from.elapsed().as_secs() < 40, "they do not come");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The panel, with each group, in several languages.
@@ -281,17 +407,8 @@ fn the_panel_is_drawn() -> Result<()> {
         panel.picture = (n != 1).then(|| somebody(256));
         panel.trouble = (n == 2).then_some(Trouble::Older);
         panel.arrange();
-        let (whole, mut ground) = drawn(&gpu, panel.size(), |canvas| panel.draw(&gpu, canvas))?;
+        let (whole, ground) = panel_drawn(&gpu, &mut painter, &mut panel, 6.0)?;
         assert!(!panel.stale);
-        let (_, rings) = drawn(&gpu, panel.size(), |canvas| {
-            painter.draw(&gpu, canvas, &panel.rings(), 6.0)
-        })?;
-        for (under, over) in ground.iter_mut().zip(&rings) {
-            let left = 255 - u32::from(over[3]);
-            for (u, o) in under.iter_mut().zip(over) {
-                *u = (u32::from(*o) + u32::from(*u) * left / 255).min(255) as u8;
-            }
-        }
         assert!(ground.iter().filter(|p| p[3] > 200).count() > 200_000);
         save(&format!("panel-{n}"), whole, &ground)?;
     }
@@ -305,7 +422,7 @@ fn how_long_they_take() -> Result<()> {
     let (gpu, mut painter) = easel()?;
     for (frame, one) in FRAMES.iter().enumerate() {
         let ring = Ring {
-            frame,
+            what: What::Own(frame),
             corner: (0.0, 0.0),
             side: 57.0,
             solid: 1.0,
@@ -316,11 +433,16 @@ fn how_long_they_take() -> Result<()> {
             at: POINT::default(),
             size: (57, 57),
         };
-        painter.draw(&gpu, &canvas, &[ring], 6.0)?;
+        painter.draw(&gpu, &canvas, std::slice::from_ref(&ring), 6.0)?;
         pixels(&gpu, &texture, (57, 57))?;
         let from = Instant::now();
         for i in 0..200 {
-            painter.draw(&gpu, &canvas, &[ring], 6.0 + i as f32 / 30.0)?;
+            painter.draw(
+                &gpu,
+                &canvas,
+                std::slice::from_ref(&ring),
+                6.0 + i as f32 / 30.0,
+            )?;
         }
         pixels(&gpu, &texture, (57, 57))?;
         let each = from.elapsed().as_secs_f64() * 1000.0 / 200.0;

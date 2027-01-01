@@ -63,7 +63,7 @@ Send `WM_COPYDATA` to the window of class `NorbannerShellControl`, with `dwData`
 | `wallpaper set <path>` | Changes the wallpaper. |
 | `scheme mode dark`, `scheme mode light` | Changes the theme. |
 | `workspace <n>` | Goes to a virtual desktop. |
-| `frames <hwnd> [avatar]` | Says that your window draws a frame around the user's picture (from 0.2.47). |
+| `frames <hwnd> [avatar] [square]` | Says that your window draws a frame around the user's picture (from 0.2.47). |
 
 The language chosen in Norbanner is in `%APPDATA%\Norbanner\shell.json`, at
 `general.language` (`system` means Windows' own). Read that file, never write it.
@@ -88,11 +88,12 @@ while the picture does not show:
 | Bits | What they are |
 | --- | --- |
 | 0–15, 16–31 | Twice the x and the y of its middle, in pixels of that window. |
-| 32–47 | Four times the side of the round picture. |
+| 32–47 | Four times the side of the framed picture. |
 | 48–55 | How much of it shows, 0–100. |
 
 Send `frames <hwnd> avatar`, with your window as a decimal number, and the bar draws
-the picture round and without its own ring for as long as that window exists.
+the picture round and without its own ring for as long as that window exists. With
+`frames <hwnd> avatar square` the picture is square, for a frame that is.
 `frames <hwnd>` alone gives it back.
 
 ### Several in one repository

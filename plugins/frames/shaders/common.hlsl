@@ -9,6 +9,8 @@ cbuffer Place : register(b0) {
     float SIDE;
     float T;
     float SOLID;
+    // Which of its pictures, for one of `steam.hlsl`.
+    float SLICE;
 };
 Texture2D<float2> NZ : register(t0);
 SamplerState SMOOTH : register(s0);

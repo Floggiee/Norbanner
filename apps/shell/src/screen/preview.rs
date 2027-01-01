@@ -2446,10 +2446,15 @@ fn framed_pictures() -> Result<()> {
     let scale = 1.25;
     let tokens = Tokens::for_scale(&config, scale);
     let mut screen = Screen::new(&gpu, 1, rect, scale)?;
-    for framed in [false, true] {
-        if framed {
+    for (name, words) in [
+        ("framed-off", &[][..]),
+        ("framed-square", &["avatar", "square"]),
+        ("framed-on", &["avatar"]),
+    ] {
+        if !words.is_empty() {
             let by = (screen.hwnd.0 as isize).to_string();
-            state.frames = crate::places::Frames::read(&[&by, "avatar"]).unwrap_or_default();
+            state.frames =
+                crate::places::Frames::read(&[&[by.as_str()], words].concat()).unwrap_or_default();
             assert!(state.frames.avatar());
         }
         for _ in 0..6 {
@@ -2465,7 +2470,6 @@ fn framed_pictures() -> Result<()> {
                 Instant::now() + Duration::from_secs(5),
             )?;
         }
-        let name = if framed { "framed-on" } else { "framed-off" };
         let image = screen.surface.pixels(&gpu)?;
         std::fs::write(folder.join(format!("{name}.1920x1080.bgra")), &image.bgra)?;
     }

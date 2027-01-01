@@ -23,13 +23,25 @@ perfectamente redondos y dibujados por la tarjeta gráfica.
 Todos son dibujos originales. Recuerdan a un tipo de película o de juego, pero no
 llevan logos ni personajes de nadie.
 
+## Y los de Steam
+
+La pestaña **Steam** muestra los marcos de avatar de la tienda de puntos de Steam,
+página por página, igual que allí. Pulsa uno para ponértelo: se mueve, y tu foto se
+vuelve cuadrada para encajar en él.
+
+Son de Valve y de los creadores de cada juego, y ninguno viene con este plugin: se
+leen de Steam mientras los miras, y en tu equipo solo se guarda el que llevas
+puesto. Este plugin no es de Valve ni usa tu cuenta de Steam. Los marcos de juegos
+solo para adultos no aparecen.
+
 ## Cómo se usa
 
 Ábrelo y aparece su panel, con tu propia foto en cada marco:
 
 - Pulsa un marco para ponértelo, o **Sin marco** para quitarlo.
 - **Movimiento**: quieto, lento, normal o rápido.
-- Las flechas pasan de un marco a otro y `Esc` cierra el panel.
+- En **Steam**, los números, la rueda y las flechas pasan de página.
+- En los demás, las flechas pasan de un marco a otro y `Esc` cierra el panel.
 
 Lo que eliges se ve al momento en la barra. Para volver a abrir el panel, abre
 *Norbanner Frames* desde el lanzador o pulsa *Abrir* en *Configuración → Plugins*.
@@ -44,7 +56,9 @@ barra no se ve, con un juego o una película a pantalla completa, ni con la pant
 apagada o bloqueada. Con el ahorro de batería activado, o las animaciones de
 Windows apagadas, los marcos se quedan quietos.
 
-No envía nada por internet. Lee la foto de tu cuenta para mostrarla en el
+Solo usa internet para los marcos de Steam: cuando abres esa pestaña le pide a Steam
+la lista y sus imágenes, como haría un navegador, en tu idioma. No envía nada más
+de ti. El que llevas puesto se guarda en `%LOCALAPPDATA%\Norbanner\frames`. Lee la foto de tu cuenta para mostrarla en el
 panel. Sus ajustes están en
 `%APPDATA%\Norbanner\plugins\frames.json`.
 

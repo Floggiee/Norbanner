@@ -135,6 +135,21 @@ pub fn write(
     }
 }
 
+/// Whether the font of the icons has this one.
+#[cfg(test)]
+pub fn has_icon(gpu: &Gpu, glyph: char) -> Result<bool> {
+    let own = gpu.fonts.ours.as_ref().context("no fonts")?;
+    let (mut at, mut found) = (0, windows::core::BOOL::default());
+    // SAFETY: Plain DirectWrite calls; out-pointers to locals.
+    unsafe {
+        let own: IDWriteFontCollection = own.cast()?;
+        own.FindFamilyName(&HSTRING::from(ICONS), &mut at, &mut found)?;
+        anyhow::ensure!(found.as_bool(), "no icons");
+        let font = own.GetFontFamily(at)?.GetFont(0)?;
+        Ok(font.HasCharacter(glyph as u32)?.as_bool())
+    }
+}
+
 /// How wide a line of words is.
 pub fn width(gpu: &Gpu, text: &str, style: Style) -> Result<f32> {
     let layout = write(gpu, text, style, (4000.0, 100.0))?;

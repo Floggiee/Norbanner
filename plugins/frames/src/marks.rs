@@ -20,7 +20,7 @@ use windows::{
 use crate::{
     bar::Place,
     gpu::{Gpu, Layer, Scene},
-    painter::{Painter, ROOM, Ring},
+    painter::{Painter, Ring, What},
 };
 
 pub const CLASS: PCWSTR = w!("NorbannerFramesMark");
@@ -43,7 +43,7 @@ pub struct Mark {
     /// Its window's corner and side, while it shows.
     shown: Option<(i32, i32, i32)>,
     /// What was drawn last: a still one is not drawn again.
-    drawn: Option<(usize, Place, f32)>,
+    drawn: Option<(What, Place, f32)>,
 }
 
 impl Mark {
@@ -100,20 +100,21 @@ impl Mark {
         &mut self,
         gpu: &Gpu,
         painter: &mut Painter,
-        frame: usize,
+        what: &What,
         place: Place,
         time: f32,
     ) -> Result<bool> {
-        if self.drawn == Some((frame, place, time)) {
+        let now = Some((what.clone(), place, what.moment(time)));
+        if self.drawn == now {
             return Ok(false);
         }
-        self.drawn = Some((frame, place, time));
-        let side = place.side * ROOM;
+        self.drawn = now;
+        let side = place.side * what.room();
         let (left, top) = (place.center.0 - side / 2.0, place.center.1 - side / 2.0);
         let (x, y) = (left.floor() as i32, top.floor() as i32);
         let whole = side.ceil() as i32 + 1;
         let ring = Ring {
-            frame,
+            what: what.clone(),
             corner: (left - x as f32, top - y as f32),
             side,
             solid: place.solid,

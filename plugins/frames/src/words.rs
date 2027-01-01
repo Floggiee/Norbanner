@@ -74,6 +74,17 @@ const WORDS: &[Word] = &[
         "افتح Norbanner لرؤيتها في الشريط.",
         "বারে দেখতে Norbanner খুলুন।",
     ]),
+    ("coming", ["Asking Steam…", "Preguntando a Steam…", "Demande à Steam…", "Consultando a Steam…", "正在连接 Steam…", "Steam से पूछ रहे हैं…", "جارٍ سؤال Steam…", "Steam থেকে আনা হচ্ছে…"]),
+    ("silent", [
+        "Steam does not answer. Press Steam to try again.",
+        "Steam no responde. Pulsa Steam para intentarlo otra vez.",
+        "Steam ne répond pas. Appuyez sur Steam pour réessayer.",
+        "O Steam não responde. Toque em Steam para tentar de novo.",
+        "Steam 没有响应。点按 Steam 重试。",
+        "Steam जवाब नहीं दे रहा। फिर से कोशिश के लिए Steam दबाएँ।",
+        "لا يستجيب Steam. اضغط على Steam للمحاولة مجددًا.",
+        "Steam সাড়া দিচ্ছে না। আবার চেষ্টা করতে Steam চাপুন।",
+    ]),
     // The groups.
     ("jewel", ["Jewels", "Joyas", "Bijoux", "Joias", "珠宝", "आभूषण", "جواهر", "গহনা"]),
     ("light", ["Light", "Luz", "Lumière", "Luz", "光", "रोशनी", "ضوء", "আলো"]),

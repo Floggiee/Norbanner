@@ -1,7 +1,7 @@
 //! The user's picture in the bar, for the plugins that draw around it. Where
 //! it is, is a property of the screen's window, which any program reads
 //! without a message or a file; and a plugin that frames it says so with a
-//! command, to have it round and without the bar's own ring (see
+//! command, to have it round, or square, and without the bar's own ring (see
 //! `plugins/README.md`).
 
 use norbanner_core::geom::Rect;
@@ -19,7 +19,7 @@ const AVATAR: PCWSTR = w!("NorbannerAvatar");
 /// the frame.
 const ROUND: f32 = 0.86;
 
-/// The circle a framed picture is in, inside its place in the bar.
+/// The circle, or the square, a framed picture is in, inside its place in the bar.
 pub fn round(rect: Rect) -> Rect {
     let side = rect.w.min(rect.h) * ROUND;
     rect.centered(side, side)
@@ -31,11 +31,12 @@ pub struct Frames {
     /// The plugin's window: once it is gone, so is its frame.
     by: isize,
     avatar: bool,
+    square: bool,
 }
 
 impl Frames {
-    /// From the words after `frames`: the plugin's window, and
-    /// `avatar` when it frames it.
+    /// From the words after `frames`: the plugin's window, `avatar` when it
+    /// frames it, and `square` when its frame is.
     pub fn read(words: &[&str]) -> Option<Self> {
         let (by, framed) = words.split_first()?;
         let mut frames = Self {
@@ -45,6 +46,7 @@ impl Frames {
         for name in framed {
             match *name {
                 "avatar" => frames.avatar = true,
+                "square" => frames.square = true,
                 _ => return None,
             }
         }
@@ -58,6 +60,11 @@ impl Frames {
 
     pub fn avatar(self) -> bool {
         self.avatar && self.there()
+    }
+
+    /// The radius of the corners of a framed picture, this wide.
+    pub fn corners(self, side: f32) -> f32 {
+        if self.square { 0.0 } else { side / 2.0 }
     }
 }
 
@@ -120,6 +127,9 @@ mod tests {
         assert!(frames.avatar);
         // No such window: the bar keeps its own ring.
         assert!(!frames.avatar());
+        assert_eq!(frames.corners(30.0), 15.0);
+        let square = Frames::read(&["0", "avatar", "square"]).unwrap_or_default();
+        assert!(square.avatar && square.corners(30.0) == 0.0);
         assert_eq!(Frames::read(&["12"]).map(|f| f.avatar), Some(false));
         assert_eq!(Frames::read(&["12", "logo"]), None);
         assert_eq!(Frames::read(&["me", "avatar"]), None);

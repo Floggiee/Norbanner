@@ -78,14 +78,28 @@ pub fn control() -> Option<HWND> {
     unsafe { FindWindowW(CONTROL, None) }.ok()
 }
 
+/// How the bar has to draw the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framed {
+    /// As it is without a frame.
+    No,
+    Round,
+    Square,
+}
+
 /// Tells the bar that the picture is framed, or no longer, so that it draws
-/// it round and without its own ring, while the window `by` is there. False when it does not know of
-/// frames: an older Norbanner.
-pub fn tell(control: HWND, by: HWND, framed: bool) -> bool {
-    let mut words = format!("frames {}", by.0 as isize);
-    if framed {
-        words += " avatar";
-    }
+/// it in that shape and without its own ring, while the window `by` is
+/// there. False when it does not know of frames: an older Norbanner.
+pub fn tell(control: HWND, by: HWND, framed: Framed) -> bool {
+    let words = format!(
+        "frames {}{}",
+        by.0 as isize,
+        match framed {
+            Framed::No => "",
+            Framed::Round => " avatar",
+            Framed::Square => " avatar square",
+        }
+    );
     let data = COPYDATASTRUCT {
         dwData: COMMAND,
         cbData: words.len() as u32,

@@ -1,21 +1,28 @@
 //! Draws the frames with the graphics card.
 
+use std::sync::{Arc, Weak};
+
 use anyhow::{Context, Result};
 use windows::Win32::Graphics::{
-    Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+    Direct3D::{D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_SRV_DIMENSION_TEXTURE2DARRAY},
     Direct3D11::*,
-    Dxgi::Common::{DXGI_FORMAT_R16G16_UNORM, DXGI_SAMPLE_DESC},
+    Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16_UNORM, DXGI_SAMPLE_DESC},
 };
 
 use crate::{
+    film::Film,
     frames::FRAMES,
     gpu::{Canvas, Gpu},
 };
 
 static CORNERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vs.cso"));
 
+static PICTURES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/steam.cso"));
+
 /// The side of a frame's square, for a picture 1 wide.
 pub const ROOM: f32 = 1.5;
+/// The same for Steam's: a picture of 184 in a frame of 224.
+pub const STEAM_ROOM: f32 = 224.0 / 184.0;
 /// The noise all of them are made with is this wide and high.
 const NOISE: usize = 256;
 
@@ -27,14 +34,55 @@ struct Place {
     side: f32,
     time: f32,
     solid: f32,
-    _rest: [f32; 3],
+    slice: f32,
+    _rest: [f32; 2],
+}
+
+/// A frame to draw.
+#[derive(Clone)]
+pub enum What {
+    /// Which of [`FRAMES`]: around a round picture.
+    Own(usize),
+    /// One of Steam's: around a square picture.
+    Film(Arc<Film>),
+}
+
+impl PartialEq for What {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Own(a), Self::Own(b)) => a == b,
+            (Self::Film(a), Self::Film(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl What {
+    /// The side of its square, for a picture 1 wide.
+    pub fn room(&self) -> f32 {
+        match self {
+            Self::Own(_) => ROOM,
+            Self::Film(_) => STEAM_ROOM,
+        }
+    }
+
+    pub fn square(&self) -> bool {
+        matches!(self, Self::Film(_))
+    }
+
+    /// What of the time changes how it looks.
+    pub fn moment(&self, time: f32) -> f32 {
+        match self {
+            Self::Own(_) => time,
+            Self::Film(film) => film.at(time) as f32,
+        }
+    }
 }
 
 /// One to draw.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Ring {
-    /// Which of [`FRAMES`].
-    pub frame: usize,
+    pub what: What,
     /// Its square's corner in the layer and its side, in pixels.
     pub corner: (f32, f32),
     pub side: f32,
@@ -44,6 +92,10 @@ pub struct Ring {
 pub struct Painter {
     corners: ID3D11VertexShader,
     shaders: Vec<Option<ID3D11PixelShader>>,
+    pictures: ID3D11PixelShader,
+    /// Those in the graphics card, while somebody has them.
+    films: Vec<(Weak<Film>, ID3D11ShaderResourceView)>,
+    clean: ID3D11SamplerState,
     place: ID3D11Buffer,
     noise: ID3D11ShaderResourceView,
     smooth: ID3D11SamplerState,
@@ -67,11 +119,66 @@ fn noise() -> Vec<[u16; 2]> {
         .collect()
 }
 
+/// All its pictures, each also smaller and smaller, for the bar.
+fn film_view(gpu: &Gpu, film: &Film) -> Result<ID3D11ShaderResourceView> {
+    let (mut texture, mut view) = (None, None);
+    let count = film.pictures.len() as u32;
+    // SAFETY: Plain creation on our own device; each picture is as large as
+    // told.
+    unsafe {
+        gpu.d3d.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: film.side,
+                Height: film.side,
+                MipLevels: 0,
+                ArraySize: count,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+                MiscFlags: D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut texture),
+        )?;
+        let texture = texture.context("no room for the frame")?;
+        let levels = film.side.ilog2() + 1;
+        for (i, picture) in film.pictures.iter().enumerate() {
+            let (at, line) = (i as u32 * levels, film.side * 4);
+            (gpu.ctx).UpdateSubresource(&texture, at, None, picture.as_ptr().cast(), line, 0);
+        }
+        gpu.d3d.CreateShaderResourceView(
+            &texture,
+            Some(&D3D11_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
+                Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2DArray: D3D11_TEX2D_ARRAY_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: u32::MAX,
+                        FirstArraySlice: 0,
+                        ArraySize: count,
+                    },
+                },
+            }),
+            Some(&mut view),
+        )?;
+        let view = view.context("no view of the frame")?;
+        gpu.ctx.GenerateMips(&view);
+        Ok(view)
+    }
+}
+
 impl Painter {
     pub fn new(gpu: &Gpu) -> Result<Self> {
         let noise = noise();
         let (mut corners, mut place, mut texture) = (None, None, None);
         let (mut view, mut smooth, mut flat) = (None, None, None);
+        let (mut clean, mut pictures) = (None, None);
         // SAFETY: Plain creation on our own device; what is described
         // outlives the calls.
         unsafe {
@@ -123,6 +230,19 @@ impl Painter {
                 },
                 Some(&mut smooth),
             )?;
+            gpu.d3d.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                },
+                Some(&mut clean),
+            )?;
+            gpu.d3d
+                .CreatePixelShader(PICTURES, None, Some(&mut pictures))?;
             gpu.d3d.CreateRasterizerState(
                 &D3D11_RASTERIZER_DESC {
                     FillMode: D3D11_FILL_SOLID,
@@ -136,11 +256,43 @@ impl Painter {
         Ok(Self {
             corners: corners.context("no vertex shader")?,
             shaders: vec![None; FRAMES.len()],
+            pictures: pictures.context("no pixel shader")?,
+            films: Vec::new(),
+            clean: clean.context("no sampler")?,
             place: place.context("no buffer")?,
             noise: view.context("no view of the noise")?,
             smooth: smooth.context("no sampler")?,
             flat: flat.context("no rasterizer")?,
         })
+    }
+
+    /// Its pictures in the graphics card.
+    fn film(&mut self, gpu: &Gpu, film: &Arc<Film>) -> Result<ID3D11ShaderResourceView> {
+        self.films.retain(|(of, _)| of.strong_count() > 0);
+        let here = self
+            .films
+            .iter()
+            .find(|(of, _)| of.as_ptr() == Arc::as_ptr(film));
+        if let Some((_, view)) = here {
+            return Ok(view.clone());
+        }
+        let view = film_view(gpu, film)?;
+        self.films.push((Arc::downgrade(film), view.clone()));
+        Ok(view)
+    }
+
+    fn shader(&mut self, gpu: &Gpu, frame: usize) -> Result<ID3D11PixelShader> {
+        if let Some(shader) = &self.shaders[frame] {
+            return Ok(shader.clone());
+        }
+        let mut made = None;
+        // SAFETY: Plain creation on our own device.
+        unsafe {
+            gpu.d3d
+                .CreatePixelShader(FRAMES[frame].shader, None, Some(&mut made))?;
+        }
+        let made = made.context("no pixel shader")?;
+        Ok(self.shaders[frame].insert(made).clone())
     }
 
     /// Wipes the layer and draws these on it. They do not overlap.
@@ -162,21 +314,19 @@ impl Painter {
                 ..Default::default()
             }]));
             ctx.PSSetShaderResources(0, Some(&[Some(self.noise.clone())]));
-            ctx.PSSetSamplers(0, Some(&[Some(self.smooth.clone())]));
+            ctx.PSSetSamplers(
+                0,
+                Some(&[Some(self.smooth.clone()), Some(self.clean.clone())]),
+            );
             ctx.PSSetConstantBuffers(0, Some(&[Some(self.place.clone())]));
             ctx.OMSetRenderTargets(Some(&[Some(view)]), None);
             for ring in rings {
-                let shader = match &self.shaders[ring.frame] {
-                    Some(shader) => shader.clone(),
-                    None => {
-                        let mut made = None;
-                        gpu.d3d.CreatePixelShader(
-                            FRAMES[ring.frame].shader,
-                            None,
-                            Some(&mut made),
-                        )?;
-                        let made = made.context("no pixel shader")?;
-                        self.shaders[ring.frame].insert(made).clone()
+                let shader = match &ring.what {
+                    What::Own(frame) => self.shader(gpu, *frame)?,
+                    What::Film(film) => {
+                        let view = self.film(gpu, film)?;
+                        ctx.PSSetShaderResources(1, Some(&[Some(view)]));
+                        self.pictures.clone()
                     }
                 };
                 let (x, y) = (
@@ -188,6 +338,7 @@ impl Painter {
                     side: ring.side,
                     time,
                     solid: ring.solid,
+                    slice: ring.what.moment(time),
                     ..Default::default()
                 };
                 ctx.UpdateSubresource(&self.place, 0, None, (&raw const place).cast(), 0, 0);

@@ -2,15 +2,19 @@
 //! frame moving around the user's picture. What is chosen shows in the bar
 //! at once.
 
+use std::{collections::HashMap, sync::Arc};
+
 use anyhow::Result;
 
 use crate::{
+    film::Film,
     frames::{FRAMES, GROUPS, Group, of},
     gpu::{Canvas, Gpu},
-    painter::{ROOM, Ring},
+    painter::{ROOM, Ring, STEAM_ROOM, What},
     paper::{Paper, Rect, Style},
     pictures::Picture,
     settings::{PACES, Settings},
+    steam::{Item as Steams, Lot},
     theme::{Theme, faded},
     words::{self, Lang, word},
 };
@@ -25,12 +29,18 @@ pub const SHADOW: f32 = 18.0;
 const LARGE: f32 = 150.0;
 const SMALL: f32 = 66.0;
 const COLUMNS: usize = 5;
+/// Of Steam's, in each page; and how many pages can be gone to at once.
+const EACH: usize = 10;
+const NUMBERS: usize = 5;
 const CELL: (f32, f32) = ((INNER - 4.0 * 6.0) / 5.0, 88.0);
 
 const CLOSE: char = '\u{e5cd}';
 const FRAME: char = '\u{e9c1}';
 const PERSON: char = '\u{f20b}';
 const NONE: char = '\u{f08c}';
+const SHOP: char = '\u{ea12}';
+const BEFORE: char = '\u{e5cb}';
+const AFTER: char = '\u{e5cc}';
 
 fn glyph(group: Group) -> char {
     match group {
@@ -57,6 +67,11 @@ enum Press {
     None,
     Group(Group),
     Frame(usize),
+    Steam,
+    /// One of Steam's, and a page of them.
+    Item(usize),
+    Page(usize),
+    Turn(bool),
     Pace(&'static str),
 }
 
@@ -81,9 +96,98 @@ impl Trouble {
     }
 }
 
+/// Steam's frames, as far as they have been asked for.
+#[derive(Default)]
+pub struct Shop {
+    items: Vec<Steams>,
+    next: Option<String>,
+    total: usize,
+    page: usize,
+    /// Waiting for Steam.
+    asked: bool,
+    /// Steam did not answer.
+    failed: bool,
+    /// The small pictures, by their names; None while they are on their way.
+    stills: HashMap<String, Option<Arc<Film>>>,
+}
+
+/// What the panel needs from Steam.
+#[derive(Debug, PartialEq)]
+pub enum Need {
+    Lot(Option<String>),
+    /// Small pictures, for this page.
+    Stills(usize, Vec<Steams>),
+}
+
+impl Shop {
+    fn pages(&self) -> usize {
+        let all = if self.next.is_some() || self.asked {
+            self.total.max(self.items.len())
+        } else {
+            self.items.len()
+        };
+        all.div_ceil(EACH).max(1)
+    }
+
+    /// Those of the page that are here.
+    fn shown(&self) -> &[Steams] {
+        let from = (self.page * EACH).min(self.items.len());
+        &self.items[from..(from + EACH).min(self.items.len())]
+    }
+
+    /// The numbers to choose from: the page is in the middle, if it can.
+    fn numbers(&self) -> std::ops::Range<usize> {
+        let pages = self.pages();
+        let most = NUMBERS.min(pages);
+        let from = self.page.saturating_sub(NUMBERS / 2).min(pages - most);
+        from..from + most
+    }
+
+    fn need(&mut self) -> Vec<Need> {
+        let mut all = Vec::new();
+        let first = self.items.is_empty() && self.total == 0;
+        let short = self.items.len() < (self.page + 1) * EACH;
+        if short && !self.asked && !self.failed && (first || self.next.is_some()) {
+            self.asked = true;
+            all.push(Need::Lot(self.next.clone()));
+        }
+        let new: Vec<Steams> = (self.shown().iter())
+            .filter(|item| !self.stills.contains_key(&item.still))
+            .cloned()
+            .collect();
+        if !new.is_empty() {
+            self.stills
+                .extend(new.iter().map(|item| (item.still.clone(), None)));
+            all.push(Need::Stills(self.page, new));
+        }
+        all
+    }
+
+    fn lot(&mut self, lot: Option<Lot>) {
+        self.asked = false;
+        let Some(lot) = lot else {
+            self.failed = true;
+            return;
+        };
+        for item in lot.items {
+            // One that came twice, as the list moved meanwhile.
+            if !self.items.contains(&item) {
+                self.items.push(item);
+            }
+        }
+        (self.next, self.total) = (lot.next, lot.total);
+        self.page = self.page.min(self.pages() - 1);
+    }
+}
+
 pub struct Panel {
     pub settings: Settings,
     group: Group,
+    /// Steam's are the ones that show, instead of the group.
+    steam: bool,
+    pub shop: Shop,
+    /// The chosen one of Steam's, once it is here.
+    pub film: Option<Arc<Film>>,
     pub trouble: Option<Trouble>,
     /// The user's; None when there is none.
     pub picture: Option<Picture>,
@@ -158,6 +262,11 @@ impl Page {
         }
     }
 
+    /// The numbers of the pages, where the movement is in the others.
+    fn pages(&self) -> Rect {
+        self.paces
+    }
+
     fn cell(&self, n: usize) -> Rect {
         let (w, h) = CELL;
         let (column, row) = ((n % COLUMNS) as f32, (n / COLUMNS) as f32);
@@ -176,8 +285,13 @@ fn ring_in(cell: Rect) -> Rect {
 }
 
 /// The picture a frame in this square goes around.
-fn picture_in(square: Rect) -> Rect {
-    square.grown((square.w / ROOM - square.w) / 2.0)
+fn picture_in(square: Rect, room: f32) -> Rect {
+    square.grown((square.w / room - square.w) / 2.0)
+}
+
+/// Where a large one of Steam's goes: they fill their square.
+fn steam_in(large: Rect) -> Rect {
+    large.grown(-large.w * 0.06)
 }
 
 /// `n` equal parts of a track.
@@ -189,9 +303,13 @@ fn parts(track: Rect, n: usize) -> impl Iterator<Item = Rect> {
 impl Panel {
     pub fn open(settings: Settings, lang: Lang, theme: Theme, scale: f32) -> Self {
         let group = settings.frame().map_or(Group::Jewel, |i| FRAMES[i].group);
+        let steam = settings.steam().is_some();
         let mut panel = Self {
             settings,
             group,
+            steam,
+            shop: Shop::default(),
+            film: None,
             trouble: None,
             picture: None,
             theme,
@@ -219,14 +337,36 @@ impl Panel {
         }];
         let mut put = |rect, press| items.push(Item { rect, press });
         put(page.none, Press::None);
-        for (rect, group) in parts(page.groups, GROUPS.len()).zip(GROUPS) {
-            put(rect, Press::Group(group));
+        let groups = GROUPS.map(Press::Group).into_iter().chain([Press::Steam]);
+        for (rect, press) in parts(page.groups, GROUPS.len() + 1).zip(groups) {
+            put(rect, press);
         }
-        for (n, frame) in of(self.group).enumerate() {
-            put(page.cell(n), Press::Frame(frame));
-        }
-        for (rect, (name, _)) in parts(page.paces, PACES.len()).zip(PACES) {
-            put(rect, Press::Pace(name));
+        if self.steam {
+            for n in 0..self.shop.shown().len() {
+                put(page.cell(n), Press::Item(n));
+            }
+            if !self.shop.items.is_empty() {
+                let numbers = self.shop.numbers();
+                let mut all = parts(page.pages(), NUMBERS + 2);
+                let first = all.next().filter(|_| self.shop.page > 0);
+                if let Some(rect) = first {
+                    put(rect, Press::Turn(false));
+                }
+                let last = self.shop.page + 1 < self.shop.pages();
+                for (rect, number) in all.by_ref().zip(numbers) {
+                    put(rect, Press::Page(number));
+                }
+                if let Some(rect) = parts(page.pages(), NUMBERS + 2).last().filter(|_| last) {
+                    put(rect, Press::Turn(true));
+                }
+            }
+        } else {
+            for (n, frame) in of(self.group).enumerate() {
+                put(page.cell(n), Press::Frame(frame));
+            }
+            for (rect, (name, _)) in parts(page.paces, PACES.len()).zip(PACES) {
+                put(rect, Press::Pace(name));
+            }
         }
         self.items = items;
         self.stale = true;
@@ -283,16 +423,73 @@ impl Panel {
         match press {
             Press::Close => return Some(Choice::Close),
             Press::None => self.settings.put(None),
-            Press::Group(group) => self.group = group,
+            Press::Group(group) => (self.group, self.steam) = (group, false),
             Press::Frame(frame) => self.settings.put(Some(frame)),
+            // Again, when Steam did not answer.
+            Press::Steam => (self.steam, self.shop.failed) = (true, false),
+            Press::Item(n) => {
+                if let Some(item) = self.shop.shown().get(n) {
+                    self.settings.put_steam(item.clone());
+                }
+            }
+            Press::Page(page) => self.go(page),
+            Press::Turn(on) => return self.turn(on),
             Press::Pace(name) => self.settings.pace = name.into(),
         }
         self.arrange();
         (self.settings != before).then_some(Choice::Changed)
     }
 
+    fn go(&mut self, page: usize) {
+        self.shop.page = page.min(self.shop.pages() - 1);
+        self.shop.failed = false;
+        (self.hover, self.held) = (None, None);
+    }
+
+    /// To the next page of Steam's, or to the one before.
+    pub fn turn(&mut self, on: bool) -> Option<Choice> {
+        if self.steam {
+            let page = self.shop.page;
+            self.go(if on { page + 1 } else { page.saturating_sub(1) });
+            self.arrange();
+        }
+        None
+    }
+
+    /// What has to be asked of Steam, if the user is looking at its frames.
+    pub fn needs(&mut self) -> Vec<Need> {
+        if self.steam {
+            self.shop.need()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn lot(&mut self, lot: Option<Lot>) {
+        self.shop.lot(lot);
+        self.arrange();
+    }
+
+    /// A small picture came. Without it, it is asked for again the next
+    /// time its page shows.
+    pub fn still(&mut self, name: String, film: Option<Arc<Film>>) {
+        match film {
+            Some(film) => {
+                self.shop.stills.insert(name, Some(film));
+            }
+            None if !self.shop.shown().iter().any(|item| item.still == name) => {
+                self.shop.stills.remove(&name);
+            }
+            None => {}
+        }
+    }
+
     /// The one `by` places after the chosen one, from a group to the next.
+    /// Among Steam's it goes from page to page.
     pub fn step(&mut self, by: isize) -> Option<Choice> {
+        if self.steam {
+            return self.turn(by > 0);
+        }
         let all: Vec<usize> = GROUPS.into_iter().flat_map(of).collect();
         let now = self.settings.frame();
         let at = now.and_then(|frame| all.iter().position(|i| *i == frame));
@@ -307,8 +504,8 @@ impl Panel {
     /// The frames that show, in pixels of its layer.
     pub fn rings(&self) -> Vec<Ring> {
         let page = self.page();
-        let ring = |frame, square: Rect| Ring {
-            frame,
+        let ring = |what, square: Rect| Ring {
+            what,
             corner: (
                 (square.x + SHADOW) * self.scale,
                 (square.y + SHADOW) * self.scale,
@@ -316,16 +513,46 @@ impl Panel {
             side: square.w * self.scale,
             solid: 1.0,
         };
-        let large = self.settings.frame();
-        large
-            .map(|frame| ring(frame, page.large))
-            .into_iter()
-            .chain(
-                of(self.group)
-                    .enumerate()
-                    .map(|(n, i)| ring(i, ring_in(page.cell(n)))),
-            )
-            .collect()
+        let large = match (self.settings.frame(), self.settings.steam(), &self.film) {
+            (Some(frame), ..) => Some(ring(What::Own(frame), page.large)),
+            (_, Some(_), Some(film)) => Some(ring(What::Film(film.clone()), steam_in(page.large))),
+            _ => None,
+        };
+        let mut all: Vec<Ring> = large.into_iter().collect();
+        if self.steam {
+            for (n, item) in self.shop.shown().iter().enumerate() {
+                if let Some(Some(film)) = self.shop.stills.get(&item.still) {
+                    all.push(ring(What::Film(film.clone()), ring_in(page.cell(n))));
+                }
+            }
+        } else {
+            for (n, i) in of(self.group).enumerate() {
+                all.push(ring(What::Own(i), ring_in(page.cell(n))));
+            }
+        }
+        all
+    }
+
+    #[cfg(test)]
+    pub fn show_steam(&mut self) {
+        self.pick(Press::Steam);
+    }
+
+    #[cfg(test)]
+    pub fn take(&mut self, n: usize) {
+        self.pick(Press::Item(n));
+    }
+
+    #[cfg(test)]
+    pub fn at_page(&self) -> usize {
+        self.shop.page
+    }
+
+    /// All of its page of Steam's came.
+    #[cfg(test)]
+    pub fn is_whole(&self) -> bool {
+        let here = |item: &Steams| matches!(self.shop.stills.get(&item.still), Some(Some(_)));
+        !self.shop.shown().is_empty() && self.shop.shown().iter().all(here)
     }
 
     pub fn draw(&mut self, gpu: &Gpu, canvas: &Canvas) -> Result<()> {
@@ -361,26 +588,38 @@ impl Panel {
         let words = Rect::new(title.x + 30.0, title.y, title.w - 30.0, title.h);
         paper.text(self.word("title"), words, self.style(16.0, 700.0), t.ink)?;
 
-        self.portrait(paper, moved(page.large))?;
         let chosen = self.settings.frame();
-        let name = chosen.map_or("none", |i| FRAMES[i].key);
-        paper.text(
-            self.word(name),
-            moved(page.name),
-            self.style(21.0, 700.0),
-            t.ink,
-        )?;
-        if let Some(i) = chosen {
-            let kind = self.word(words::group(FRAMES[i].group));
+        let steam = self.settings.steam();
+        let large = moved(page.large);
+        if steam.is_some() {
+            self.portrait(paper, steam_in(large), true)?;
+        } else {
+            self.portrait(paper, large, false)?;
+        }
+        let name = match (chosen, steam) {
+            (Some(i), _) => self.word(FRAMES[i].key),
+            (None, Some(item)) => &item.title,
+            (None, None) => self.word("none"),
+        };
+        paper.text(name, moved(page.name), self.style(21.0, 700.0), t.ink)?;
+        let kind = match (chosen, steam) {
+            (Some(i), _) => Some(self.word(words::group(FRAMES[i].group))),
+            (None, Some(_)) => Some("Steam"),
+            (None, None) => None,
+        };
+        if let Some(kind) = kind {
             paper.text(kind, moved(page.kind), self.style(12.5, 500.0), t.soft_ink)?;
         }
         let quiet = faded(t.ink, 0.09);
         let round = 11.0 * t.rounding;
-        for track in [page.groups, page.paces] {
-            paper.rect(moved(track), round, quiet)?;
+        paper.rect(moved(page.groups), round, quiet)?;
+        let beside = self.style(12.5, 600.0);
+        if self.steam {
+            self.shelf(paper, &page)?;
+        } else {
+            paper.rect(moved(page.paces), round, quiet)?;
+            paper.text(self.word("pace"), moved(page.pace), beside, t.soft_ink)?;
         }
-        let pace = self.style(12.5, 600.0);
-        paper.text(self.word("pace"), moved(page.pace), pace, t.soft_ink)?;
         for (i, item) in self.items.iter().enumerate() {
             let hover = match (self.held, self.hover) {
                 (Some(held), Some(hover)) if held == i && hover == i => 0.12,
@@ -400,6 +639,28 @@ impl Panel {
                 style,
                 t.soft_ink,
             )?;
+        }
+        Ok(())
+    }
+
+    /// What goes with Steam's frames: how many pages there are, or why there
+    /// is none.
+    fn shelf(&self, paper: &Paper, page: &Page) -> Result<()> {
+        let t = &self.theme;
+        if !self.shop.items.is_empty() {
+            let round = 11.0 * t.rounding;
+            paper.rect(moved(page.pages()), round, faded(t.ink, 0.09))?;
+            let words = format!("{} / {}", self.shop.page + 1, self.shop.pages());
+            let style = self.style(12.5, 600.0);
+            paper.text(&words, moved(page.pace), style, t.soft_ink)?;
+        }
+        if self.shop.shown().is_empty() {
+            let style = Style {
+                center: true,
+                ..self.style(13.0, 500.0)
+            };
+            let why = if self.shop.failed { "silent" } else { "coming" };
+            paper.text(self.word(why), moved(page.grid), style, t.soft_ink)?;
         }
         Ok(())
     }
@@ -444,13 +705,41 @@ impl Panel {
                 self.with_icon(paper, r, NONE, self.word("none"), t.ink)
             }
             Press::Group(group) => {
-                let fg = part(group == self.group)?;
+                let fg = part(!self.steam && group == self.group)?;
                 paper.icon(glyph(group), (cx, r.y + 17.0), 19.0, fg)?;
                 let words = Rect::new(r.x + 2.0, r.y + 28.0, r.w - 4.0, 14.0);
                 paper.text(self.word(words::group(group)), words, centered(10.5), fg)
             }
-            Press::Frame(frame) => {
-                let on = self.settings.frame() == Some(frame);
+            Press::Steam => {
+                let fg = part(self.steam)?;
+                paper.icon(SHOP, (cx, r.y + 17.0), 19.0, fg)?;
+                let words = Rect::new(r.x + 2.0, r.y + 28.0, r.w - 4.0, 14.0);
+                paper.text("Steam", words, centered(10.5), fg)
+            }
+            Press::Page(number) => {
+                let fg = part(number == self.shop.page)?;
+                paper.text(&(number + 1).to_string(), r, centered(12.0), fg)
+            }
+            Press::Turn(on) => {
+                let fg = part(false)?;
+                paper.icon(if on { AFTER } else { BEFORE }, (cx, cy), 19.0, fg)
+            }
+            Press::Frame(_) | Press::Item(_) => {
+                let (name, on, square) = match item.press {
+                    Press::Item(n) => {
+                        let Some(one) = self.shop.shown().get(n) else {
+                            return Ok(());
+                        };
+                        let chosen = self.settings.steam();
+                        let on = chosen.is_some_and(|c| c.moving == one.moving);
+                        (one.title.as_str(), on, true)
+                    }
+                    Press::Frame(frame) => {
+                        let on = self.settings.frame() == Some(frame);
+                        (self.word(FRAMES[frame].key), on, false)
+                    }
+                    _ => return Ok(()),
+                };
                 let round = 14.0 * t.rounding;
                 if on {
                     paper.rect(r, round, faded(t.primary, 0.16))?;
@@ -459,10 +748,10 @@ impl Panel {
                 if hover > 0.0 {
                     paper.rect(r, round, faded(t.ink, hover))?;
                 }
-                self.portrait(paper, ring_in(r))?;
+                self.portrait(paper, ring_in(r), square)?;
                 let words = Rect::new(r.x + 1.0, r.bottom() - 21.0, r.w - 2.0, 16.0);
                 let ink = if on { t.ink } else { t.soft_ink };
-                paper.text(self.word(FRAMES[frame].key), words, centered(10.5), ink)
+                paper.text(name, words, centered(10.5), ink)
             }
             Press::Pace(name) => {
                 let fg = part(name == self.settings.pace)?;
@@ -493,14 +782,16 @@ impl Panel {
         )
     }
 
-    /// What the frame of this square goes around.
-    fn portrait(&self, paper: &Paper, square: Rect) -> Result<()> {
+    /// What the frame of this square goes around: a round picture, or a
+    /// square one for Steam's.
+    fn portrait(&self, paper: &Paper, place: Rect, square: bool) -> Result<()> {
         let t = &self.theme;
-        let r = picture_in(square);
+        let r = picture_in(place, if square { STEAM_ROOM } else { ROOM });
+        let round = if square { 0.0 } else { r.w / 2.0 };
         match &self.picture {
-            Some(picture) => paper.picture(&picture.pixels, picture.side, r, r.w / 2.0),
+            Some(picture) => paper.picture(&picture.pixels, picture.side, r, round),
             None => {
-                paper.rect(r, r.w / 2.0, faded(t.ink, 0.12))?;
+                paper.rect(r, round, faded(t.ink, 0.12))?;
                 paper.icon(PERSON, r.center(), r.w * 0.8, faded(t.ink, 0.6))
             }
         }
@@ -582,8 +873,11 @@ mod tests {
         for trouble in [None, Some(Trouble::Older)] {
             let mut panel = opened(Lang::Es);
             panel.trouble = trouble;
-            for group in GROUPS {
-                panel.group = group;
+            panel.lot(Some(lot(0..50, Some("more"))));
+            panel.shop.page = 2;
+            for group in GROUPS.map(Some).into_iter().chain([None]) {
+                panel.group = group.unwrap_or(Group::Jewel);
+                panel.steam = group.is_none();
                 panel.arrange();
                 let card = Rect::new(0.0, 0.0, WIDTH, panel.page().height);
                 for (i, a) in panel.items.iter().enumerate() {
@@ -599,6 +893,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn lot(n: std::ops::Range<usize>, next: Option<&str>) -> Lot {
+        let item = |n: usize| Steams {
+            title: format!("Frame {n}"),
+            app: 1,
+            moving: format!("{n:040}.png"),
+            still: format!("{n:039}a.png"),
+        };
+        Lot {
+            items: n.map(item).collect(),
+            next: next.map(Into::into),
+            total: 73,
+        }
+    }
+
+    /// Steam is asked only for what the user looks at.
+    #[test]
+    fn steam_s_come_a_page_at_a_time() {
+        let mut panel = opened(Lang::Es);
+        assert_eq!(panel.needs(), []);
+        click(&mut panel, Press::Steam);
+        assert_eq!(panel.needs(), [Need::Lot(None)]);
+        assert_eq!(panel.needs(), []);
+        panel.lot(Some(lot(0..50, Some("more"))));
+        assert_eq!(panel.shop.pages(), 8);
+        let needs = panel.needs();
+        assert!(matches!(&needs[..], [Need::Stills(0, all)] if all.len() == 10));
+        assert_eq!(panel.shop.numbers(), 0..5);
+        assert_eq!(click(&mut panel, Press::Item(3)), Some(Choice::Changed));
+        let chosen = panel.settings.steam().map(|i| i.title.clone());
+        assert_eq!(chosen.as_deref(), Some("Frame 3"));
+        assert_eq!(panel.settings.frame(), None);
+        // The fifth page is here; the sixth is not yet.
+        click(&mut panel, Press::Page(4));
+        assert!(matches!(&panel.needs()[..], [Need::Stills(4, _)]));
+        click(&mut panel, Press::Turn(true));
+        assert_eq!(panel.needs(), [Need::Lot(Some("more".into()))]);
+        assert!(panel.shop.shown().is_empty());
+        panel.lot(Some(lot(49..73, None)));
+        assert_eq!((panel.shop.items.len(), panel.shop.page), (73, 5));
+        assert_eq!(panel.shop.numbers(), 3..8);
+        click(&mut panel, Press::Page(7));
+        assert_eq!(panel.shop.shown().len(), 3);
+        assert!(panel.items.iter().all(|i| i.press != Press::Turn(true)));
+        // Back to the others.
+        click(&mut panel, Press::Group(Group::Games));
+        assert_eq!(panel.needs(), []);
+    }
+
+    #[test]
+    fn steam_may_not_answer() {
+        let mut panel = opened(Lang::En);
+        click(&mut panel, Press::Steam);
+        assert_eq!(panel.needs().len(), 1);
+        panel.lot(None);
+        assert_eq!(panel.needs(), []);
+        click(&mut panel, Press::Steam);
+        assert_eq!(panel.needs(), [Need::Lot(None)]);
+    }
+
+    /// The font inside the program has only some icons: the rest would come
+    /// out as an empty box.
+    #[test]
+    fn every_icon_is_in_the_font() -> Result<()> {
+        let gpu = Gpu::new()?;
+        let own = [CLOSE, FRAME, PERSON, NONE, SHOP, BEFORE, AFTER];
+        for icon in own.into_iter().chain(GROUPS.map(glyph)) {
+            assert!(crate::paper::has_icon(&gpu, icon)?, "{icon:?}");
+        }
+        assert!(!crate::paper::has_icon(&gpu, '\u{e000}')?);
+        Ok(())
     }
 
     /// No word is cut, in any language.
@@ -622,13 +988,15 @@ mod tests {
                 check(frame.key, 21.0, 700.0, page.name.w)?;
             }
             for group in GROUPS {
-                check(words::group(group), 10.5, 600.0, INNER / 6.0 - 4.0)?;
+                check(words::group(group), 10.5, 600.0, INNER / 7.0 - 4.0)?;
             }
             for (name, _) in PACES {
                 check(name, 12.0, 600.0, page.paces.w / 4.0 - 4.0)?;
             }
             check("none", 12.0, 600.0, page.none.w - 28.0)?;
             check("pace", 12.5, 600.0, page.pace.w)?;
+            check("silent", 13.0, 500.0, page.grid.w)?;
+            check("coming", 13.0, 500.0, page.grid.w)?;
             for name in ["older", "closed"] {
                 // Two lines of it.
                 check(name, 12.0, 500.0, page.hint.w * 1.85)?;

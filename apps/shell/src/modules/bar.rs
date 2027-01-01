@@ -2303,7 +2303,8 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     if let Some(picture) = ui.state.avatar.clone() {
         if framed {
             let key = crate::state::image_key("avatar");
-            ui.p.image(key, &picture, round, round.w / 2.0);
+            let corners = ui.state.frames.corners(round.w);
+            ui.p.image(key, &picture, round, corners);
             return;
         }
         avatar(ui, shape, &picture, (a, b), hovered);
@@ -2318,7 +2319,7 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
         (pal.surface_container_high, a, b)
     };
     if framed {
-        ui.p.circle(cx, cy, round.w / 2.0, inner);
+        ui.p.rect(round, ui.state.frames.corners(round.w), inner);
     } else {
         ui.p.rect_gradient(shape, side / 2.0, a, b);
         ui.p.circle(cx, cy, side / 2.0 - 2.5, inner);

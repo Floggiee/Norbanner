@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -47,14 +48,16 @@ use windows::{
 };
 
 use crate::{
-    bar::{self, Place},
+    bar::{self, Framed, Place},
+    film::Film,
     gpu::{Gpu, Layer, Scene},
     log,
     marks::{self, Mark},
-    painter::Painter,
-    panel::{Choice, Panel, SHADOW, Trouble},
+    painter::{Painter, What},
+    panel::{Choice, Need, Panel, SHADOW, Trouble},
     pictures,
     settings::{self, Settings},
+    steam::{self, News, Steam},
     theme::Theme,
 };
 
@@ -68,6 +71,8 @@ const EVERY: Duration = Duration::from_micros(33_333);
 /// Between two looks at what there is, and with nothing to draw.
 const LOOKS: Duration = Duration::from_millis(500);
 const IDLE: Duration = Duration::from_millis(200);
+/// Until Steam is asked again for a frame that did not come.
+const AGAIN: Duration = Duration::from_secs(60);
 /// How long the panel takes to come, in seconds.
 const COMES: f32 = 0.12;
 /// Where the time starts, and where it goes back to the start: counted
@@ -114,7 +119,12 @@ struct App {
     screens: Vec<HWND>,
     looked: Option<Instant>,
     /// What the bar was last told, and whether it understood.
-    told: Option<(HWND, bool)>,
+    told: Option<(HWND, Framed)>,
+    /// Who asks Steam, from the first time it is needed.
+    steam: Option<Steam>,
+    /// The chosen one of Steam's, by the name of its picture, and when to
+    /// ask for it again while it has not come.
+    film: Option<(String, Result<Arc<Film>, Instant>)>,
     trouble: Option<Trouble>,
     /// The frames' own time, in seconds.
     time: f64,
@@ -344,6 +354,12 @@ unsafe extern "system" fn on_panel(
             }
             panel(&mut |p| p.release(at));
         }
+        WM_MOUSEWHEEL => {
+            let down = (wparam.0 >> 16) as u16 as i16;
+            if down != 0 {
+                panel(&mut |p| p.turn(down < 0));
+            }
+        }
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
             if key == VK_ESCAPE.0 {
@@ -470,6 +486,8 @@ impl App {
             screens: Vec::new(),
             looked: None,
             told: None,
+            steam: None,
+            film: None,
             trouble: None,
             time: START,
             turned: false,
@@ -477,6 +495,64 @@ impl App {
             calm: false,
             dark: false,
             locked: false,
+        }
+    }
+
+    /// The frame around the picture, if it has one and it is here.
+    fn what(&self) -> Option<What> {
+        if let Some(frame) = self.settings.frame() {
+            return Some(What::Own(frame));
+        }
+        let item = self.settings.steam()?;
+        match &self.film {
+            Some((name, Ok(film))) if *name == item.moving => Some(What::Film(film.clone())),
+            _ => None,
+        }
+    }
+
+    /// Asks Steam for what is missing, and takes what came.
+    fn shop(&mut self, now: Instant) {
+        let chosen = self.settings.steam();
+        match (chosen, &self.film) {
+            (None, _) => self.film = None,
+            (Some(item), Some((name, film)))
+                if *name == item.moving && film.as_ref().err().is_none_or(|at| now < *at) => {}
+            (Some(item), _) => {
+                // On its way: no sooner than that, again.
+                self.film = Some((item.moving.clone(), Err(now + AGAIN)));
+                self.steam.get_or_insert_with(Steam::new).film(item.clone());
+            }
+        }
+        if let Some(open) = &mut self.open {
+            let lang = open.panel.lang;
+            for need in open.panel.needs() {
+                let steam = self.steam.get_or_insert_with(Steam::new);
+                match need {
+                    Need::Lot(from) => steam.lot(from, lang),
+                    Need::Stills(page, items) => steam.stills(page, items.into_iter()),
+                }
+            }
+        }
+        while let Some(news) = self.steam.as_ref().and_then(Steam::news) {
+            let panel = self.open.as_mut().map(|open| &mut open.panel);
+            match (news, panel) {
+                (News::Lot(lot), Some(panel)) => panel.lot(lot),
+                (News::Still(name, film), Some(panel)) => panel.still(name, film),
+                (News::Film(name, Some(film)), _) => {
+                    if let Some((wanted, here)) = &mut self.film
+                        && *wanted == name
+                    {
+                        *here = Ok(film);
+                        // The bar is told at once.
+                        self.looked = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(open) = &mut self.open {
+            let film = self.film.as_ref().and_then(|(_, film)| film.as_ref().ok());
+            open.panel.film = film.cloned();
         }
     }
 
@@ -493,7 +569,12 @@ impl App {
                 Some(Trouble::Closed)
             }
             Some(control) => {
-                let news = (control, self.settings.frame().is_some());
+                let framed = match self.what() {
+                    None => Framed::No,
+                    Some(what) if what.square() => Framed::Square,
+                    Some(_) => Framed::Round,
+                };
+                let news = (control, framed);
                 if self.told == Some(news) {
                     self.trouble.filter(|t| *t != Trouble::Closed)
                 } else {
@@ -546,6 +627,7 @@ impl App {
             return LOOKS;
         }
         self.last = now;
+        self.shop(now);
         self.look(now);
         // In the panel they always move: that is what it is for.
         let pace = if self.calm && self.open.is_none() {
@@ -585,9 +667,10 @@ impl App {
 
     /// Draws all that shows. False when nothing does.
     fn draw(&mut self, now: Instant) -> Result<bool> {
-        let frame = self.settings.frame();
-        let wanted: Vec<(HWND, usize, Place)> = (self.screens.iter())
-            .filter_map(|&screen| Some((screen, frame?, bar::place(screen)?)))
+        let what = self.what();
+        let wanted: Vec<(HWND, Place)> = (self.screens.iter())
+            .filter(|_| what.is_some())
+            .filter_map(|&screen| Some((screen, bar::place(screen)?)))
             .collect();
         if self.stage.is_none() {
             if wanted.is_empty() && self.open.is_none() || now < self.again {
@@ -605,12 +688,15 @@ impl App {
         let screens = &self.screens;
         stage.marks.retain(|m| screens.contains(&m.screen));
         for mark in &mut stage.marks {
-            if !wanted.iter().any(|(screen, ..)| *screen == mark.screen) {
+            if !wanted.iter().any(|(screen, _)| *screen == mark.screen) {
                 mark.hide();
             }
         }
         let mut changed = false;
-        for (screen, frame, mut place) in wanted.iter().copied() {
+        for (screen, mut place) in wanted.iter().copied() {
+            let Some(what) = &what else {
+                break;
+            };
             place.solid *= turn;
             let at = (stage.marks.iter()).position(|m| m.screen == screen);
             let at = match at {
@@ -620,7 +706,7 @@ impl App {
                     stage.marks.len() - 1
                 }
             };
-            changed |= stage.marks[at].draw(&stage.gpu, &mut stage.painter, frame, place, time)?;
+            changed |= stage.marks[at].draw(&stage.gpu, &mut stage.painter, what, place, time)?;
         }
         if let Some(open) = &mut self.open {
             if stage.panel.is_none() {
@@ -722,6 +808,7 @@ impl App {
             self.settings = open.panel.settings.clone();
             self.settings.save();
             self.looked = None;
+            steam::forget_others(self.settings.steam());
         }
     }
 
@@ -735,7 +822,7 @@ impl App {
             }
         }
         if let Some(control) = bar::control() {
-            bar::tell(control, self.hwnd, false);
+            bar::tell(control, self.hwnd, Framed::No);
         }
     }
 }

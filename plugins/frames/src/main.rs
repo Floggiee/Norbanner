@@ -11,6 +11,7 @@
 
 mod app;
 mod bar;
+mod film;
 mod frames;
 mod gpu;
 mod marks;
@@ -19,6 +20,7 @@ mod panel;
 mod paper;
 mod pictures;
 mod settings;
+mod steam;
 #[cfg(test)]
 mod tests;
 mod theme;

@@ -23,13 +23,24 @@ drawn by the graphics card.
 All of them are original drawings. They bring to mind a kind of film or game, but
 carry no one's logos nor characters.
 
+## And Steam's
+
+The **Steam** tab shows the avatar frames of Steam's points shop, page by page, as
+it does. Press one to wear it: it moves, and your picture turns square to fit it.
+
+They belong to Valve and to each game's makers, and none comes with this plugin:
+they are read from Steam while you look at them, and only the one you wear is
+kept on your computer. This plugin is not Valve's, and does not use your Steam
+account. Frames of adult-only games are left out.
+
 ## How it is used
 
 Open it and its panel appears, with your own picture in every frame:
 
 - Press a frame to wear it, or **No frame** to take it off.
 - **Movement**: still, slow, normal or fast.
-- The arrow keys go from one frame to the next, and `Esc` closes the panel.
+- In **Steam**, the numbers, the wheel and the arrow keys go from page to page.
+- In the others, the arrow keys go from one frame to the next, and `Esc` closes the panel.
 
 What you choose shows in the bar at once. To open the panel again, open *Norbanner
 Frames* from the launcher or press *Open* in *Settings → Plugins*.
@@ -45,7 +56,10 @@ the bar does not show, with a game or a film in full screen, or with the screen
 off or locked. With the battery saver on, or Windows' animations off, the frames
 stay still.
 
-It sends nothing over the internet. It reads your account's picture, to show it in
+It uses the internet only for Steam's frames: when you open that tab, it asks
+Steam for the list and its pictures, as a browser would, in your language. It
+sends nothing else about you. The one you wear is kept in
+`%LOCALAPPDATA%\Norbanner\frames`. It reads your account's picture, to show it in
 the panel. Its settings are in
 `%APPDATA%\Norbanner\plugins\frames.json`.
 
@@ -65,7 +79,7 @@ cargo test
 cargo build --release
 ```
 
-It is written in Rust. Each frame is a small program for the graphics card, in
+It is written in Rust. Each frame of its own is a small program for the graphics card, in
 [`shaders`](shaders). The first drawings are a page,
 [`source/prototype.html`](source/prototype.html), and
 [`source/pictures.mjs`](source/pictures.mjs) makes the icon and the picture above.

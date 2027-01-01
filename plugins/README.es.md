@@ -65,7 +65,7 @@ Envía `WM_COPYDATA` a la ventana de clase `NorbannerShellControl`, con `dwData`
 | `wallpaper set <ruta>` | Cambia el fondo de pantalla. |
 | `scheme mode dark`, `scheme mode light` | Cambia el tema. |
 | `workspace <n>` | Va a un escritorio virtual. |
-| `frames <hwnd> [avatar]` | Dice que tu ventana dibuja un marco alrededor de la foto del usuario (desde 0.2.47). |
+| `frames <hwnd> [avatar] [square]` | Dice que tu ventana dibuja un marco alrededor de la foto del usuario (desde 0.2.47). |
 
 El idioma elegido en Norbanner está en `%APPDATA%\Norbanner\shell.json`, en
 `general.language` (`system` es el de Windows). Lee ese archivo, nunca lo escribas.
@@ -90,11 +90,12 @@ mientras la foto no se ve:
 | Bits | Qué son |
 | --- | --- |
 | 0–15, 16–31 | El doble de la x y de la y de su centro, en píxeles de esa ventana. |
-| 32–47 | Cuatro veces el lado de la imagen redonda. |
+| 32–47 | Cuatro veces el lado de la foto con marco. |
 | 48–55 | Cuánto se ve, 0–100. |
 
 Envía `frames <hwnd> avatar`, con tu ventana como número decimal, y la barra dibuja
-la foto redonda y sin su propio anillo mientras esa ventana exista. `frames <hwnd>`
+la foto redonda y sin su propio anillo mientras esa ventana exista. Con
+`frames <hwnd> avatar square` la foto es cuadrada, para un marco que lo sea. `frames <hwnd>`
 solo la devuelve.
 
 ### Varios en un repositorio

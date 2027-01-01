@@ -4,7 +4,10 @@ use std::{fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{frames::named, words::Lang};
+use crate::{frames::named, steam::Item, words::Lang};
+
+/// What `avatar` says when it is one of Steam's.
+const STEAM: &str = "steam";
 
 /// The paces, and how quick each one goes.
 pub const PACES: [(&str, f64); 4] = [
@@ -19,6 +22,9 @@ pub const PACES: [(&str, f64); 4] = [
 pub struct Settings {
     /// The frame around the user's picture; empty for none.
     pub avatar: String,
+    /// The last one chosen of Steam's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steam: Option<Item>,
     pub pace: String,
 }
 
@@ -26,6 +32,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             avatar: "titanium".into(),
+            steam: None,
             pace: "normal".into(),
         }
     }
@@ -79,6 +86,17 @@ impl Settings {
         self.avatar = frame.map_or("", |i| crate::frames::FRAMES[i].key).into();
     }
 
+    /// Steam's frame around the picture, if it has one of those.
+    pub fn steam(&self) -> Option<&Item> {
+        let on = self.avatar == STEAM;
+        self.steam.as_ref().filter(|item| on && item.is_sound())
+    }
+
+    pub fn put_steam(&mut self, item: Item) {
+        self.avatar = STEAM.into();
+        self.steam = Some(item);
+    }
+
     pub fn pace(&self) -> f64 {
         let pace = PACES.iter().find(|(name, _)| *name == self.pace);
         pace.map_or(1.0, |(_, pace)| *pace)
@@ -121,5 +139,12 @@ mod tests {
         );
         some.put(None);
         assert_eq!(some.frame(), None);
+        some.put_steam(Item {
+            moving: "0".repeat(40) + ".png",
+            ..Item::default()
+        });
+        assert!(some.steam().is_some() && some.frame().is_none());
+        some.put(named("comet"));
+        assert!(some.steam().is_none());
     }
 }

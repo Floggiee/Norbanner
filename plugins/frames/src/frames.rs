@@ -68,7 +68,7 @@ mod tests {
         }
         for file in std::fs::read_dir("shaders")? {
             let name = file?.file_name().to_string_lossy().replace(".hlsl", "");
-            let part = name == "common" || name == "end";
+            let part = ["common", "end", "steam"].contains(&name.as_str());
             assert!(part || named(&name).is_some(), "{name} is not listed");
         }
         for group in GROUPS {
