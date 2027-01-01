@@ -502,16 +502,42 @@ pub fn remove(id: &str) -> Result<(), String> {
     edit(|plugins| plugins.retain(|p| p.id != id))
 }
 
-/// Opens an installed plugin.
+/// Tells a plugin that the user opened it, and wants its panel: when it
+/// opens with Norbanner it stays out of the way.
+pub const PANEL: &str = "--panel";
+
+/// Whether this program is an installed plugin that has a panel.
+#[must_use]
+pub fn has_panel(path: &str) -> bool {
+    // Every app the user opens asks this: the list is read only for plugins.
+    let ours = folder().to_string_lossy().to_lowercase();
+    path.to_lowercase().starts_with(&ours) && panel_among(path, &list(), &catalogue())
+}
+
+fn panel_among(path: &str, installed: &[Plugin], known: &[Entry]) -> bool {
+    let plugin = installed.iter().find(|p| p.path.eq_ignore_ascii_case(path));
+    plugin.is_some_and(|plugin| {
+        (known.iter()).any(|e| !e.panel.is_empty() && e.id.eq_ignore_ascii_case(&plugin.id))
+    })
+}
+
+/// Opens an installed plugin, with its panel if it has one.
 ///
 /// # Errors
 /// `not_installed`, or what Windows said.
 pub fn open(id: &str) -> Result<(), String> {
+    open_with(id, crate::launcher::open)
+}
+
+fn open_with(
+    id: &str,
+    open: impl FnOnce(&str) -> Result<(), crate::launcher::LaunchError>,
+) -> Result<(), String> {
     let plugin = find(id)?;
     if plugin.path.is_empty() || !Path::new(&plugin.path).is_file() {
         return Err("not_installed".into());
     }
-    crate::launcher::open(&plugin.path).map_err(|e| e.to_string())
+    open(&plugin.path).map_err(|e| e.to_string())
 }
 
 /// Whether an installed plugin is open now.
@@ -564,7 +590,7 @@ pub fn start() {
         if plugin.autostart
             && !open_now
             && !plugin.path.is_empty()
-            && let Err(error) = open(&plugin.id)
+            && let Err(error) = open_with(&plugin.id, crate::launcher::open_quietly)
         {
             crate::log::line(&format!("the plugin {} did not open: {error}", plugin.id));
         }
@@ -592,6 +618,26 @@ fn sha256(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plugin_with_a_panel_is_asked_for_it() {
+        let plugin = |id: &str, path: &str| Plugin {
+            id: id.into(),
+            path: path.into(),
+            ..Plugin::default()
+        };
+        let installed = [
+            plugin("NobodyNot543/Norbanner/plugins/frames", r"C:\p\frames.exe"),
+            plugin("NobodyNot543/Norbanner/plugins/mascot", r"C:\p\mascot.exe"),
+            plugin("someone/else", r"C:\p\else.exe"),
+        ];
+        let asks = |path| panel_among(path, &installed, &catalogue());
+        assert!(asks(r"c:\P\Frames.exe"));
+        for other in [r"C:\p\mascot.exe", r"C:\p\else.exe", r"C:\p\none.exe"] {
+            assert!(!asks(other), "{other}");
+        }
+        assert!(!has_panel(r"C:\Windows\notepad.exe"));
+    }
 
     #[test]
     fn repositories_are_read_from_links_and_names() {

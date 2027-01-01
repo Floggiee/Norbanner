@@ -59,6 +59,12 @@ pub(crate) fn allow_foreground() {
 }
 
 pub fn open(id: &str) -> Result<(), LaunchError> {
+    let panel = crate::plugins::has_panel(id).then_some(crate::plugins::PANEL);
+    shell_execute(w!("open"), target(id), panel)
+}
+
+/// As [`open`], for what nobody asked for: a plugin keeps its panel closed.
+pub fn open_quietly(id: &str) -> Result<(), LaunchError> {
     shell_execute(w!("open"), target(id), None)
 }
 

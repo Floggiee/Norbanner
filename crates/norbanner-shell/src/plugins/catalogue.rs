@@ -33,6 +33,9 @@ pub struct Entry {
     pub icon: String,
     /// By language; English at least.
     pub description: BTreeMap<String, String>,
+    /// What the button that opens its panel says, by language; empty: it has
+    /// no panel of its own. Started with [`super::PANEL`], it shows it.
+    pub panel: BTreeMap<String, String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -75,6 +78,8 @@ mod tests {
         for entry in list {
             for lang in ["en", "es", "fr", "pt", "zh", "hi", "ar", "bn"] {
                 assert!(entry.description.contains_key(lang), "{} {lang}", entry.id);
+                let button = entry.panel.is_empty() || entry.panel.contains_key(lang);
+                assert!(button, "{} {lang}", entry.id);
             }
         }
     }

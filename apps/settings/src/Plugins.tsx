@@ -16,6 +16,8 @@ export interface Plugin {
 export interface Entry {
   id: string; name: string; kind: string; official: boolean; stays: boolean;
   uses: string[]; icon: string; description: Record<string, string>;
+  /** What opens its panel says, by language; missing or empty: it has none. */
+  panel?: Record<string, string>;
 }
 
 const KINDS = ["companion", "widget", "tool", "media", "launcher"] as const;
@@ -135,6 +137,8 @@ export function Plugins({ t, lang }: { t: Texts; lang: string }) {
 
   const entryOf = (id: string) => catalogue.find((e) => same(e.id, id));
   const about = (entry?: Entry) => entry?.description[lang] ?? entry?.description.en ?? "";
+  /** What the button that opens it says: also while it is open, if it has a panel. */
+  const panel = (id: string) => { const names = entryOf(id)?.panel; return names?.[lang] ?? names?.en; };
   const kindName = (kind: string) => (isKind(kind) ? t.pluginsKindNames[kind] : kind);
   const newer = (p: Plugin) => p.github && p.path !== "" && p.latest !== "" && p.latest !== p.version;
   const failure = error ? <p className="google-fonts-error" role="alert">{error}</p> : null;
@@ -150,9 +154,9 @@ export function Plugins({ t, lang }: { t: Texts; lang: string }) {
       onClick={() => { void run(p.id, () => invoke("install_plugin", { id: p.id })); }}>
       {busy === p.id ? t.pluginsWorking : newer(p) ? `${t.pluginsUpdate} ${version(p.latest)}` : t.pluginsInstall}
     </button> : null}
-    {p.path !== "" && !p.running ? <button type="button" className="tonal-button" disabled={busy !== null}
+    {p.path !== "" && (!p.running || panel(p.id)) ? <button type="button" className="tonal-button" disabled={busy !== null}
       onClick={() => { void run(p.id, () => invoke("open_plugin", { id: p.id })); setTimeout(() => { reload().catch(() => {}); }, 1500); }}>
-      {t.pluginsOpen}
+      {panel(p.id) ?? t.pluginsOpen}
     </button> : null}
     {p.running ? <button type="button" className="text-button plain" disabled={busy !== null}
       onClick={() => { void run(p.id, () => invoke("close_plugin", { id: p.id })); }}>{t.pluginsClose}</button> : null}

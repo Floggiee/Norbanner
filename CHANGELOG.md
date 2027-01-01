@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.48]
+
+### English
+
+- **Change your frame from Settings**: *Settings → Plugins* now has a *Change frame* button for *Norbanner Frames*. Before, while the plugin was open, there was only *Close*, and no way from there to choose another frame.
+- Opening *Norbanner Frames* from the launcher always shows its panel too. Update the plugin to 0.1.1 for this.
+
+### Español
+
+- **Cambia tu marco desde Configuración**: *Configuración → Plugins* tiene ahora un botón *Cambiar marco* para *Norbanner Frames*. Antes, con el plugin abierto, solo salía *Cerrar*, y desde ahí no había forma de elegir otro marco.
+- Al abrir *Norbanner Frames* desde el lanzador también sale siempre su panel. Para esto, actualiza el plugin a la 0.1.1.
+
 ## [0.2.47]
 
 ### English
