@@ -76,7 +76,16 @@ jobs:
         if: github.ref_type == 'tag'
         timeout-minutes: 20
         working-directory: .
-        run: ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path plugins/${{ matrix.plugin }}/target/release/norbanner-${{ matrix.plugin }}.exe
+        # What it said, where it can be read without opening the whole log: a
+        # threat it found and an analysis it could not finish look the same.
+        run: |
+          $program = 'plugins/${{ matrix.plugin }}/target/release/norbanner-${{ matrix.plugin }}.exe'
+          pwsh -NoProfile -File ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path $program *>&1 | Tee-Object antivirus.txt
+          if ($LASTEXITCODE -ne 0) {
+            $said = (Get-Content antivirus.txt | Where-Object { $_.Trim() } | Select-Object -Last 25) -join '%0A'
+            Write-Host "::error title=Microsoft Defender::$said"
+            exit 1
+          }
 
       - name: Publish the plugin
         if: github.ref_type == 'tag'
