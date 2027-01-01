@@ -86,6 +86,8 @@ const WORDS: &[Word] = &[
         "Steam সাড়া দিচ্ছে না। আবার চেষ্টা করতে Steam চাপুন।",
     ]),
     // The groups.
+    ("living", ["Living", "Vivos", "Vivants", "Vivos", "活物", "जीवंत", "حيّة", "জীবন্ত"]),
+    ("terror", ["Horror", "Terror", "Horreur", "Terror", "恐怖", "डरावने", "رعب", "ভৌতিক"]),
     ("jewel", ["Jewels", "Joyas", "Bijoux", "Joias", "珠宝", "आभूषण", "جواهر", "গহনা"]),
     ("light", ["Light", "Luz", "Lumière", "Luz", "光", "रोशनी", "ضوء", "আলো"]),
     ("matter", ["Elements", "Materia", "Matière", "Matéria", "元素", "तत्व", "عناصر", "উপাদান"]),
@@ -93,6 +95,19 @@ const WORDS: &[Word] = &[
     ("games", ["Games", "Juegos", "Jeux", "Jogos", "游戏", "गेम", "ألعاب", "গেম"]),
     ("anime", ["Anime", "Anime", "Anime", "Anime", "动漫", "एनिमे", "أنمي", "অ্যানিমে"]),
     // The frames, by their keys.
+    ("dragon", ["Mechadragon", "Mecadragón", "Mécadragon", "Mecadragão", "机械龙", "यंत्र ड्रैगन", "تنين آلي", "যন্ত্র ড্রাগন"]),
+    ("sawshark", ["Mechashark", "Mecatiburón", "Mécarequin", "Mecatubarão", "机械鲨", "यंत्र शार्क", "قرش آلي", "যন্ত্র হাঙর"]),
+    ("sabers", ["Sabers", "Sables", "Sabres", "Sabres", "光刃", "तलवारें", "سيوف", "তরবারি"]),
+    ("dogfight", ["Dogfight", "Cazas", "Chasseurs", "Caças", "空战", "अंतरिक्ष युद्ध", "معركة", "মহাকাশ যুদ্ধ"]),
+    ("storm", ["Storm", "Tormenta", "Orage", "Tempestade", "雷暴", "तूफ़ान", "عاصفة", "ঝড়"]),
+    ("jade", ["Jade dragon", "Dragón jade", "Dragon jade", "Dragão jade", "玉龙", "जेड ड्रैगन", "تنين اليشم", "জেড ড্রাগন"]),
+    ("cat", ["Cat", "Gato", "Chat", "Gato", "猫", "बिल्ली", "قطة", "বিড়াল"]),
+    ("koi", ["Koi", "Peces koi", "Carpes koï", "Carpas koi", "锦鲤", "कोई मछली", "أسماك كوي", "কোই মাছ"]),
+    ("octopus", ["Octopus", "Pulpo", "Pieuvre", "Polvo", "章鱼", "ऑक्टोपस", "أخطبوط", "অক্টোপাস"]),
+    ("shark", ["Shark", "Tiburón", "Requin", "Tubarão", "鲨鱼", "शार्क", "قرش", "হাঙর"]),
+    ("claws", ["Claws", "Garras", "Griffes", "Garras", "利爪", "पंजे", "مخالب", "নখর"]),
+    ("stalker", ["The stalker", "El acechador", "Le rôdeur", "À espreita", "潜伏者", "घात", "المتربص", "ওত"]),
+    ("reaper", ["The Reaper", "La Parca", "La Faucheuse", "O Ceifador", "死神", "यमदूत", "الحاصد", "যমদূত"]),
     ("titanium", ["Titanium", "Titanio", "Titane", "Titânio", "钛", "टाइटेनियम", "تيتانيوم", "টাইটানিয়াম"]),
     ("gold", ["Gold", "Oro", "Or", "Ouro", "黄金", "सोना", "ذهب", "সোনা"]),
     ("pearl", ["Pearl", "Perla", "Perle", "Pérola", "珍珠", "मोती", "لؤلؤ", "মুক্তা"]),
@@ -147,6 +162,8 @@ pub fn word(key: &'static str, lang: Lang) -> &'static str {
 
 pub fn group(group: Group) -> &'static str {
     match group {
+        Group::Living => "living",
+        Group::Terror => "terror",
         Group::Jewel => "jewel",
         Group::Light => "light",
         Group::Matter => "matter",

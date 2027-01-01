@@ -6,8 +6,9 @@ The release workflow copies the section of the version being published.
 
 ### English
 
-- The first version: **44 moving round frames** for your picture in Norbanner's bar.
-- Six groups: jewels, light, elements, films, games and anime.
+- The first version: frames for your picture in Norbanner's bar.
+- **13 living frames**: a mechanical dragon and a shark that bite, swords of light, a space battle, a storm, a jade dragon, a cat, koi, an octopus, a shark, and three of horror. They look at your mouse and answer when you press your picture.
+- **44 moving rings**, perfectly round: jewels, light, elements, films, games and anime.
 - A panel that shows them all with your own picture, and four speeds.
 - **Steam's avatar frames**, page by page, with your picture square to fit them.
 - It draws nothing while the bar does not show, and stays still with the battery saver on.
@@ -15,8 +16,9 @@ The release workflow copies the section of the version being published.
 
 ### Español
 
-- La primera versión: **44 marcos redondos animados** para tu foto en la barra de Norbanner.
-- Seis grupos: joyas, luz, materia, cine, juegos y anime.
+- La primera versión: marcos para tu foto en la barra de Norbanner.
+- **13 marcos vivos**: un dragón y un tiburón mecánicos que muerden, espadas de luz, una batalla espacial, una tormenta, un dragón de jade, un gato, peces koi, un pulpo, un tiburón y tres de terror. Miran tu ratón y responden cuando pulsas tu foto.
+- **44 aros animados**, perfectamente redondos: joyas, luz, materia, cine, juegos y anime.
 - Un panel que los muestra todos con tu propia foto, y cuatro velocidades.
 - **Los marcos de avatar de Steam**, página por página, con tu foto cuadrada para que encajen.
 - No dibuja nada mientras la barra no se ve, y se queda quieto con el ahorro de batería activado.

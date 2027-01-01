@@ -29,14 +29,14 @@
       "uses": ["bar", "language"],
       "icon": "art/icon.png",
       "description": {
-        "en": "Moving round frames for your picture in the bar: 44, from gold and neon to ones inspired by films, games and anime.",
-        "es": "Marcos redondos animados para tu foto en la barra: 44, desde oro y neón hasta otros inspirados en cine, juegos y anime.",
-        "fr": "Des cadres ronds animés pour votre photo dans la barre : 44, de l'or et du néon à ceux inspirés du cinéma, des jeux et des animes.",
-        "pt": "Molduras redondas animadas para sua foto na barra: 44, do ouro e neon às inspiradas em filmes, jogos e anime.",
-        "zh": "为栏中的头像加上圆形动态边框：共 44 款，从黄金、霓虹到以电影、游戏和动漫为灵感的款式。",
-        "hi": "बार में आपकी फ़ोटो के लिए चलते हुए गोल फ़्रेम: कुल 44, सोने और नियॉन से लेकर फ़िल्मों, गेम और एनिमे से प्रेरित तक।",
-        "ar": "إطارات دائرية متحركة لصورتك في الشريط: 44 إطارًا، من الذهب والنيون إلى إطارات مستوحاة من الأفلام والألعاب والأنمي.",
-        "bn": "বারে আপনার ছবির জন্য চলমান গোল ফ্রেম: মোট ৪৪টি, সোনা ও নিয়ন থেকে সিনেমা, গেম ও অ্যানিমে থেকে অনুপ্রাণিত পর্যন্ত।"
+        "en": "Frames that come alive around your picture in the bar: a dragon that bites, a cat, a storm, the Reaper, 44 moving rings, and Steam's avatar frames.",
+        "es": "Marcos con vida alrededor de tu foto en la barra: un dragón que muerde, un gato, una tormenta, la Parca, 44 aros animados y los marcos de avatar de Steam.",
+        "fr": "Des cadres vivants autour de votre photo dans la barre : un dragon qui mord, un chat, un orage, la Faucheuse, 44 anneaux animés et les cadres d'avatar de Steam.",
+        "pt": "Molduras com vida ao redor da sua foto na barra: um dragão que morde, um gato, uma tempestade, o Ceifador, 44 anéis animados e as molduras de avatar da Steam.",
+        "zh": "让栏中头像的边框活起来：会咬人的巨龙、猫、雷暴、死神，44 款动态圆环，还有 Steam 头像框。",
+        "hi": "बार में आपकी फ़ोटो के चारों ओर जीवंत फ़्रेम: काटने वाला ड्रैगन, बिल्ली, तूफ़ान, यमदूत, 44 चलते हुए छल्ले और Steam के अवतार फ़्रेम।",
+        "ar": "إطارات حيّة حول صورتك في الشريط: تنين يعضّ، وقطة، وعاصفة، وحاصد الأرواح، و44 حلقة متحركة، وإطارات الصور الرمزية من Steam.",
+        "bn": "বারে আপনার ছবির চারপাশে জীবন্ত ফ্রেম: কামড় দেওয়া ড্রাগন, বিড়াল, ঝড়, যমদূত, ৪৪টি চলমান বলয় আর Steam-এর অ্যাভাটার ফ্রেম।"
       }
     },
     {

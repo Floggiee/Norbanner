@@ -66,7 +66,14 @@ fn device(driver: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)
 
 impl Gpu {
     pub fn new() -> Result<Self> {
-        let (d3d, ctx) = device(D3D_DRIVER_TYPE_HARDWARE)
+        // To try how it goes on a computer without a graphics card.
+        let bare = cfg!(test) && std::env::var_os("FRAMES_SOFTWARE").is_some();
+        let first = if bare {
+            D3D_DRIVER_TYPE_WARP
+        } else {
+            D3D_DRIVER_TYPE_HARDWARE
+        };
+        let (d3d, ctx) = device(first)
             .or_else(|_| device(D3D_DRIVER_TYPE_WARP))
             .context("could not create a Direct3D 11 device")?;
         let dxgi: IDXGIDevice = d3d.cast()?;

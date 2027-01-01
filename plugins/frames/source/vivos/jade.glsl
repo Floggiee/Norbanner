@@ -23,7 +23,7 @@ float map(vec3 p){float r=length(p.xy);float b=mod(K[0]-atan(p.x,p.y),TAU);if(b>
  gL=9.;gG=9.;for(int i=CERO;i<2;i++){vec3 a=P1[i*5],c=P1[i*5+1],d=P1[i*5+2],f=P1[i*5+3],u=P1[i*5+4];if(length(p-c)>.5)continue;gL=min(gL,smin(cono(p,a,c,.075,.045),cono(p,c,d,.045,.030),.03));
    vec3 q=p-d;q=vec3(dot(q,f),dot(q,u),q.z);gL=smin(gL,length(q)-.045,.02);q.x=q.x;for(int j=CERO;j<3;j++){float s=float(j)-1.;{vec3 m=vec3(.085,-.03+s*.065,.045);gG=min(gG,min(cono(q,vec3(.02,-.01,0),m,.022,.018),cono(q,m,vec3(.10,-.11+s*.085,-.005),.018,.003)));}}
    }
- vec3 h=aCab(p);float lej=length(h-vec3(.08,.05,0))-.62;gH=lej;gJ=lej;if(lej<.25){vec3 o=vec3(h.xy,abs(h.z));
+ vec3 h=aCab(p);float lej=length(h-vec3(.08,.05,0))-.62;gH=lej;gJ=lej;if(lej<.10){vec3 o=vec3(h.xy,abs(h.z));
   float d=elip(h,vec3(.135,.098,.098));d=smin(d,cono(o,vec3(.08,.0,0),vec3(.30,-.005,0),.078,.050),.05);d=smin(d,elip(o-vec3(.315,.018,.022),vec3(.048,.040,.040)),.03);
   d=smin(d,cono(o,vec3(.15,.055,.055),vec3(-.02,.095,.082),.022,.032),.025);d=smin(d,elip(o-vec3(.0,-.035,.07),vec3(.09,.06,.05)),.03);
   float c=K[2]*.62;vec3 j=o-vec3(-.01,-.05,0);j.xy=rot(c)*j.xy;float m=cono(j,vec3(.02,-.012,0),vec3(.265,-.005,0),.052,.030);m=smin(m,cono(j,vec3(.20,-.02,0),vec3(.20,-.10,0),.022,.004),.02);

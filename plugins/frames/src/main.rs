@@ -14,6 +14,7 @@ mod bar;
 mod film;
 mod frames;
 mod gpu;
+mod living;
 mod marks;
 mod painter;
 mod panel;

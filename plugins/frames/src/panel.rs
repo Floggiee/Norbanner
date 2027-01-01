@@ -10,7 +10,8 @@ use crate::{
     film::Film,
     frames::{FRAMES, GROUPS, Group, of},
     gpu::{Canvas, Gpu},
-    painter::{ROOM, Ring, STEAM_ROOM, What},
+    living::{Life, Pointer},
+    painter::{LIVING_ROOM, ROOM, Ring, STEAM_ROOM, What},
     paper::{Paper, Rect, Style},
     pictures::Picture,
     settings::{PACES, Settings},
@@ -32,6 +33,8 @@ const COLUMNS: usize = 5;
 /// Of Steam's, in each page; and how many pages can be gone to at once.
 const EACH: usize = 10;
 const NUMBERS: usize = 5;
+/// The height of each row of groups.
+const TAB: f32 = 33.0;
 const CELL: (f32, f32) = ((INNER - 4.0 * 6.0) / 5.0, 88.0);
 
 const CLOSE: char = '\u{e5cd}';
@@ -44,6 +47,8 @@ const AFTER: char = '\u{e5cc}';
 
 fn glyph(group: Group) -> char {
     match group {
+        Group::Living => '\u{e91d}',
+        Group::Terror => '\u{f89a}',
         Group::Jewel => '\u{ead5}',
         Group::Light => '\u{e3e4}',
         Group::Matter => '\u{e798}',
@@ -197,6 +202,12 @@ pub struct Panel {
     items: Vec<Item>,
     hover: Option<usize>,
     held: Option<usize>,
+    /// Where the pointer is, in its own measures, and whether it just
+    /// touched something.
+    at: Option<(f32, f32)>,
+    touch: bool,
+    /// The living ones that show: the large one or not, and which.
+    lives: Vec<(bool, usize, Life)>,
     /// It has to be painted again.
     pub stale: bool,
 }
@@ -235,7 +246,7 @@ impl Page {
         let (name, kind) = (row(26.0, 30.0), row(55.0, 18.0));
         let none = row(90.0, 34.0);
         y += LARGE + 8.0;
-        let groups = Rect::new(x, y, INNER, 48.0);
+        let groups = Rect::new(x, y, INNER, 2.0 * TAB);
         y += groups.h + 10.0;
         let grid = Rect::new(x, y, INNER, 2.0 * CELL.1 + 6.0);
         y += grid.h + 10.0;
@@ -294,6 +305,28 @@ fn steam_in(large: Rect) -> Rect {
     large.grown(-large.w * 0.06)
 }
 
+/// The groups, in two rows; Steam's is twice as wide, at the end.
+fn tabs(track: Rect) -> impl Iterator<Item = Rect> {
+    let wide = track.w / COLUMNS as f32;
+    (0..=GROUPS.len()).map(move |i| {
+        let (column, row) = ((i % COLUMNS) as f32, (i / COLUMNS) as f32);
+        let (x, y) = (track.x + column * wide, track.y + row * TAB);
+        let last = if i == GROUPS.len() { 2.0 } else { 1.0 };
+        Rect::new(x, y, wide * last, TAB)
+    })
+}
+
+/// Where the pointer is for the one in this square, if it is there.
+fn pointer_in(square: Rect, at: Option<(f32, f32)>, touch: bool) -> Option<Pointer> {
+    let (x, y) = at.filter(|at| square.holds(*at))?;
+    let (cx, cy) = square.center();
+    let radius = square.w / LIVING_ROOM / 2.0;
+    Some(Pointer {
+        at: ((x - cx) / radius, (cy - y) / radius),
+        touch,
+    })
+}
+
 /// `n` equal parts of a track.
 fn parts(track: Rect, n: usize) -> impl Iterator<Item = Rect> {
     let wide = track.w / n as f32;
@@ -302,7 +335,7 @@ fn parts(track: Rect, n: usize) -> impl Iterator<Item = Rect> {
 
 impl Panel {
     pub fn open(settings: Settings, lang: Lang, theme: Theme, scale: f32) -> Self {
-        let group = settings.frame().map_or(Group::Jewel, |i| FRAMES[i].group);
+        let group = settings.frame().map_or(GROUPS[0], |i| FRAMES[i].group);
         let steam = settings.steam().is_some();
         let mut panel = Self {
             settings,
@@ -318,6 +351,9 @@ impl Panel {
             items: Vec::new(),
             hover: None,
             held: None,
+            at: None,
+            touch: false,
+            lives: Vec::new(),
             stale: true,
         };
         panel.arrange();
@@ -338,7 +374,7 @@ impl Panel {
         let mut put = |rect, press| items.push(Item { rect, press });
         put(page.none, Press::None);
         let groups = GROUPS.map(Press::Group).into_iter().chain([Press::Steam]);
-        for (rect, press) in parts(page.groups, GROUPS.len() + 1).zip(groups) {
+        for (rect, press) in tabs(page.groups).zip(groups) {
             put(rect, press);
         }
         if self.steam {
@@ -397,6 +433,7 @@ impl Panel {
     }
 
     pub fn pointer(&mut self, at: Option<(i32, i32)>) {
+        self.at = at.map(|at| self.inside(at));
         let hover = at.and_then(|at| self.item_at(at));
         if hover != self.hover {
             self.hover = hover;
@@ -405,6 +442,7 @@ impl Panel {
     }
 
     pub fn press(&mut self, at: (i32, i32)) {
+        (self.at, self.touch) = (Some(self.inside(at)), true);
         self.held = self.item_at(at);
         self.stale = true;
     }
@@ -501,10 +539,45 @@ impl Panel {
         self.pick(Press::Frame(all[next]))
     }
 
+    /// The living ones go on for `d` seconds, each with the pointer when it
+    /// is over it.
+    pub fn live(&mut self, d: f64) {
+        let page = self.page();
+        let touch = std::mem::take(&mut self.touch);
+        let mut all: Vec<(bool, usize, Rect)> = Vec::new();
+        all.extend(self.settings.frame().map(|i| (true, i, page.large)));
+        if !self.steam {
+            let small = of(self.group).enumerate();
+            all.extend(small.map(|(n, i)| (false, i, ring_in(page.cell(n)))));
+        }
+        all.retain(|(_, i, _)| FRAMES[*i].group.lives());
+        self.lives
+            .retain(|(large, i, _)| all.iter().any(|a| (a.0, a.1) == (*large, *i)));
+        for (large, i, square) in all {
+            let pointer = pointer_in(square, self.at, touch);
+            let here = self.lives.iter_mut().find(|l| (l.0, l.1) == (large, i));
+            if let Some((.., life)) = here {
+                life.go(d, pointer);
+            } else if let Some(life) = Life::new(FRAMES[i].key) {
+                self.lives.push((large, i, life));
+            }
+        }
+    }
+
+    /// The living ones begin again.
+    pub fn renew(&mut self) {
+        self.lives.clear();
+    }
+
     /// The frames that show, in pixels of its layer.
     pub fn rings(&self) -> Vec<Ring> {
         let page = self.page();
-        let ring = |what, square: Rect| Ring {
+        let pose = |large: bool, what: &What| {
+            let of = |life: &&(bool, usize, Life)| life.0 == large && *what == What::Own(life.1);
+            self.lives.iter().find(of).map(|(.., life)| life.pose())
+        };
+        let ring = |large, what, square: Rect| Ring {
+            pose: pose(large, &what),
             what,
             corner: (
                 (square.x + SHADOW) * self.scale,
@@ -514,20 +587,24 @@ impl Panel {
             solid: 1.0,
         };
         let large = match (self.settings.frame(), self.settings.steam(), &self.film) {
-            (Some(frame), ..) => Some(ring(What::Own(frame), page.large)),
-            (_, Some(_), Some(film)) => Some(ring(What::Film(film.clone()), steam_in(page.large))),
+            (Some(frame), ..) => Some(ring(true, What::Own(frame), page.large)),
+            (_, Some(_), Some(film)) => {
+                let film = What::Film(film.clone());
+                Some(ring(true, film, steam_in(page.large)))
+            }
             _ => None,
         };
         let mut all: Vec<Ring> = large.into_iter().collect();
         if self.steam {
             for (n, item) in self.shop.shown().iter().enumerate() {
                 if let Some(Some(film)) = self.shop.stills.get(&item.still) {
-                    all.push(ring(What::Film(film.clone()), ring_in(page.cell(n))));
+                    let film = What::Film(film.clone());
+                    all.push(ring(false, film, ring_in(page.cell(n))));
                 }
             }
         } else {
             for (n, i) in of(self.group).enumerate() {
-                all.push(ring(What::Own(i), ring_in(page.cell(n))));
+                all.push(ring(false, What::Own(i), ring_in(page.cell(n))));
             }
         }
         all
@@ -592,9 +669,10 @@ impl Panel {
         let steam = self.settings.steam();
         let large = moved(page.large);
         if steam.is_some() {
-            self.portrait(paper, steam_in(large), true)?;
+            self.portrait(paper, steam_in(large), STEAM_ROOM)?;
         } else {
-            self.portrait(paper, large, false)?;
+            let room = chosen.map_or(ROOM, |i| What::Own(i).room());
+            self.portrait(paper, large, room)?;
         }
         let name = match (chosen, steam) {
             (Some(i), _) => self.word(FRAMES[i].key),
@@ -702,19 +780,16 @@ impl Panel {
                 if hover > 0.0 {
                     paper.rect(r, round, faded(t.ink, hover))?;
                 }
-                self.with_icon(paper, r, NONE, self.word("none"), t.ink)
+                self.with_icon(paper, r, NONE, self.word("none"), (12.0, t.ink))
             }
             Press::Group(group) => {
                 let fg = part(!self.steam && group == self.group)?;
-                paper.icon(glyph(group), (cx, r.y + 17.0), 19.0, fg)?;
-                let words = Rect::new(r.x + 2.0, r.y + 28.0, r.w - 4.0, 14.0);
-                paper.text(self.word(words::group(group)), words, centered(10.5), fg)
+                let name = self.word(words::group(group));
+                self.with_icon(paper, r, glyph(group), name, (11.0, fg))
             }
             Press::Steam => {
                 let fg = part(self.steam)?;
-                paper.icon(SHOP, (cx, r.y + 17.0), 19.0, fg)?;
-                let words = Rect::new(r.x + 2.0, r.y + 28.0, r.w - 4.0, 14.0);
-                paper.text("Steam", words, centered(10.5), fg)
+                self.with_icon(paper, r, SHOP, "Steam", (11.0, fg))
             }
             Press::Page(number) => {
                 let fg = part(number == self.shop.page)?;
@@ -725,18 +800,18 @@ impl Panel {
                 paper.icon(if on { AFTER } else { BEFORE }, (cx, cy), 19.0, fg)
             }
             Press::Frame(_) | Press::Item(_) => {
-                let (name, on, square) = match item.press {
+                let (name, on, room) = match item.press {
                     Press::Item(n) => {
                         let Some(one) = self.shop.shown().get(n) else {
                             return Ok(());
                         };
                         let chosen = self.settings.steam();
                         let on = chosen.is_some_and(|c| c.moving == one.moving);
-                        (one.title.as_str(), on, true)
+                        (one.title.as_str(), on, STEAM_ROOM)
                     }
                     Press::Frame(frame) => {
                         let on = self.settings.frame() == Some(frame);
-                        (self.word(FRAMES[frame].key), on, false)
+                        (self.word(FRAMES[frame].key), on, What::Own(frame).room())
                     }
                     _ => return Ok(()),
                 };
@@ -748,7 +823,7 @@ impl Panel {
                 if hover > 0.0 {
                     paper.rect(r, round, faded(t.ink, hover))?;
                 }
-                self.portrait(paper, ring_in(r), square)?;
+                self.portrait(paper, ring_in(r), room)?;
                 let words = Rect::new(r.x + 1.0, r.bottom() - 21.0, r.w - 2.0, 16.0);
                 let ink = if on { t.ink } else { t.soft_ink };
                 paper.text(name, words, centered(10.5), ink)
@@ -767,27 +842,29 @@ impl Panel {
         r: Rect,
         glyph: char,
         name: &str,
-        ink: crate::theme::Ink,
+        (size, ink): (f32, crate::theme::Ink),
     ) -> Result<()> {
         let (cx, cy) = r.center();
-        let style = self.style(12.0, 600.0);
-        let wide = crate::paper::width(paper.gpu, name, style)?.min(r.w - 28.0);
-        let left = cx - (wide + 22.0) / 2.0;
-        paper.icon(glyph, (left + 8.5, cy), 17.0, ink)?;
+        let style = self.style(size, 600.0);
+        // The icon, and some air after it.
+        let (icon, beside) = (size * 1.42, size * 1.8);
+        let wide = crate::paper::width(paper.gpu, name, style)?.min(r.w - beside - 6.0);
+        let left = cx - (wide + beside) / 2.0;
+        paper.icon(glyph, (left + icon / 2.0, cy), icon, ink)?;
         paper.text(
             name,
-            Rect::new(left + 22.0, r.y, wide + 2.0, r.h),
+            Rect::new(left + beside, r.y, wide + 2.0, r.h),
             style,
             ink,
         )
     }
 
-    /// What the frame of this square goes around: a round picture, or a
-    /// square one for Steam's.
-    fn portrait(&self, paper: &Paper, place: Rect, square: bool) -> Result<()> {
+    /// What the frame of this square goes around, as large as `room` says: a
+    /// round picture, or a square one for Steam's.
+    fn portrait(&self, paper: &Paper, place: Rect, room: f32) -> Result<()> {
         let t = &self.theme;
-        let r = picture_in(place, if square { STEAM_ROOM } else { ROOM });
-        let round = if square { 0.0 } else { r.w / 2.0 };
+        let r = picture_in(place, room);
+        let round = if room == STEAM_ROOM { 0.0 } else { r.w / 2.0 };
         match &self.picture {
             Some(picture) => paper.picture(&picture.pixels, picture.side, r, round),
             None => {
@@ -988,7 +1065,12 @@ mod tests {
                 check(frame.key, 21.0, 700.0, page.name.w)?;
             }
             for group in GROUPS {
-                check(words::group(group), 10.5, 600.0, INNER / 7.0 - 4.0)?;
+                check(
+                    words::group(group),
+                    11.0,
+                    600.0,
+                    INNER / 5.0 - 11.0 * 1.8 - 6.0,
+                )?;
             }
             for (name, _) in PACES {
                 check(name, 12.0, 600.0, page.paces.w / 4.0 - 4.0)?;

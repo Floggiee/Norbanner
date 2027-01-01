@@ -1,15 +1,42 @@
 <p align="center">
-  <img src="art/frames.png" width="735" alt="Los 44 marcos, cada uno alrededor de una foto redonda">
+  <img src="art/living.png" width="735" alt="Los 13 marcos vivos, cada uno alrededor de una foto redonda">
 </p>
 
 # Norbanner Frames
 
-Marcos redondos animados para tu foto en la barra de Norbanner. Finos,
-perfectamente redondos y dibujados por la tarjeta gráfica.
+Marcos vivos y animados para tu foto en la barra de Norbanner, dibujados por la
+tarjeta gráfica.
 
 [Read it in English](README.md)
 
-## Los 44 marcos
+## Los 13 vivos
+
+Se mueven solos, miran al ratón cuando se acerca a tu foto y responden cuando la
+pulsas.
+
+| | |
+| --- | --- |
+| **Mecadragón** | Compuertas de acero con dientes que se cierran de golpe y vuelven a abrirse. |
+| **Mecatiburón** | Dos filas de dientes que giran como una sierra. |
+| **Sables** | Dos espadas de luz que rodean tu foto y chocan. |
+| **Cazas** | Tu foto es una luna, con cuatro naves persiguiéndose alrededor. |
+| **Tormenta** | Bobinas de cobre con rayos que saltan de una a otra. |
+| **Dragón jade** | Se enrosca alrededor de tu foto y echa fuego. |
+| **Gato** | Pasea por el borde, se sienta a mirarte y salta por delante. |
+| **Peces koi** | Dos peces, como en un estanque. |
+| **Pulpo** | Abraza tu foto con los tentáculos. |
+| **Tiburón** | Da vueltas y salta por encima cuando menos lo esperas. |
+| **Garras** | Una mano oxidada tamborilea con sus cuchillas sobre tu foto… y la rasga. |
+| **El acechador** | Alguien se asoma por detrás, cada vez con otra máscara. |
+| **La Parca** | Sujeta tu foto con dedos de hueso, y su guadaña da la vuelta. |
+
+## Los 44 aros
+
+<p align="center">
+  <img src="art/frames.png" width="735" alt="Los 44 aros, cada uno alrededor de una foto redonda">
+</p>
+
+Finos y perfectamente redondos.
 
 | | |
 | --- | --- |
@@ -58,8 +85,10 @@ Windows apagadas, los marcos se quedan quietos.
 
 Solo usa internet para los marcos de Steam: cuando abres esa pestaña le pide a Steam
 la lista y sus imágenes, como haría un navegador, en tu idioma. No envía nada más
-de ti. El que llevas puesto se guarda en `%LOCALAPPDATA%\Norbanner\frames`. Lee la foto de tu cuenta para mostrarla en el
-panel. Sus ajustes están en
+de ti. El que llevas puesto se guarda en `%LOCALAPPDATA%\Norbanner\frames`. Lee la foto
+de tu cuenta para mostrarla en el panel. Con un marco vivo puesto, mira dónde está
+el ratón y si su botón está pulsado, solo para que el marco responda: no guarda
+nada de eso. Sus ajustes están en
 `%APPDATA%\Norbanner\plugins\frames.json`.
 
 ## Instalar
@@ -79,9 +108,12 @@ cargo build --release
 ```
 
 Está escrito en Rust. Cada marco es un pequeño programa para la tarjeta gráfica, en
-[`shaders`](shaders). Los primeros dibujos son una página,
+[`shaders`](shaders); lo que hacen los vivos está en
+[`src/living.rs`](src/living.rs). Los primeros dibujos son una página,
 [`source/prototype.html`](source/prototype.html), y
-[`source/pictures.mjs`](source/pictures.mjs) hace el icono y la imagen de arriba.
+[`source/pictures.mjs`](source/pictures.mjs) hace el icono y la imagen
+de los aros. Los vivos se diseñaron en [`source/vivos`](source/vivos), y allí
+`hlsl.py` trae sus dibujos aquí.
 
 ## Licencia
 

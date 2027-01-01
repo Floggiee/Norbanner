@@ -24,7 +24,8 @@ use crate::{
     film::Film,
     frames::{FRAMES, Frame, GROUPS, named, of},
     gpu::{Canvas, Gpu},
-    painter::{Painter, ROOM, Ring, What},
+    living::{Life, Pose},
+    painter::{Painter, Ring, What},
     panel::{Need, Panel, Trouble},
     pictures::Picture,
     settings::Settings,
@@ -123,18 +124,31 @@ fn drawn(
     Ok((whole, pixels(gpu, &texture, whole)?))
 }
 
-/// Every frame, large and as in the bar: a ring that hides nothing of the
+/// How that one is after some time, if it is a living one.
+fn posed(frame: usize, after: f64) -> Option<Pose> {
+    let mut life = Life::new(FRAMES[frame].key)?;
+    for _ in 0..(after * 30.0) as usize {
+        life.go(1.0 / 30.0, None);
+    }
+    Some(life.pose())
+}
+
+/// Every ring, large and as in the bar: one that hides nothing of the
 /// picture, perfectly round, inside its square, and that moves.
 #[test]
 fn every_frame_is_a_ring() -> Result<()> {
     let (gpu, mut painter) = easel()?;
     for side in [57_u32, 240] {
         for (frame, Frame { key, .. }) in FRAMES.iter().enumerate() {
+            if FRAMES[frame].group.lives() {
+                continue;
+            }
             let ring = Ring {
                 what: What::Own(frame),
                 corner: (0.0, 0.0),
                 side: side as f32,
                 solid: 1.0,
+                pose: None,
             };
             let mut before = Vec::new();
             for time in [6.0, 9.5, 3599.0] {
@@ -170,6 +184,53 @@ fn every_frame_is_a_ring() -> Result<()> {
     Ok(())
 }
 
+/// Every living one: there, around a picture that can still be seen, never
+/// out of its square, and each time another way.
+#[test]
+fn every_living_one_is_there() -> Result<()> {
+    let (gpu, mut painter) = easel()?;
+    let side = 90_u32;
+    let living = (0..FRAMES.len()).filter(|i| FRAMES[*i].group.lives());
+    for frame in living {
+        let key = FRAMES[frame].key;
+        let mut before = Vec::new();
+        for after in [0.0, 2.3, 6.1] {
+            let ring = Ring {
+                what: What::Own(frame),
+                corner: (0.0, 0.0),
+                side: side as f32,
+                solid: 1.0,
+                pose: posed(frame, after),
+            };
+            let (whole, all) = drawn(&gpu, (side, side), |canvas| {
+                painter.draw(&gpu, canvas, std::slice::from_ref(&ring), 6.0)
+            })?;
+            let (mut there, mut over) = (0.0, 0.0);
+            let middle = side as f32 / 2.0;
+            for (i, pixel) in all.iter().enumerate() {
+                let x = (i % whole.0 as usize) as f32 + 0.5 - AT.0 as f32 - middle;
+                let y = (i / whole.0 as usize) as f32 + 0.5 - AT.1 as f32 - middle;
+                let pixel = pixel.map(f32::from);
+                assert!(pixel[..3].iter().all(|c| *c <= pixel[3] + 2.0), "{key}");
+                let solid = pixel[3] / 255.0;
+                if x.abs().max(y.abs()) > middle {
+                    assert_eq!(solid, 0.0, "{key} goes out of its square");
+                }
+                there += solid;
+                if x.hypot(y) < middle / 1.8 {
+                    over += solid;
+                }
+            }
+            let picture = std::f32::consts::PI * (middle / 1.8).powi(2);
+            assert!(there > picture * 0.05, "{key} is not there");
+            println!("{key} at {after}: {:.2} over the picture", over / picture);
+            assert_ne!(all, before, "{key} does not move");
+            before = all;
+        }
+    }
+    Ok(())
+}
+
 /// Drawn beside each other, each one stays in its place.
 #[test]
 fn many_are_drawn_at_once() -> Result<()> {
@@ -181,14 +242,16 @@ fn many_are_drawn_at_once() -> Result<()> {
             corner: ((frame % 11) as f32 * side, (frame / 11) as f32 * side),
             side,
             solid: 1.0,
+            pose: posed(frame, 2.0),
         })
         .collect();
-    let (whole, all) = drawn(&gpu, (11 * 130, 4 * 130), |canvas| {
+    let (whole, all) = drawn(&gpu, (11 * 130, 6 * 130), |canvas| {
         painter.draw(&gpu, canvas, &rings, 6.0)
     })?;
     save("all", whole, &all)?;
     let row = |y: i32| ((y + AT.1) as u32 * whole.0) as usize;
-    assert!(all[row(130)..row(131)].iter().all(|p| p[3] == 0));
+    // Between two rows of rings: the living ones come first.
+    assert!(all[row(390)..row(391)].iter().all(|p| p[3] == 0));
     let small: Vec<Ring> = (rings.iter().enumerate())
         .map(|(i, r)| Ring {
             corner: ((i % 11) as f32 * 57.0, (i / 11) as f32 * 57.0),
@@ -196,7 +259,7 @@ fn many_are_drawn_at_once() -> Result<()> {
             ..r.clone()
         })
         .collect();
-    let (whole, all) = drawn(&gpu, (11 * 57, 4 * 57), |canvas| {
+    let (whole, all) = drawn(&gpu, (11 * 57, 6 * 57), |canvas| {
         painter.draw(&gpu, canvas, &small, 6.0)
     })?;
     save("small", whole, &all)?;
@@ -206,6 +269,7 @@ fn many_are_drawn_at_once() -> Result<()> {
         corner: (0.0, 0.0),
         side: 336.0,
         solid: 1.0,
+        pose: None,
     };
     let (whole, all) = drawn(&gpu, (336, 336), |canvas| {
         painter.draw(&gpu, canvas, &[icon], 6.0)
@@ -239,6 +303,52 @@ fn somebody(side: u32) -> Picture {
     }
 }
 
+/// The living ones in two rows, each around somebody, for the README.
+#[test]
+#[ignore = "writes a picture; needs FRAMES_PICTURES"]
+fn living_for_the_readme() -> Result<()> {
+    let (gpu, mut painter) = easel()?;
+    let side = 210.0;
+    let living = (0..FRAMES.len()).filter(|i| FRAMES[*i].group.lives());
+    let rings: Vec<Ring> = living
+        .enumerate()
+        .map(|(n, frame)| Ring {
+            what: What::Own(frame),
+            corner: if n < 7 {
+                (n as f32 * side, 0.0)
+            } else {
+                ((n as f32 - 6.5) * side, side)
+            },
+            side,
+            solid: 1.0,
+            pose: posed(frame, [0.0, 7.1, 3.1, 4.4][n % 4]),
+        })
+        .collect();
+    let (whole, mut all) = drawn(&gpu, (1470, 420), |canvas| {
+        painter.draw(&gpu, canvas, &rings, 6.0)
+    })?;
+    let radius = side / 1.8 / 2.0;
+    let picture = somebody((radius * 2.0) as u32);
+    for ring in &rings {
+        let (left, top) = (
+            AT.0 as f32 + ring.corner.0 + side / 2.0 - radius,
+            AT.1 as f32 + ring.corner.1 + side / 2.0 - radius,
+        );
+        for (i, under) in picture.pixels.iter().enumerate() {
+            let (x, y) = (i as u32 % picture.side, i as u32 / picture.side);
+            let far = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
+            let round = (radius - far).clamp(0.0, 1.0);
+            let at = (top as u32 + y) * whole.0 + left as u32 + x;
+            let over = &mut all[at as usize];
+            let left = round * (1.0 - f32::from(over[3]) / 255.0);
+            for (o, u) in over.iter_mut().zip(under) {
+                *o = (f32::from(*o) + f32::from(*u) * left).min(255.0) as u8;
+            }
+        }
+    }
+    save("living", whole, &all)
+}
+
 /// The rings around what `NORBANNER_PREVIEW`'s `framed_pictures` of the shell
 /// says in `framed.txt`, to put over its picture of the bar.
 #[test]
@@ -258,12 +368,15 @@ fn around_the_bar() -> Result<()> {
         let &[x, y, side] = numbers.as_slice() else {
             anyhow::bail!("not a place: {line}");
         };
-        let side = side * ROOM;
+        let frame = named(name).context("no such frame")?;
+        let what = What::Own(frame);
+        let side = side * what.room();
         rings.push(Ring {
-            what: What::Own(named(name).context("no such frame")?),
+            what,
             corner: (x - side / 2.0, y - side / 2.0),
             side,
             solid: 1.0,
+            pose: posed(frame, 2.0),
         });
     }
     let (whole, all) = drawn(&gpu, (1920, 1080), |canvas| {
@@ -274,6 +387,7 @@ fn around_the_bar() -> Result<()> {
 
 /// The panel with its frames over it.
 fn panel_drawn(gpu: &Gpu, painter: &mut Painter, panel: &mut Panel, time: f32) -> Result<Drawing> {
+    panel.live(1.0 / 30.0);
     let (whole, mut ground) = drawn(gpu, panel.size(), |canvas| panel.draw(gpu, canvas))?;
     let (_, rings) = drawn(gpu, panel.size(), |canvas| {
         painter.draw(gpu, canvas, &panel.rings(), time)
@@ -356,6 +470,7 @@ fn steam_s_are_drawn() -> Result<()> {
         corner: (0.0, 0.0),
         side: side as f32,
         solid: 1.0,
+        pose: None,
     };
     painter.draw(&gpu, &canvas, std::slice::from_ref(&ring), 6.0)?;
     pixels(&gpu, &texture, (side, side))?;
@@ -398,14 +513,23 @@ fn the_panel_is_drawn() -> Result<()> {
     // SAFETY: Plain call, for the pictures.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let (gpu, mut painter) = easel()?;
-    let langs = [Lang::Es, Lang::En, Lang::Fr, Lang::Zh, Lang::Ar, Lang::Hi];
+    let langs = [
+        Lang::Es,
+        Lang::Es,
+        Lang::En,
+        Lang::Fr,
+        Lang::Pt,
+        Lang::Zh,
+        Lang::Ar,
+        Lang::Hi,
+    ];
     for ((n, group), lang) in GROUPS.into_iter().enumerate().zip(langs) {
         let mut settings = Settings::default();
         settings.put(of(group).nth(1));
         let mut panel = Panel::open(settings, lang, Theme::load(), 1.25);
         // The second one, as who has no picture sees it.
-        panel.picture = (n != 1).then(|| somebody(256));
-        panel.trouble = (n == 2).then_some(Trouble::Older);
+        panel.picture = (n != 3).then(|| somebody(256));
+        panel.trouble = (n == 4).then_some(Trouble::Older);
         panel.arrange();
         let (whole, ground) = panel_drawn(&gpu, &mut painter, &mut panel, 6.0)?;
         assert!(!panel.stale);
@@ -420,21 +544,26 @@ fn the_panel_is_drawn() -> Result<()> {
 #[ignore = "a measure, not a check"]
 fn how_long_they_take() -> Result<()> {
     let (gpu, mut painter) = easel()?;
-    for (frame, one) in FRAMES.iter().enumerate() {
+    // Twice: at the beginning the graphics card is still half asleep.
+    let all = || FRAMES.iter().enumerate();
+    for (n, (frame, one)) in all().chain(all()).enumerate() {
+        let what = What::Own(frame);
+        let side = (38.0 * what.room()) as u32;
         let ring = Ring {
-            what: What::Own(frame),
+            what,
             corner: (0.0, 0.0),
-            side: 57.0,
+            side: side as f32,
             solid: 1.0,
+            pose: posed(frame, 2.0),
         };
-        let texture = texture(&gpu, (57, 57), false)?;
+        let texture = texture(&gpu, (side, side), false)?;
         let canvas = Canvas {
             texture: &texture,
             at: POINT::default(),
-            size: (57, 57),
+            size: (side, side),
         };
         painter.draw(&gpu, &canvas, std::slice::from_ref(&ring), 6.0)?;
-        pixels(&gpu, &texture, (57, 57))?;
+        pixels(&gpu, &texture, (side, side))?;
         let from = Instant::now();
         for i in 0..200 {
             painter.draw(
@@ -444,9 +573,11 @@ fn how_long_they_take() -> Result<()> {
                 6.0 + i as f32 / 30.0,
             )?;
         }
-        pixels(&gpu, &texture, (57, 57))?;
+        pixels(&gpu, &texture, (side, side))?;
         let each = from.elapsed().as_secs_f64() * 1000.0 / 200.0;
-        println!("{:12} {each:.3} ms", one.key);
+        if n >= FRAMES.len() {
+            println!("{:12} {each:.3} ms", one.key);
+        }
     }
     Ok(())
 }

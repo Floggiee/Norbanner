@@ -38,8 +38,9 @@ use windows::{
                 SetProcessDpiAwarenessContext,
             },
             Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN,
-                VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_UP,
+                GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+                TrackMouseEvent, VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_RBUTTON, VK_RIGHT,
+                VK_UP,
             },
             WindowsAndMessaging::*,
         },
@@ -50,10 +51,12 @@ use windows::{
 use crate::{
     bar::{self, Framed, Place},
     film::Film,
+    frames::FRAMES,
     gpu::{Gpu, Layer, Scene},
+    living::{Life, Pointer},
     log,
     marks::{self, Mark},
-    painter::{Painter, What},
+    painter::{LIVING_ROOM, Painter, What},
     panel::{Choice, Need, Panel, SHADOW, Trouble},
     pictures,
     settings::{self, Settings},
@@ -126,6 +129,10 @@ struct App {
     /// ask for it again while it has not come.
     film: Option<(String, Result<Arc<Film>, Instant>)>,
     trouble: Option<Trouble>,
+    /// The one around the picture, when it is a living one.
+    life: Option<(usize, Life)>,
+    /// The mouse's button was down.
+    down: bool,
     /// The frames' own time, in seconds.
     time: f64,
     /// It already went back to the start once.
@@ -489,6 +496,8 @@ impl App {
             steam: None,
             film: None,
             trouble: None,
+            life: None,
+            down: false,
             time: START,
             turned: false,
             last: now,
@@ -638,7 +647,12 @@ impl App {
         self.time += gone.as_secs_f64().min(0.1) * pace;
         if self.time > END {
             (self.time, self.turned) = (START, true);
+            self.life = None;
+            if let Some(open) = &mut self.open {
+                open.panel.renew();
+            }
         }
+        self.live(gone.as_secs_f64().min(0.1) * pace);
         match self.draw(now) {
             Ok(true) if pace > 0.0 || self.open.is_some() => EVERY
                 .saturating_sub(now.elapsed())
@@ -652,6 +666,53 @@ impl App {
                 LOOKS
             }
         }
+    }
+
+    /// The living ones go on.
+    fn live(&mut self, d: f64) {
+        if let Some(open) = &mut self.open {
+            open.panel.live(d);
+        }
+        let frame = (self.settings.frame()).filter(|i| FRAMES[*i].group.lives());
+        let Some(frame) = frame else {
+            self.life = None;
+            return;
+        };
+        let pointer = self.pointer();
+        match &mut self.life {
+            Some((of, life)) if *of == frame => life.go(d, pointer),
+            _ => self.life = Life::new(FRAMES[frame].key).map(|life| (frame, life)),
+        }
+    }
+
+    /// The mouse, when it is over the picture in the bar or around it.
+    fn pointer(&mut self) -> Option<Pointer> {
+        let mut at = POINT::default();
+        // SAFETY: Looks at where the mouse is and at its main button.
+        let pressed = unsafe {
+            GetCursorPos(&mut at).ok()?;
+            let main = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                VK_RBUTTON
+            } else {
+                VK_LBUTTON
+            };
+            // It is down, or was since the last time.
+            GetAsyncKeyState(i32::from(main.0)) as u16 & 0x8001 != 0
+        };
+        let touch = pressed && !self.down;
+        self.down = pressed;
+        let near = |place: Place| {
+            let radius = place.side / 2.0;
+            let x = (at.x as f32 + 0.5 - place.center.0) / radius;
+            let y = (place.center.1 - at.y as f32 - 0.5) / radius;
+            (x.hypot(y) < LIVING_ROOM).then(|| Pointer {
+                at: (x, y),
+                touch: touch && x.hypot(y) < 1.1,
+            })
+        };
+        (self.screens.iter())
+            .filter_map(|screen| bar::place(*screen))
+            .find_map(near)
     }
 
     /// How solid they are: they fade as the time goes back to the start.
@@ -682,6 +743,7 @@ impl App {
             }
         }
         let (time, turn) = (self.time as f32, self.solid());
+        let pose = self.life.as_ref().map(|(_, life)| life.pose());
         let Some(stage) = &mut self.stage else {
             return Ok(false);
         };
@@ -706,7 +768,8 @@ impl App {
                     stage.marks.len() - 1
                 }
             };
-            changed |= stage.marks[at].draw(&stage.gpu, &mut stage.painter, what, place, time)?;
+            let (gpu, painter) = (&stage.gpu, &mut stage.painter);
+            changed |= stage.marks[at].draw(gpu, painter, (what, pose), place, time)?;
         }
         if let Some(open) = &mut self.open {
             if stage.panel.is_none() {
@@ -720,8 +783,11 @@ impl App {
                 if panel.stale {
                     ground.draw(scene, panel.size(), |canvas| panel.draw(gpu, canvas))?;
                 }
+                // One new one each time: see `Painter::has`.
+                let (mut all, mut new) = (panel.rings(), false);
+                all.retain(|r| painter.has(&r.what) || !std::mem::replace(&mut new, true));
                 rings.draw(scene, panel.size(), |canvas| {
-                    painter.draw(gpu, canvas, &panel.rings(), time)
+                    painter.draw(gpu, canvas, &all, time)
                 })?;
                 let come = (now - open.since).as_secs_f32() / COMES;
                 for layer in [ground, rings] {

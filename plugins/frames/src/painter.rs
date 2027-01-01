@@ -13,6 +13,7 @@ use crate::{
     film::Film,
     frames::FRAMES,
     gpu::{Canvas, Gpu},
+    living::Pose,
 };
 
 static CORNERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vs.cso"));
@@ -21,12 +22,16 @@ static PICTURES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/steam.cso"));
 
 /// The side of a frame's square, for a picture 1 wide.
 pub const ROOM: f32 = 1.5;
+/// The same for the living ones, which go further out.
+pub const LIVING_ROOM: f32 = 1.8;
 /// The same for Steam's: a picture of 184 in a frame of 224.
 pub const STEAM_ROOM: f32 = 224.0 / 184.0;
+/// How many looks for each pixel of a living one, across and down.
+const LOOKS: i32 = 2;
 /// The noise all of them are made with is this wide and high.
 const NOISE: usize = 256;
 
-/// As `cbuffer Place` in `common.hlsl`.
+/// As `cbuffer Place` in `common.hlsl` and in `living/common.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Place {
@@ -35,7 +40,12 @@ struct Place {
     time: f32,
     solid: f32,
     slice: f32,
-    _rest: [f32; 2],
+    /// Always nought.
+    zero: i32,
+    /// For the living ones: how many looks for each pixel, across and down,
+    /// and how they are.
+    looks: i32,
+    k: [f32; 16],
 }
 
 /// A frame to draw.
@@ -61,6 +71,7 @@ impl What {
     /// The side of its square, for a picture 1 wide.
     pub fn room(&self) -> f32 {
         match self {
+            Self::Own(frame) if FRAMES[*frame].group.lives() => LIVING_ROOM,
             Self::Own(_) => ROOM,
             Self::Film(_) => STEAM_ROOM,
         }
@@ -87,6 +98,8 @@ pub struct Ring {
     pub corner: (f32, f32),
     pub side: f32,
     pub solid: f32,
+    /// How it is, when it lives.
+    pub pose: Option<Pose>,
 }
 
 pub struct Painter {
@@ -295,6 +308,15 @@ impl Painter {
         Ok(self.shaders[frame].insert(made).clone())
     }
 
+    /// Whether that one can be drawn at once. The first time, the graphics
+    /// card needs a while for a living one.
+    pub fn has(&self, what: &What) -> bool {
+        match what {
+            What::Own(frame) => self.shaders[*frame].is_some(),
+            What::Film(_) => true,
+        }
+    }
+
     /// Wipes the layer and draws these on it. They do not overlap.
     pub fn draw(&mut self, gpu: &Gpu, canvas: &Canvas, rings: &[Ring], time: f32) -> Result<()> {
         let (view, whole) = canvas.target(gpu)?;
@@ -336,10 +358,12 @@ impl Painter {
                 let place = Place {
                     corner: [x, y],
                     side: ring.side,
-                    time,
+                    time: ring.pose.map_or(time, |pose| pose.time),
                     solid: ring.solid,
                     slice: ring.what.moment(time),
-                    ..Default::default()
+                    zero: 0,
+                    looks: LOOKS,
+                    k: ring.pose.unwrap_or_default().k,
                 };
                 ctx.UpdateSubresource(&self.place, 0, None, (&raw const place).cast(), 0, 0);
                 let mut only = part;

@@ -11,7 +11,7 @@ can remove it there too.
 | Plugin | What it does |
 | --- | --- |
 | [Norbanner Mascot](/plugins/mascot/README.md) | A little shark girl who lives on your screen. |
-| [Norbanner Frames](/plugins/frames/README.md) | Moving round frames for your picture in the bar. |
+| [Norbanner Frames](/plugins/frames/README.md) | Living and moving frames for your picture in the bar. |
 | [WinRaptor](https://github.com/NobodyNot543/WinRaptor) | Tunes Windows, explains what it does and undoes it. |
 
 ## What works as a plugin

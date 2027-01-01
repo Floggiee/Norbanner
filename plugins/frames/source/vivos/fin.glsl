@@ -1,8 +1,13 @@
 #ifndef PROPIO
+#define PASA_DE_LARGO
+float CERCA,TAPA;/* lo más cerca que pasó de algo el último rayo, y la sombra que dejó en la foto */
 vec4 rayo(vec2 p){
+#ifdef ANTES
+ ANTES(p);
+#endif
  float r=length(p);vec3 C=vec3(0);float A=0.;
  bool foto=r<1.;float z=ZMAX,fin=foto?0.:-ZMAX,d=1.;bool hit=false;
- for(int i=CERO;i<PASOS;i++){d=map(vec3(p,z));if(d<.0025){hit=true;break;}z-=d*FRENO;if(z<fin)break;}
+ CERCA=9.;for(int i=CERO;i<PASOS;i++){d=map(vec3(p,z));CERCA=min(CERCA,d);if(d<.0025){hit=true;break;}z-=d*FRENO;if(z<fin)break;}
  /* Una sola vuelta mide la superficie, lo que la tapa y su sombra; en la foto, la sombra que le cae. */
  vec3 q=vec3(p,hit?z:.06),n=vec3(0);float e0=max(.0022,PX*.25),ao=.35,som=1.,s=.05,sf=1.;
  if(hit||foto){int de=hit?0:16;for(int i=CERO+de;i<17;i++){vec3 k=vec3(0);float e=0.;
@@ -14,7 +19,7 @@ vec4 rayo(vec2 p){
  if(hit){ao=sat(ao);som=som*som*(3.-2.*som);Mat m=mat(q,n);
   C=luzDe(m,n,ao,som);A=1.;}
  else if(foto)A=.55*ss(.16,-.02,sf);
- vec4 g=luces(p,hit?z:-9.);C+=g.rgb;A=max(A,sat(g.a));
+ TAPA=A;vec4 g=luces(p,hit?z:-9.);C+=g.rgb;A=max(A,sat(g.a));
  return vec4(C,A);}
 #endif
 void main(){vec2 f=gl_FragCoord.xy-AT;vec4 s=vec4(0);prepara();

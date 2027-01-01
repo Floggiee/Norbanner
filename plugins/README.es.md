@@ -11,7 +11,7 @@ ahí mismo los puedes quitar.
 | Plugin | Qué hace |
 | --- | --- |
 | [Norbanner Mascot](/plugins/mascot/README.es.md) | Una pequeña chica tiburón que vive en tu pantalla. |
-| [Norbanner Frames](/plugins/frames/README.es.md) | Marcos redondos animados para tu foto en la barra. |
+| [Norbanner Frames](/plugins/frames/README.es.md) | Marcos vivos y animados para tu foto en la barra. |
 | [WinRaptor](https://github.com/NobodyNot543/WinRaptor) | Optimiza Windows, explica lo que hace y lo deshace. |
 
 ## Qué sirve como plugin

@@ -1,15 +1,42 @@
 <p align="center">
-  <img src="art/frames.png" width="735" alt="The 44 frames, each one around a round picture">
+  <img src="art/living.png" width="735" alt="The 13 living frames, each one around a round picture">
 </p>
 
 # Norbanner Frames
 
-Moving round frames for your picture in Norbanner's bar. Thin, perfectly round and
-drawn by the graphics card.
+Living and moving frames for your picture in Norbanner's bar, drawn by the
+graphics card.
 
 [Léelo en español](README.es.md)
 
-## The 44 frames
+## The 13 living ones
+
+They move by themselves, look at the mouse when it comes near your picture, and
+answer when you press it.
+
+| | |
+| --- | --- |
+| **Mechadragon** | Steel gates with teeth, which snap shut and open again. |
+| **Mechashark** | Two rows of teeth that turn like a saw. |
+| **Sabers** | Two swords of light that circle your picture and clash. |
+| **Dogfight** | Your picture is a moon, with four ships chasing each other around it. |
+| **Storm** | Copper coils with lightning from one to another. |
+| **Jade dragon** | It curls around your picture and breathes fire. |
+| **Cat** | It walks on the rim, sits down to look at you, and leaps across. |
+| **Koi** | Two fish, as in a pond. |
+| **Octopus** | It hugs your picture with its arms. |
+| **Shark** | It circles, and leaps over when you least expect it. |
+| **Claws** | A rusty hand drums its blades on your picture… and scratches it. |
+| **The stalker** | Somebody looks from behind it, each time with another mask. |
+| **The Reaper** | It holds your picture with fingers of bone; its scythe goes around. |
+
+## The 44 rings
+
+<p align="center">
+  <img src="art/frames.png" width="735" alt="The 44 rings, each one around a round picture">
+</p>
+
+Thin and perfectly round.
 
 | | |
 | --- | --- |
@@ -60,7 +87,8 @@ It uses the internet only for Steam's frames: when you open that tab, it asks
 Steam for the list and its pictures, as a browser would, in your language. It
 sends nothing else about you. The one you wear is kept in
 `%LOCALAPPDATA%\Norbanner\frames`. It reads your account's picture, to show it in
-the panel. Its settings are in
+the panel. With a living frame on, it looks at where the mouse is and whether its
+button is pressed, only for the frame to answer: it keeps none of it. Its settings are in
 `%APPDATA%\Norbanner\plugins\frames.json`.
 
 ## Install
@@ -80,9 +108,12 @@ cargo build --release
 ```
 
 It is written in Rust. Each frame of its own is a small program for the graphics card, in
-[`shaders`](shaders). The first drawings are a page,
+[`shaders`](shaders); what the living ones do is in
+[`src/living.rs`](src/living.rs). The first drawings are a page,
 [`source/prototype.html`](source/prototype.html), and
-[`source/pictures.mjs`](source/pictures.mjs) makes the icon and the picture above.
+[`source/pictures.mjs`](source/pictures.mjs) makes the icon and the
+picture of the rings. The living ones were designed in
+[`source/vivos`](source/vivos), and `hlsl.py` there brings their drawings here.
 
 ## Licence
 

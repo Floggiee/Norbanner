@@ -1,8 +1,11 @@
 //! The frames there are. Each one's drawing is `shaders/<key>.hlsl`, and its
-//! name in every language is in `words.rs`.
+//! name in every language is in `words.rs`. The living ones are in
+//! `shaders/living`, and what they do is in `living.rs`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
+    Living,
+    Terror,
     Jewel,
     Light,
     Matter,
@@ -11,7 +14,9 @@ pub enum Group {
     Anime,
 }
 
-pub const GROUPS: [Group; 6] = [
+pub const GROUPS: [Group; 8] = [
+    Group::Living,
+    Group::Terror,
     Group::Jewel,
     Group::Light,
     Group::Matter,
@@ -19,6 +24,13 @@ pub const GROUPS: [Group; 6] = [
     Group::Games,
     Group::Anime,
 ];
+
+impl Group {
+    /// Whether they are creatures and the like, instead of rings.
+    pub fn lives(self) -> bool {
+        matches!(self, Self::Living | Self::Terror)
+    }
+}
 
 pub struct Frame {
     /// How it is called in the settings.
@@ -39,6 +51,8 @@ macro_rules! frames {
 
 /// No more than ten in a group: that is what the panel has room for.
 pub static FRAMES: &[Frame] = frames! {
+    Living: "dragon" "sawshark" "sabers" "dogfight" "storm" "jade" "cat" "koi" "octopus" "shark";
+    Terror: "claws" "stalker" "reaper";
     Jewel: "titanium" "gold" "pearl" "diamonds" "opal" "chronograph" "carbon" "obsidian";
     Light: "neon" "comet" "eclipse" "orbits" "aurora" "holo" "silk";
     Matter: "crystal" "plasma" "lava" "ocean" "galaxy";
@@ -62,14 +76,22 @@ mod tests {
 
     #[test]
     fn every_drawing_is_one_of_them() -> std::io::Result<()> {
-        assert_eq!(FRAMES.len(), 44);
+        assert_eq!(FRAMES.len(), 57);
         for (i, frame) in FRAMES.iter().enumerate() {
             assert_eq!(named(frame.key), Some(i), "{} is twice", frame.key);
         }
-        for file in std::fs::read_dir("shaders")? {
-            let name = file?.file_name().to_string_lossy().replace(".hlsl", "");
-            let part = ["common", "end", "steam"].contains(&name.as_str());
-            assert!(part || named(&name).is_some(), "{name} is not listed");
+        for (folder, lives) in [("shaders", false), ("shaders/living", true)] {
+            for file in std::fs::read_dir(folder)? {
+                let name = file?.file_name().to_string_lossy().replace(".hlsl", "");
+                if !["common", "end", "steam", "living"].contains(&name.as_str()) {
+                    let here = named(&name).map(|i| FRAMES[i].group.lives());
+                    assert_eq!(here, Some(lives), "{name} is not listed");
+                }
+            }
+        }
+        for frame in FRAMES {
+            let lives = crate::living::Life::new(frame.key).is_some();
+            assert_eq!(lives, frame.group.lives(), "{}", frame.key);
         }
         for group in GROUPS {
             assert!((1..=10).contains(&of(group).count()), "{group:?}");

@@ -20,6 +20,7 @@ use windows::{
 use crate::{
     bar::Place,
     gpu::{Gpu, Layer, Scene},
+    living::Pose,
     painter::{Painter, Ring, What},
 };
 
@@ -100,11 +101,12 @@ impl Mark {
         &mut self,
         gpu: &Gpu,
         painter: &mut Painter,
-        what: &What,
+        (what, pose): (&What, Option<Pose>),
         place: Place,
         time: f32,
     ) -> Result<bool> {
-        let now = Some((what.clone(), place, what.moment(time)));
+        let moment = pose.map_or_else(|| what.moment(time), |pose| pose.time);
+        let now = Some((what.clone(), place, moment));
         if self.drawn == now {
             return Ok(false);
         }
@@ -118,6 +120,7 @@ impl Mark {
             corner: (left - x as f32, top - y as f32),
             side,
             solid: place.solid,
+            pose,
         };
         self.layer
             .draw(&self.scene, (whole as u32, whole as u32), |canvas| {

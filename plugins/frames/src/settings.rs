@@ -31,7 +31,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            avatar: "titanium".into(),
+            avatar: "dragon".into(),
             steam: None,
             pace: "normal".into(),
         }
@@ -126,7 +126,7 @@ mod tests {
             serde_json::from_str(r#"{"avatar":"nothing","pace":"never"}"#).unwrap_or_default();
         assert_eq!(odd.frame(), None);
         assert_eq!(odd.pace(), 1.0);
-        assert_eq!(Settings::default().frame(), named("titanium"));
+        assert_eq!(Settings::default().frame(), named("dragon"));
     }
 
     #[test]

@@ -112,12 +112,19 @@ fn shaders() -> Result<(), String> {
     let read = |name: &str| fs::read_to_string(name).map_err(|e| format!("{name}: {e}"));
     let out = env::var("OUT_DIR").map_err(|e| e.to_string())?;
     let (common, end) = (read("shaders/common.hlsl")?, read("shaders/end.hlsl")?);
+    let living = (
+        read("shaders/living/common.hlsl")?,
+        read("shaders/living/end.hlsl")?,
+    );
     let mut names = VecDeque::new();
-    for file in fs::read_dir("shaders").map_err(|e| e.to_string())? {
-        let path = file.map_err(|e| e.to_string())?.path();
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        if name != "common" && name != "end" {
-            names.push_back(name.into_owned());
+    // The living ones take the longest: they go first.
+    for (folder, lives) in [("shaders/living", true), ("shaders", false)] {
+        for file in fs::read_dir(folder).map_err(|e| e.to_string())? {
+            let path = file.map_err(|e| e.to_string())?.path();
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            if path.is_file() && name != "common" && name != "end" {
+                names.push_back((folder, name.into_owned(), lives));
+            }
         }
     }
     let empty = format!("{common}\nvoid frame(float2 p) {{}}\n{end}");
@@ -130,11 +137,17 @@ fn shaders() -> Result<(), String> {
             .min(6)
         {
             scope.spawn(|| {
-                while let Some(name) = names.lock().ok().and_then(|mut all| all.pop_front()) {
-                    let made = read(&format!("shaders/{name}.hlsl"))
+                while let Some((folder, name, lives)) =
+                    names.lock().ok().and_then(|mut all| all.pop_front())
+                {
+                    let made = read(&format!("{folder}/{name}.hlsl"))
                         .and_then(|own| {
                             // That one is a picture: see `steam.hlsl`.
-                            let end = if name == "steam" { "" } else { end.as_str() };
+                            let (common, end) = match name.as_str() {
+                                _ if lives => (&living.0, living.1.as_str()),
+                                "steam" => (&common, ""),
+                                _ => (&common, end.as_str()),
+                            };
                             let whole = format!("{common}\n#line 1\n{own}\n{end}");
                             compile(&whole, s!("ps"), s!("ps_4_0"))
                         })

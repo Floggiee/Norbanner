@@ -32,7 +32,7 @@ float patas(vec3 q){float d=9.;for(int i=CERO;i<4;i++){float a=cono(q,RF[i],CF[i
 float cola(vec3 q){float d=9.;for(int i=CERO;i<6;i++)d=min(d,cono(q,TL[i],TL[i+1],.034-.002*float(i),.032-.002*float(i)));return d;}
 float aro(vec3 p){return length(max(abs(vec2(length(p.xy)-1.045,p.z))-vec2(.018,.04),0.))-.022;}
 float gCu,gCo,gCa,gAr,gGa;
-float gato(vec3 p){vec3 q=suyo(p);float b=length(q-vec3(0,.3,0))-.72;if(b>.25){gCu=gCo=gCa=b;return b*E;}
+float gato(vec3 p){vec3 q=suyo(p);float b=length(q-vec3(0,.3,0))-.72;if(b>.10){gCu=gCo=gCa=b;return b*E;}
  gCu=smin(cuerpo(q),patas(q),.035);gCo=cola(q);gCa=cabeza(aCabeza(q));return smin(smin(gCu,gCo,.03),gCa,.035)*E;}
 float map(vec3 p){gGa=gato(p);gAr=aro(p);return min(gGa,gAr);}
 Mat mat(vec3 p,inout vec3 n){map(p);if(gAr<gGa)return Mat(vec3(1.25,.80,.36),1.,vec3(.16,.09,.03),1.);
