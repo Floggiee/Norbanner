@@ -2,6 +2,16 @@
 
 The release workflow copies the section of the version being published.
 
+## [0.1.1]
+
+### English
+
+- When you open it yourself, its panel always shows, not only the first time. With Norbanner 0.2.48, *Settings → Plugins* has a *Change frame* button for it.
+
+### Español
+
+- Cuando lo abres tú, el panel sale siempre, no solo la primera vez. Con Norbanner 0.2.48, *Configuración → Plugins* tiene un botón *Cambiar marco* para ello.
+
 ## [0.1.0]
 
 ### English

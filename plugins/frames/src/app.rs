@@ -69,6 +69,10 @@ const PANEL: PCWSTR = w!("NorbannerFramesPanel");
 /// A second start asks the first one for its panel.
 const WM_COME: u32 = WM_APP + 1;
 
+/// How Norbanner says that the user opened it: otherwise it opens on its own,
+/// with Windows, and the panel stays closed.
+const ASKED: &str = "--panel";
+
 /// Thirty pictures a second: they move slowly.
 const EVERY: Duration = Duration::from_micros(33_333);
 /// Between two looks at what there is, and with nothing to draw.
@@ -170,7 +174,8 @@ pub fn run() -> Result<()> {
         settings.save();
     }
     APP.with(|app| *app.borrow_mut() = Some(App::new(hwnd, settings)));
-    if first {
+    // The first time, or when it is the user who opens it.
+    if first || std::env::args().any(|a| a == ASKED) {
         with(App::come);
     }
     // SAFETY: Our own window, on its thread; everything registered is undone

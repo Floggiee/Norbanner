@@ -70,7 +70,8 @@ Open it and its panel appears, with your own picture in every frame:
 - In the others, the arrow keys go from one frame to the next, and `Esc` closes the panel.
 
 What you choose shows in the bar at once. To open the panel again, open *Norbanner
-Frames* from the launcher or press *Open* in *Settings → Plugins*.
+Frames* from the launcher or press
+*Change frame* in *Settings → Plugins* (from Norbanner 0.2.48).
 
 The panel wears the colours and the letter of your Norbanner, and speaks its
 eight languages.

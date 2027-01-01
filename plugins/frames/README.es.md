@@ -71,7 +71,8 @@ solo para adultos no aparecen.
 - En los demás, las flechas pasan de un marco a otro y `Esc` cierra el panel.
 
 Lo que eliges se ve al momento en la barra. Para volver a abrir el panel, abre
-*Norbanner Frames* desde el lanzador o pulsa *Abrir* en *Configuración → Plugins*.
+*Norbanner Frames* desde el lanzador o pulsa *Cambiar marco* en
+*Configuración → Plugins* (desde Norbanner 0.2.48).
 
 El panel lleva los colores y la letra de tu Norbanner, y habla sus ocho idiomas.
 
