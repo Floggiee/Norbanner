@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getGamePause, getLauncherPins, pinStatus, installUpdate, isGameSafe, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, setGamePause,
-  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type ScreenCorner, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type AppFolderStyle, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LauncherStyle, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type ScreenCorner, type UpdateInfo,
 } from "./config";
 import { BarPins, reorderGroup, usePins } from "./BarPins";
 import { BarMonitorList, FullscreenFallbackList } from "./BarMonitors";
@@ -22,6 +22,7 @@ import { ColourEditor, ColourPicker } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
+import { WeatherPlace } from "./WeatherPlace";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "wallpaper" | "share" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "about";
@@ -88,6 +89,70 @@ function BarStylePreview({ style, centered = false, dockShape = "island", dockCo
           <circle key={x} cx={x} cy={dockShape === "notch" ? 32.3 : 30} r={1.4} className="bar-style-app" />
         )),
       ] : null}
+    </svg>
+  );
+}
+
+const square = (x: number, y: number, size: number, opacity = 0.9) => (
+  <rect key={`${x}-${y}`} x={x} y={y} width={size} height={size} rx={size * 0.3} fill="currentColor" fillOpacity={opacity} />
+);
+const line = (x: number, y: number, width: number, opacity = 0.5) => (
+  <rect key={`l${x}-${y}`} x={x} y={y} width={width} height={1.8} rx={0.9} fill="currentColor" fillOpacity={opacity} />
+);
+const pane = (x: number, y: number, width: number, height: number, opacity = 0.25) => (
+  <rect key={`p${x}-${y}`} x={x} y={y} width={width} height={height} rx={2} fill="currentColor" fillOpacity={opacity} />
+);
+
+/** Each launcher layout as a little drawing of it. */
+function LauncherStylePreview({ style }: { style: LauncherStyle }) {
+  const narrow = style === "compact";
+  return (
+    <svg viewBox="0 0 56 36" width="56" height="36">
+      <rect x={narrow ? 16.5 : 4.5} y="0.5" width={narrow ? 23 : 47} height="35" rx="4"
+        fill="none" stroke="currentColor" strokeOpacity="0.5" />
+      {style === "classic" ? [
+        pane(8, 4, 40, 4, 0.5),
+        [0, 1, 2, 3, 4, 5].map((n) => square(8 + n * 7, 11, 4.6)),
+        [0, 1, 2, 3].map((n) => pane(8 + n * 10.3, 18.5, 9, 6)),
+        [0, 1, 2, 3].map((n) => pane(8 + n * 10.3, 26, 9, 6)),
+      ] : null}
+      {style === "sidebar" ? [
+        pane(7, 3.5, 13, 29),
+        [0, 1, 2, 3, 4].map((n) => line(9.5, 7 + n * 5, 8, n === 0 ? 0.95 : 0.5)),
+        pane(23, 3.5, 25, 4, 0.5),
+        [0, 1, 2].flatMap((row) => [0, 1, 2, 3].map((n) => square(23 + n * 6.7, 11 + row * 7.5, 4.8))),
+      ] : null}
+      {style === "grid" ? [
+        pane(8, 4, 11, 4, 0.95),
+        [0, 1, 2, 3].map((n) => pane(21 + n * 6.5, 4, 5, 4, 0.4)),
+        [0, 1].flatMap((row) => [0, 1, 2, 3].map((n) => square(8 + n * 10.5, 11.5 + row * 11, 8.5, 0.75))),
+      ] : null}
+      {style === "compact" ? [
+        [0, 1, 2].map((n) => square(20 + n * 6, 4.5, 4.4)),
+        [0, 1, 2, 3].flatMap((n) => [square(20, 13 + n * 5.4, 3.4), line(25.5, 13.8 + n * 5.4, 10)]),
+      ] : null}
+    </svg>
+  );
+}
+
+/** Each look of an open app folder, the same way. */
+function FolderStylePreview({ style }: { style: AppFolderStyle }) {
+  const four = [0, 1, 2, 3].map((n) => [n % 2, Math.floor(n / 2)] as const);
+  return (
+    <svg viewBox="0 0 56 36" width="56" height="36">
+      <rect x="10.5" y="0.5" width="35" height="35" rx="5" fill="none" stroke="currentColor" strokeOpacity="0.5" />
+      {style === "colour" ? four.map(([x, y]) => [
+        <rect key={`${x}${y}`} x={16 + x * 13.5} y={4 + y * 15.5} width="10" height="10" rx="3" fillOpacity="0.55"
+          fill={["#4f9dff", "#ff7a59", "#3ecf8e", "#c58bff"][x + y * 2]} stroke="currentColor" strokeWidth="0.6" />,
+        line(17 + x * 13.5, 15.6 + y * 15.5, 8),
+      ]) : null}
+      {style === "cards" ? [0, 1, 2].map((n) => [
+        pane(14, 4.5 + n * 9.6, 28, 8, 0.28), square(16, 6.2 + n * 9.6, 4.6), line(23, 7.6 + n * 9.6, 14, 0.8),
+      ]) : null}
+      {style === "icons" ? [0, 1, 2].flatMap((row) => [0, 1, 2].map((n) => square(15 + n * 9.5, 5 + row * 9.5, 7))) : null}
+      {style === "classic" ? four.map(([x, y]) => [
+        pane(16 + x * 13.5, 4 + y * 15.5, 10, 10, 0.2), square(18.5 + x * 13.5, 6.5 + y * 15.5, 5), line(17 + x * 13.5, 15.6 + y * 15.5, 8),
+      ]) : null}
     </svg>
   );
 }
@@ -645,6 +710,7 @@ export function App() {
     { section: "desktop", label: t.desktop, hint: t.desktopHint, target: "desktop", keywords: "desktop escritorio widgets iconos wallpaper" },
     { section: "desktop", label: t.desktopThemes, target: "desktop-themes", keywords: "desktop themes temas escritorio" },
     { section: "panels", label: t.dashboard, hint: t.dashboardHint, target: "dashboard", keywords: "dashboard panel reloj calendario" },
+    { section: "panels", label: t.weatherCity, hint: t.weatherCityHint, target: "weather", keywords: "weather city location place clima tiempo ciudad ubicacion lugar" },
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
     { section: "panels", label: t.fullWidthTabs, target: "dashboard", keywords: "notch dashboard tabs icons material you full width" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
@@ -666,6 +732,8 @@ export function App() {
     { section: "panels", label: t.showCommands, target: "launcher", keywords: "launcher spotlight typebar show commands" },
     { section: "panels", label: t.showProfile, target: "launcher", keywords: "launcher spotlight typebar show profile" },
     { section: "panels", label: t.launcherDesign, hint: t.launcherDesignHint, target: "launcher", keywords: "launcher layout typebar spotlight stellaria starred favorites design" },
+    { section: "panels", label: t.launcherStyle, target: "launcher", keywords: "launcher style layout sidebar grid compact lanzador cajon estilo diseño cuadricula compacto" },
+    { section: "bar", label: t.appFolderStyle, hint: t.appFolderStyleHint, target: "bar-folders", keywords: "app folder style bar carpeta carpetas apps estilo color tarjetas" },
     { section: "panels", label: t.showGreeting, target: "launcher", keywords: "launcher spotlight greeting message date" },
     { section: "panels", label: t.showAppCategory, target: "launcher", keywords: "launcher spotlight category subtitle second line application" },
     { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
@@ -727,7 +795,9 @@ export function App() {
     { section: "look", label: t.shutdownAnimation, target: "animations", keywords: "shutdown apagado animacion" },
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
     { section: "plugins", label: t.pluginsAdd, hint: t.pluginsHint, target: "plugins-add", keywords: "plugins github repository repositorio aplicacion extension" },
-    { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados" },
+    { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados autostart inicio" },
+    { section: "plugins", label: t.pluginsCompatible, hint: t.pluginsCompatibleHint, target: "plugins-compatible", keywords: "plugins compatible mascot mascota tiburon shark frames marcos avatar winraptor catalogo catalogue" },
+    { section: "plugins", label: t.pluginsWhat, hint: t.pluginsWhatHint, target: "plugins-what", keywords: "plugins readme crear make guide guia" },
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
     { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },
     { section: "bar", label: t.replaceTaskbar, target: "bar-position", keywords: "taskbar barra tareas windows" },
@@ -1321,6 +1391,17 @@ export function App() {
             format={(v) => (v / 100).toFixed(2) + " s"}
             onChange={(v) => change({ bar: { customHoverDelayMs: v * 10 } })} />
         </SubRow>
+        <div className="bar-styles" id="bar-folders">
+          <VisualChoices<AppFolderStyle> label={t.appFolderStyle} value={config.bar.folderStyle ?? "colour"} columns={4}
+            options={[
+              { value: "colour", label: t.appFolderColour, preview: <FolderStylePreview style="colour" /> },
+              { value: "cards", label: t.appFolderCards, preview: <FolderStylePreview style="cards" /> },
+              { value: "icons", label: t.appFolderIcons, preview: <FolderStylePreview style="icons" /> },
+              { value: "classic", label: t.styleClassic, preview: <FolderStylePreview style="classic" /> },
+            ]}
+            onChange={(folderStyle) => change({ bar: { folderStyle } })} />
+          <p className="card-note">{t.appFolderStyleHint}</p>
+        </div>
         <Row label={t.barMonitors} hint={t.barMonitorsHint}>
           <Select<BarMonitorMode> label={t.barMonitors} value={config.bar.monitors?.mode ?? "all"}
             options={BAR_MONITOR_MODES.map((mode) => ({
@@ -1684,6 +1765,10 @@ export function App() {
             onChange={(side) => change({ dashboard: { side } })} />
         </Row>
       </Card>
+      <Card id="weather" title={t.weatherCard}>
+        <WeatherPlace t={t} value={config.services.weatherLocation} language={resolveLanguage(config.general.language, navigator.language)}
+          onChange={(weatherLocation) => change({ services: { weatherLocation } })} />
+      </Card>
       <Card id="music" title={t.musicTitle}>
         <Row label={t.lyricsIsland} hint={t.lyricsIslandHint}>
           <Toggle label={t.lyricsIsland} checked={config.dashboard.lyrics ?? false}
@@ -1737,6 +1822,18 @@ export function App() {
             onChange={(design) => change({ launcher: { design } })}
           />
         </Row>
+        {config.launcher.design === "windows" ? (
+          <div className="bar-styles">
+            <VisualChoices<LauncherStyle> label={t.launcherStyle} value={config.launcher.style ?? "classic"} columns={4}
+              options={[
+                { value: "classic", label: t.styleClassic, preview: <LauncherStylePreview style="classic" /> },
+                { value: "sidebar", label: t.launcherSidebar, preview: <LauncherStylePreview style="sidebar" /> },
+                { value: "grid", label: t.launcherGrid, preview: <LauncherStylePreview style="grid" /> },
+                { value: "compact", label: t.launcherCompact, preview: <LauncherStylePreview style="compact" /> },
+              ]}
+              onChange={(style) => change({ launcher: { style } })} />
+          </div>
+        ) : null}
         <Row label={t.launcherSize}>
           <Segmented label={t.launcherSize} value={config.launcher.menuSize ?? "standard"}
             options={[
@@ -2086,7 +2183,7 @@ export function App() {
         <button type="button" className="text-button" onClick={reset}>{t.reset}</button>
       </div>
     </>,
-    plugins: <Plugins t={t} />,
+    plugins: <Plugins t={t} lang={resolveLanguage(config.general.language, navigator.language)} />,
     about: <>
       <Card id="about">
         <div className="about">

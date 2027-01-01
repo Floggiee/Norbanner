@@ -67,6 +67,10 @@ fn message(ctx: &Ctx) -> Option<(&'static str, Option<(&'static str, Action)>)> 
                 Some((word("wifi_open_location"), Action::OpenLocationSettings)),
             ));
         }
+        if report.blocked {
+            // The way to Windows' own settings is right under it.
+            return Some((word("wifi_blocked"), None));
+        }
         return Some((
             if view.scanning {
                 word("wifi_scanning")

@@ -341,6 +341,11 @@ fn settle(config: &mut Config, current: &Config, notes: &BTreeMap<u64, String>) 
     if !is_here(folder) {
         folder.clone_from(&current.paths.wallpaper_dir);
     }
+    // The weather is that of where this computer is.
+    if !current.services.weather_location.is_empty() {
+        let place = &mut config.services.weather_location;
+        place.clone_from(&current.services.weather_location);
+    }
     // The bar comes with its looks and its order, not with someone's apps:
     // the pinned ones and the folders are those of here.
     config.bar.pins.clone_from(&current.bar.pins);
@@ -1822,8 +1827,15 @@ mod tests {
         config.desktop.widgets[1].note = 8;
         config.desktop.widgets[1].text = "same".into();
 
+        config.services.weather_location = "theirs".into();
+        let mut fresh = config.clone();
+        settle(&mut fresh, &current, &BTreeMap::new());
+        assert_eq!(fresh.services.weather_location, "theirs");
+        current.services.weather_location = "mine".into();
+
         let notes = BTreeMap::from([(7, "new".to_string()), (8, "same".to_string())]);
         settle(&mut config, &current, &notes);
+        assert_eq!(config.services.weather_location, "mine");
         assert!(!config.general.auto_update);
         assert_eq!(config.paths.wallpaper_dir, "D:\\Mine");
         // Their bar, with the apps and the folders of here.

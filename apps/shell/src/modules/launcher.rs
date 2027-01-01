@@ -55,6 +55,8 @@ pub struct LauncherState {
     pub selected: usize,
     pub first: usize,
     pub items: Vec<Item>,
+    /// How it is laid out, as Settings had it at the last refresh.
+    pub look: Look,
     /// Nothing typed: the home view (greeting, shortcuts, frequent apps
     /// as a grid) instead of a result list.
     pub home: bool,
@@ -70,6 +72,8 @@ pub struct LauncherState {
     pub pinned: Vec<Item>,
     /// The apps shown when the typebar search is empty.
     pub typebar_starred: Vec<Item>,
+    /// The apps used most beyond those of the grid.
+    pub most: Vec<Item>,
     /// The home view's app list: "Most used", then every app under its
     /// letter.
     pub list: Vec<Row>,
@@ -88,6 +92,8 @@ pub struct LauncherState {
     pub gallery: Option<Gallery>,
     /// The rows of results that fit, as last drawn.
     pub fit: Cell<usize>,
+    /// The same for the home view's scrolling list or grid.
+    pub home_fit: Cell<usize>,
     /// The keyboard languages installed (handle, name) and the one in use,
     /// for `>keyboard `.
     pub layouts: Vec<(isize, String)>,
@@ -110,6 +116,51 @@ pub enum Status {
 /// How long a finished command's status stays.
 pub const STATUS_SHOWN: Duration = Duration::from_millis(2600);
 
+/// The launcher's layouts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The pinned apps over a tile for each category.
+    #[default]
+    Classic,
+    /// The categories down the left, their apps on the right.
+    Sidebar,
+    /// Every app as a large icon on a tile of its colour, the categories
+    /// as chips over them.
+    Grid,
+    /// A narrow column: the pinned apps in a row, then the A–Z list.
+    Compact,
+}
+
+impl Look {
+    pub fn of(config: &Config) -> Self {
+        match config.launcher.style.as_str() {
+            "sidebar" => Self::Sidebar,
+            "grid" => Self::Grid,
+            "compact" => Self::Compact,
+            _ => Self::Classic,
+        }
+    }
+
+    /// Columns of its app grids.
+    const fn columns(self) -> usize {
+        match self {
+            Self::Classic | Self::Compact => GRID_COLUMNS,
+            Self::Sidebar => 5,
+            Self::Grid => 7,
+        }
+    }
+
+    /// How many apps lead the home view.
+    const fn pins(self) -> usize {
+        match self {
+            Self::Classic => GRID_COLUMNS * GRID_ROWS,
+            Self::Sidebar => 15,
+            Self::Grid => 14,
+            Self::Compact => GRID_COLUMNS,
+        }
+    }
+}
+
 /// The home view: pinned apps over the categories, one category's apps,
 /// or every app A–Z.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,8 +182,6 @@ pub enum Row {
 pub const GRID_COLUMNS: usize = 6;
 pub const GRID_ROWS: usize = 2;
 pub const GRID_ROWS_WITHOUT_CATEGORIES: usize = 5;
-/// Columns of a category's app grid.
-pub const CATEGORY_COLUMNS: usize = 6;
 
 pub const fn home_grid_rows(show_categories: bool) -> usize {
     if show_categories {
@@ -303,22 +352,41 @@ impl LauncherState {
         }
         let last = self.items.len() as i32 - 1;
         self.selected = (self.selected as i32 + delta).clamp(0, last) as usize;
-        self.follow_selection();
+        if self.home {
+            self.follow_home();
+        } else {
+            self.follow_selection();
+        }
     }
 
     pub fn dimensions(&self) -> (usize, usize) {
         if self.in_gallery() {
             (gallery::COLUMNS, gallery::ROWS)
         } else if let Some(rows) = self.grid_rows {
-            (GRID_COLUMNS, rows)
+            (self.look.columns(), rows)
         } else {
             (self.list_columns.max(1), self.shown())
         }
     }
 
+    /// A page up (−1) or down (1).
     pub fn page(&mut self, delta: i32) {
-        let (columns, rows) = self.dimensions();
-        self.move_selection(delta * (columns * rows) as i32);
+        let page = if self.in_gallery() {
+            gallery::COLUMNS * gallery::ROWS
+        } else if let Some(rows) = self.grid_rows {
+            self.look.columns() * rows
+        } else if self.home && self.list_columns <= 1 {
+            let columns = if self.list_from().is_some() {
+                1
+            } else {
+                self.look.columns()
+            };
+            self.home_fit.get().max(1) * columns
+        } else {
+            let (columns, rows) = self.dimensions();
+            columns * rows
+        };
+        self.move_selection(delta * page as i32);
     }
 
     /// Keep the selection visible and the first item aligned to a row.
@@ -470,6 +538,11 @@ impl LauncherState {
             .copied()
             .filter(|a| is_well_known(&a.id));
         let rest = alphabetical.iter().copied().filter(|a| !is_helper(&a.name));
+        let target_pins = if self.look == Look::Classic {
+            capacity
+        } else {
+            self.look.pins()
+        };
         for app in used
             .iter()
             .copied()
@@ -477,18 +550,22 @@ impl LauncherState {
             .chain(well_known)
             .chain(rest)
         {
-            if pinned.len() >= capacity {
+            if pinned.len() >= target_pins {
                 break;
             }
             if !pinned.iter().any(|p| p.id == app.id) {
                 pinned.push(app);
             }
         }
+        if self.look != Look::Classic {
+            pinned.truncate(self.look.pins());
+        }
         self.pinned = pinned.into_iter().map(item).collect();
         self.typebar_starred = start_pins
             .iter()
             .map(|app| app_item(app, show_app_category(config)))
             .collect();
+        self.most = most.iter().map(|app| item(app)).collect();
         let mut list = Vec::new();
         if !most.is_empty() {
             list.push(Row::Header(text().most_used.to_string()));
@@ -531,27 +608,129 @@ impl LauncherState {
 
     /// Scrolls the A–Z list, or a category's grid, by `delta` rows.
     pub fn scroll_list(&mut self, delta: i32) {
-        let rows = match self.view {
-            View::Categories => 0,
-            View::List => self.list.len(),
-            View::Category(i) => self
-                .categories
-                .get(i)
-                .map_or(0, |(_, items)| items.len().div_ceil(CATEGORY_COLUMNS)),
+        let last = if self.list_from().is_some() {
+            self.list.len().saturating_sub(1)
+        } else if self.grid_scrolls() {
+            // The last row stays at the bottom.
+            let rows = self.items.len().div_ceil(self.look.columns());
+            rows.saturating_sub(self.home_fit.get().max(1))
+        } else {
+            0
         };
-        let last = rows.saturating_sub(1) as i32;
-        self.list_first = (self.list_first as i32 + delta).clamp(0, last) as usize;
+        self.list_first = (self.list_first as i32 + delta).clamp(0, last as i32) as usize;
     }
 
     /// Shows `view` in the home view, from its top.
     pub fn show(&mut self, view: View) {
         self.view = view;
         self.list_first = 0;
+        self.selected = 0;
+        if self.home {
+            self.items = self.home_items();
+        }
+    }
+
+    /// The apps the home view shows, in the order the arrows go through
+    /// them.
+    fn home_items(&self) -> Vec<Item> {
+        let listed = || {
+            self.list.iter().filter_map(|row| match row {
+                Row::App(item) => Some(item),
+                Row::Header(_) => None,
+            })
+        };
+        match (self.view, self.look) {
+            (View::Category(i), _) => self
+                .categories
+                .get(i)
+                .map_or_else(Vec::new, |(_, items)| items.clone()),
+            (View::List, _) => listed().cloned().collect(),
+            (View::Categories, Look::Classic) => self.pinned.clone(),
+            (View::Categories, Look::Sidebar) => {
+                self.pinned.iter().chain(&self.most).cloned().collect()
+            }
+            (View::Categories, Look::Compact) => {
+                self.pinned.iter().chain(listed()).cloned().collect()
+            }
+            (View::Categories, Look::Grid) => {
+                // The list has the most used ones twice.
+                let mut seen = std::collections::HashSet::new();
+                self.pinned
+                    .iter()
+                    .chain(listed())
+                    .filter(|item| match &item.kind {
+                        Kind::App(id) => seen.insert(id.clone()),
+                        _ => true,
+                    })
+                    .cloned()
+                    .collect()
+            }
+        }
+    }
+
+    /// Where, among the home view's apps, those of the A–Z list start;
+    /// `None` while it shows none.
+    fn list_from(&self) -> Option<usize> {
+        match (self.view, self.look) {
+            (View::List, _) => Some(0),
+            (View::Categories, Look::Compact) => Some(self.pinned.len()),
+            _ => None,
+        }
+    }
+
+    /// Whether the home view is a grid that scrolls.
+    fn grid_scrolls(&self) -> bool {
+        matches!(
+            (self.view, self.look),
+            (View::Category(_), _) | (View::Categories, Look::Grid)
+        )
+    }
+
+    /// Scrolls the home view just enough for the selection to show.
+    fn follow_home(&mut self) {
+        let fit = self.home_fit.get().max(1);
+        let row = if let Some(from) = self.list_from() {
+            let Some(at) = self.selected.checked_sub(from) else {
+                self.list_first = 0;
+                return;
+            };
+            let mut apps = (0..self.list.len()).filter(|&n| matches!(self.list[n], Row::App(_)));
+            let Some(row) = apps.nth(at) else { return };
+            // Upwards, its letter shows too.
+            if row <= self.list_first && row > 0 && matches!(self.list[row - 1], Row::Header(_)) {
+                row - 1
+            } else {
+                row
+            }
+        } else if self.grid_scrolls() {
+            self.selected / self.look.columns()
+        } else {
+            return;
+        };
+        self.list_first = self.list_first.clamp((row + 1).saturating_sub(fit), row);
     }
 
     /// Move by the visible column count in grids, lists and the gallery.
     pub fn move_grid(&mut self, dx: i32, dy: i32) {
-        self.move_selection(dx + dy * self.dimensions().0 as i32);
+        if self.items.is_empty() {
+            return;
+        }
+        if !self.home || self.grid_rows.is_some() {
+            self.move_selection(dx + dy * self.dimensions().0 as i32);
+            return;
+        }
+        let last = self.items.len() as i32 - 1;
+        let at = self.selected as i32;
+        let next = match self.list_from().map(|from| from as i32) {
+            // From the row of pinned apps down into the list, and back.
+            Some(from) if at < from && dy > 0 => from,
+            Some(from) if at < from => at + dx,
+            Some(from) if at == from && dy < 0 => 0,
+            Some(_) => at + dx + dy,
+            None => at + dx + dy * self.look.columns() as i32,
+        };
+        self.selected = next.clamp(0, last) as usize;
+        self.follow_home();
     }
 
     /// Rebuilds the rows for the current query.
@@ -559,6 +738,7 @@ impl LauncherState {
         let prefix = config.launcher.action_prefix.as_str();
         let query = self.query.clone();
         self.home = query.trim().is_empty();
+        self.look = Look::of(config);
         self.list_columns = if config.launcher.design.is_list()
             && (self.home || !config.launcher.columns_pinned_only)
         {
@@ -566,7 +746,10 @@ impl LauncherState {
         } else {
             1
         };
-        self.grid_rows = (self.home && config.launcher.design == LauncherDesign::Windows)
+        self.grid_rows = (self.home
+            && config.launcher.design == LauncherDesign::Windows
+            && self.look == Look::Classic
+            && self.view == View::Categories)
             .then(|| home_grid_rows(config.launcher.show_categories));
         if self.home {
             self.gallery = None;
@@ -574,9 +757,13 @@ impl LauncherState {
             self.items = if config.launcher.design.is_list() {
                 self.typebar_starred.clone()
             } else {
-                self.pinned.clone()
+                self.home_items()
             };
-            self.select(self.selected);
+            self.selected = self.selected.min(self.items.len().saturating_sub(1));
+            self.first = 0;
+            if self.grid_rows.is_some() || config.launcher.design.is_list() {
+                self.select(self.selected);
+            }
             return;
         }
         self.items = if let Some(rest) = query.strip_prefix(prefix) {
@@ -1180,6 +1367,7 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
 
 /// Sizes shared by `size`, `backdrop` and `draw`.
 struct Metrics {
+    look: Look,
     d: f32,
     width: f32,
     height: f32,
@@ -1200,6 +1388,7 @@ const SPOTLIGHT_ROWS: usize = 10;
 
 fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics {
     let design = ui.config.launcher.design;
+    let look = Look::of(ui.config);
     let rows = match design {
         LauncherDesign::Spotlight => SPOTLIGHT_ROWS as f32,
         LauncherDesign::Typebar => ui.config.launcher.max_shown.max(1) as f32,
@@ -1228,9 +1417,23 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
     }
     let [pad, search, title, gap, strip, header] =
         [pad, search, title, gap, strip, header].map(|v| v * d);
-    let cell_h = 84.0 * d;
+    // The sidebar has the height for two whole lines of name.
+    let cell_h = d * if !design.is_list() && look == Look::Sidebar {
+        88.0
+    } else {
+        84.0
+    };
     let tile_h = 118.0 * d;
-    let width = 640.0 * d;
+    let width = if design.is_list() {
+        640.0 * d
+    } else {
+        d * match look {
+            Look::Classic => 640.0,
+            Look::Sidebar => 784.0,
+            Look::Grid => 760.0,
+            Look::Compact => 400.0,
+        }
+    };
     let height = if design.is_list() || launcher.in_gallery() {
         preferred_height * d
     } else {
@@ -1280,6 +1483,7 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
         44. * d
     };
     Metrics {
+        look,
         d,
         width,
         height,
@@ -1300,6 +1504,10 @@ fn metrics(ui: &Ctx, launcher: &LauncherState, bounds: Option<Rect>) -> Metrics 
 /// The same size whatever is shown, so the drawer never jumps.
 pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
     let m = metrics(ui, launcher, None);
+    if !ui.config.launcher.design.is_list() && launcher.in_gallery() {
+        let height = m.pad + gallery::height(m.d) + m.search + m.pad + m.strip;
+        return (m.width.max(640.0 * m.d), height);
+    }
     (m.width, m.height)
 }
 
@@ -1343,6 +1551,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         rect.h - m.pad - m.strip,
     );
     let wallpaper_gallery = launcher.in_gallery();
+    let inner = if !ui.config.launcher.design.is_list()
+        && m.look == Look::Sidebar
+        && !wallpaper_gallery
+    {
+        let (rail, rest) = inner.take_left(216.0 * m.d);
+        let rail = Rect::new(rail.x, rail.y, rail.w, rail.h - 14.0 * m.d);
+        sidebar(ui, rail, &m, launcher);
+        let gap = 16.0 * m.d;
+        Rect::new(rest.x + gap, rest.y, rest.w - gap, rest.h)
+    } else {
+        inner
+    };
     let search = Rect::new(
         inner.x,
         inner.y,
@@ -1390,6 +1610,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         results(ui, body, &m, launcher);
     } else {
         match launcher.view {
+            _ if m.look == Look::Grid => grid_view(ui, body, &m, launcher),
+            View::Categories if m.look == Look::Sidebar => sidebar_home(ui, body, &m, launcher),
+            View::Categories if m.look == Look::Compact => compact_home(ui, body, &m, launcher),
             View::Categories => {
                 if ui.config.launcher.show_categories {
                     let rows = home_grid_rows(true);
@@ -1776,20 +1999,29 @@ fn pinned(
         list_button(ui, head, m);
     }
     let top = head.bottom();
+    let columns = m.look.columns();
     let grid = Rect::new(area.x, top, area.w, rows as f32 * m.cell_h);
-    let grid = pin_scrollbar(ui, grid, launcher, m.d);
-    let cell_w = grid.w / GRID_COLUMNS as f32;
-    for (slot, item) in launcher
-        .pinned
-        .iter()
-        .skip(launcher.first)
-        .take(GRID_COLUMNS * rows)
-        .enumerate()
-    {
-        let index = launcher.first + slot;
+    let grid = if m.look == Look::Classic {
+        pin_scrollbar(ui, grid, launcher, m.d)
+    } else {
+        grid
+    };
+    let cell_w = grid.w / columns as f32;
+    let skip = if m.look == Look::Classic {
+        launcher.first
+    } else {
+        0
+    };
+    let take = if m.look == Look::Classic {
+        columns * rows
+    } else {
+        launcher.pinned.len()
+    };
+    for (slot, item) in launcher.pinned.iter().skip(skip).take(take).enumerate() {
+        let index = skip + slot;
         let cell = Rect::new(
-            grid.x + (slot % GRID_COLUMNS) as f32 * cell_w,
-            top + (slot / GRID_COLUMNS) as f32 * m.cell_h,
+            grid.x + (slot % columns) as f32 * cell_w,
+            top + (slot / columns) as f32 * m.cell_h,
             cell_w,
             m.cell_h,
         )
@@ -1924,62 +2156,357 @@ fn category_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState,
         return;
     };
     let head = Rect::new(area.x, area.y, area.w, m.title);
-    back_title(ui, head, m, category.label(), Some(category.glyph()));
+    if m.look == Look::Sidebar {
+        title(ui, head, category.label());
+    } else {
+        back_title(ui, head, m, category.label(), Some(category.glyph()));
+    }
     let count = s.apps_count.replace("{}", &items.len().to_string());
+    let style = TextStyle::new(t.font.small);
+    let w = ui.p.measure(&count, style).0 + 2.0;
     ui.p.text(
         &count,
-        Rect::new(head.right() - 120.0 * m.d, head.y, 120.0 * m.d, head.h),
-        TextStyle::new(t.font.small),
+        Rect::new(head.right() - w, head.y, w, head.h),
+        style,
         pal.on_surface_variant,
     );
     let grid = Rect::new(area.x, head.bottom(), area.w, area.bottom() - head.bottom());
+    app_grid(ui, grid, m, launcher, items, m.cell_h, app_cell);
+}
+
+/// Draws one app of a grid: its place, the sizes, the app, what a click
+/// does and whether it is selected.
+type CellDraw = fn(&mut Ui, Rect, &Metrics, &Item, Action, bool);
+
+/// `items` as a grid that scrolls by rows, with a mark of how far.
+fn app_grid(
+    ui: &mut Ui,
+    grid: Rect,
+    m: &Metrics,
+    launcher: &LauncherState,
+    items: &[Item],
+    cell_h: f32,
+    draw: CellDraw,
+) {
     ui.scroll(grid, Action::LauncherListScroll(0));
-    let cell_w = grid.w / CATEGORY_COLUMNS as f32;
-    let rows = ((grid.h / m.cell_h).floor() as usize).max(1);
-    let first = launcher.list_first * CATEGORY_COLUMNS;
-    for (k, item) in items
-        .iter()
-        .enumerate()
-        .skip(first)
-        .take(rows * CATEGORY_COLUMNS)
-    {
+    let columns = m.look.columns();
+    let cell_w = grid.w / columns as f32;
+    let rows = ((grid.h / cell_h).floor() as usize).max(1);
+    launcher.home_fit.set(rows);
+    let first = launcher.list_first * columns;
+    for (k, item) in items.iter().enumerate().skip(first).take(rows * columns) {
         let slot = k - first;
         let cell = Rect::new(
-            grid.x + (slot % CATEGORY_COLUMNS) as f32 * cell_w,
-            grid.y + (slot / CATEGORY_COLUMNS) as f32 * m.cell_h,
+            grid.x + (slot % columns) as f32 * cell_w,
+            grid.y + (slot / columns) as f32 * cell_h,
             cell_w,
-            m.cell_h,
+            cell_h,
         )
         .inset(2.0 * m.d);
-        app_cell(ui, cell, m, item, item_action(item, 0), false);
+        draw(
+            ui,
+            cell,
+            m,
+            item,
+            item_action(item, 0),
+            k == launcher.selected,
+        );
     }
+    // In the margin, clear of the apps.
+    let all = items.len().div_ceil(columns);
+    let beside = Rect::new(grid.x, grid.y, grid.w + 12.0 * m.d, rows as f32 * cell_h);
+    scroll_mark(ui, beside, launcher.list_first, rows, all);
+}
+
+/// The glyph of a category beside "All", which has the squares.
+fn chip_glyph(category: Category) -> char {
+    match category {
+        Category::Other => icons::DEPLOYED_CODE,
+        category => category.glyph(),
+    }
+}
+
+/// The sidebar's rail: the pinned apps, the A–Z list and each category with
+/// how many apps it has.
+fn sidebar(ui: &mut Ui, rail: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let s = text();
+    ui.p.rect(
+        rail,
+        t.rounding.large,
+        pal.surface_container_highest.fade(0.45),
+    );
+    let area = rail.inset(8.0 * m.d);
+    let mut rows = vec![
+        (View::Categories, icons::APPS, s.pinned, None),
+        (View::List, icons::SORT_BY_ALPHA, s.view_list, None),
+    ];
+    for (index, (category, items)) in launcher.categories.iter().enumerate() {
+        rows.push((
+            View::Category(index),
+            chip_glyph(*category),
+            category.label(),
+            Some(items.len()),
+        ));
+    }
+    let gap = 13.0 * m.d;
+    let row_h = ((area.h - gap) / rows.len() as f32).min(46.0 * m.d);
+    let mut y = area.y;
+    for (index, (view, glyph, label, count)) in rows.into_iter().enumerate() {
+        if index == 2 {
+            ui.p.rect(
+                Rect::new(area.x + 8.0 * m.d, y + gap / 2.0, area.w - 16.0 * m.d, 1.0),
+                0.0,
+                pal.outline_variant.fade(0.6),
+            );
+            y += gap;
+        }
+        let r = Rect::new(area.x, y, area.w, row_h).inset_xy(0.0, 2.0 * m.d);
+        y += row_h;
+        // While something is typed, none of them is what shows.
+        let chosen = launcher.home && launcher.view == view;
+        if chosen {
+            ui.p.rect(r, t.rounding.medium, pal.primary.with_alpha(0.18));
+            let mark = Rect::new(r.x, r.y + r.h * 0.28, 3.0 * m.d, r.h * 0.44);
+            ui.p.rect(mark, mark.w / 2.0, pal.primary);
+        } else if ui.hovered(r) {
+            ui.p.rect(r, t.rounding.medium, pal.on_surface.with_alpha(0.07));
+        }
+        ui.click(r, Action::LauncherView(view));
+        let ink = if chosen { pal.primary } else { pal.on_surface };
+        let size = 20.0 * m.d;
+        let x = r.x + 20.0 * m.d;
+        let fill = if chosen { 1.0 } else { 0.0 };
+        ui.p.icon(glyph, x, r.center().1, size, fill, ink);
+        let mut right = r.right() - 10.0 * m.d;
+        if let Some(count) = count {
+            let style = TextStyle::new(t.font.small);
+            let count = count.to_string();
+            let w = ui.p.measure(&count, style).0 + 2.0;
+            right -= w;
+            ui.p.text(
+                &count,
+                Rect::new(right, r.y, w, r.h),
+                style,
+                if chosen {
+                    pal.primary
+                } else {
+                    pal.on_surface_variant
+                },
+            );
+        }
+        let x = x + size / 2.0 + 10.0 * m.d;
+        ui.p.text(
+            label,
+            Rect::new(x, r.y, right - x - 4.0 * m.d, r.h),
+            TextStyle::new(t.font.small).weight(if chosen { 700.0 } else { 500.0 }),
+            ink,
+        );
+    }
+}
+
+/// The sidebar's first page: the pinned apps, then those used most.
+fn sidebar_home(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let columns = m.look.columns();
+    let rows = launcher.pinned.len().div_ceil(columns);
+    let pinned_h = m.title + m.cell_h * rows as f32;
+    pinned(
+        ui,
+        Rect::new(area.x, area.y, area.w, pinned_h),
+        m,
+        launcher,
+        rows,
+        false,
+    );
+    if launcher.most.is_empty() {
+        return;
+    }
+    let y = area.y + pinned_h + 6.0 * m.d;
+    title(ui, Rect::new(area.x, y, area.w, m.title), text().most_used);
+    let cell_w = area.w / columns as f32;
+    for (k, item) in launcher.most.iter().take(columns).enumerate() {
+        let x = area.x + k as f32 * cell_w;
+        let cell = Rect::new(x, y + m.title, cell_w, m.cell_h).inset(2.0 * m.d);
+        let index = launcher.pinned.len() + k;
+        let selected = index == launcher.selected;
+        app_cell(ui, cell, m, item, item_action(item, index), selected);
+    }
+}
+
+/// The compact launcher: the pinned apps as a row of icons, then every app
+/// in a single column.
+fn compact_home(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let columns = m.look.columns();
+    let w = area.w / columns as f32;
+    for (index, item) in launcher.pinned.iter().enumerate() {
+        let cell = Rect::new(area.x + index as f32 * w, area.y, w, 56.0 * m.d);
+        let spot = cell.centered(50.0 * m.d, 50.0 * m.d);
+        if index == launcher.selected {
+            ui.p.rect(spot, t.rounding.medium, pal.primary.with_alpha(0.16));
+        } else if ui.hovered(cell) {
+            ui.p.rect(spot, t.rounding.medium, pal.on_surface.with_alpha(0.07));
+        }
+        ui.click(cell, item_action(item, index));
+        item_icon(ui, item, spot.centered(m.icon, m.icon));
+    }
+    let top = area.y + 64.0 * m.d;
+    ui.p.rect(
+        Rect::new(area.x, top, area.w, 1.0),
+        0.0,
+        pal.outline_variant.fade(0.6),
+    );
+    let top = top + 6.0 * m.d;
+    let list = Rect::new(area.x, top, area.w, area.bottom() - top);
+    app_list(ui, list, m, launcher, 1);
+}
+
+/// The categories as chips, the chosen one with its name, over every app
+/// (or that category's) as a large icon on a tile of its own colour.
+fn grid_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let h = 36.0 * m.d;
+    let style = TextStyle::new(t.font.small).weight(700.0);
+    let chips = std::iter::once((View::Categories, icons::APPS, text().everything)).chain(
+        launcher
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(k, (c, _))| (View::Category(k), chip_glyph(*c), c.label())),
+    );
+    let mut x = area.x;
+    let y = area.y + 4.0 * m.d;
+    for (view, glyph, label) in chips {
+        let chosen = launcher.view == view;
+        let name_w = if chosen {
+            ui.p.measure(label, style).0 + 14.0 * m.d
+        } else {
+            0.0
+        };
+        let chip = Rect::new(x, y, h * 1.25 + name_w, h);
+        x = chip.right() + 7.0 * m.d;
+        let (ground, ink) = if chosen {
+            (pal.primary, pal.on_primary)
+        } else if ui.hovered(chip) {
+            (pal.on_surface.with_alpha(0.14), pal.on_surface)
+        } else {
+            (pal.surface_container_highest.fade(0.7), pal.on_surface)
+        };
+        ui.p.rect(chip, h / 2.0, ground);
+        ui.click(chip, Action::LauncherView(view));
+        let glyph_x = chip.x + h * 0.625;
+        let fill = if chosen { 1.0 } else { 0.0 };
+        ui.p.icon(glyph, glyph_x, chip.center().1, h * 0.56, fill, ink);
+        if chosen {
+            let at = Rect::new(glyph_x + h * 0.42, chip.y, name_w, h);
+            ui.p.text(label, at, style, ink);
+        }
+    }
+    let count = text()
+        .apps_count
+        .replace("{}", &launcher.items.len().to_string());
+    let small = TextStyle::new(t.font.small);
+    let w = ui.p.measure(&count, small).0 + 2.0;
+    if x + w < area.right() {
+        ui.p.text(
+            &count,
+            Rect::new(area.right() - w, y, w, h),
+            small,
+            pal.on_surface_variant,
+        );
+    }
+    let top = y + h + 12.0 * m.d;
+    let grid = Rect::new(area.x, top, area.w, area.bottom() - top);
+    // Whole rows, spread over all the height there is.
+    let rows = (grid.h / (108.0 * m.d)).floor().max(1.0);
+    app_grid(
+        ui,
+        grid,
+        m,
+        launcher,
+        &launcher.items,
+        grid.h / rows,
+        tile_cell,
+    );
+}
+
+/// An app on a tile of its icon's colour, its name under it.
+fn tile_cell(ui: &mut Ui, cell: Rect, m: &Metrics, item: &Item, action: Action, selected: bool) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let over = ui.hovered(cell);
+    if selected {
+        ui.p.rect(cell, t.rounding.medium, pal.primary.with_alpha(0.16));
+    }
+    ui.click(cell, action);
+    let side = 58.0 * m.d;
+    let tile = Rect::new(
+        cell.x + (cell.w - side) / 2.0,
+        cell.y + 6.0 * m.d,
+        side,
+        side,
+    );
+    if let Kind::App(id) = &item.kind {
+        super::folder::colour_tile(ui, id, tile, 0.62, over);
+    } else {
+        item_icon(ui, item, tile.centered(m.icon, m.icon));
+    }
+    ui.p.text(
+        &item.title,
+        Rect::new(
+            cell.x + 3.0,
+            tile.bottom() + 5.0 * m.d,
+            cell.w - 6.0,
+            cell.bottom() - tile.bottom() - 5.0 * m.d,
+        ),
+        TextStyle::new(t.font.small).center().wrap(),
+        pal.on_surface,
+    );
 }
 
 /// Every app A–Z ("Most used" first), in two columns of rows.
 fn list_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
-    let t = *ui.t;
-    let pal = *ui.pal;
     let s = text();
     let head = Rect::new(area.x, area.y, area.w, m.title);
-    back_title(ui, head, m, s.all_apps, None);
+    if m.look == Look::Sidebar {
+        title(ui, head, s.all_apps);
+    } else {
+        back_title(ui, head, m, s.all_apps, None);
+    }
     let list = Rect::new(area.x, head.bottom(), area.w, area.bottom() - head.bottom());
+    app_list(ui, list, m, launcher, 2);
+}
+
+/// The A–Z list's rows, from the first one shown, in `columns` columns.
+fn app_list(ui: &mut Ui, list: Rect, m: &Metrics, launcher: &LauncherState, columns: usize) {
+    let t = *ui.t;
+    let pal = *ui.pal;
     ui.scroll(list, Action::LauncherListScroll(0));
     ui.p.clip(list);
-    let col_w = (list.w - m.gap) / 2.0;
+    let col_w = (list.w - m.gap * (columns - 1) as f32) / columns as f32;
     let mut column = 0;
     let mut y = list.y;
+    let above = &launcher.list[..launcher.list_first.min(launcher.list.len())];
+    // The place of the next app among those the arrows go through.
+    let mut index = launcher.list_from().unwrap_or(0)
+        + above.iter().filter(|r| matches!(r, Row::App(_))).count();
+    let mut shown = 0;
     for row in launcher.list.iter().skip(launcher.list_first) {
         let h = match row {
             Row::Header(_) => m.header,
             Row::App(_) => m.row,
         };
         if y + h > list.bottom() + 0.5 {
-            if column == 1 {
+            if column + 1 == columns {
                 break;
             }
-            column = 1;
+            column += 1;
             y = list.y;
         }
+        shown += 1;
         let x = list.x + column as f32 * (col_w + m.gap);
         match row {
             Row::Header(label) => ui.p.text(
@@ -1988,18 +2515,17 @@ fn list_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
                 TextStyle::new(t.font.smaller).weight(700.0),
                 pal.primary,
             ),
-            Row::App(item) => app_row(
-                ui,
-                Rect::new(x, y, col_w, h).inset_xy(0.0, 1.0),
-                m,
-                item,
-                item_action(item, 0),
-                false,
-            ),
+            Row::App(item) => {
+                let r = Rect::new(x, y, col_w, h).inset_xy(0.0, 1.0);
+                let selected = index == launcher.selected;
+                app_row(ui, r, m, item, item_action(item, index), selected);
+                index += 1;
+            }
         }
         y += h;
     }
     ui.p.unclip();
+    launcher.home_fit.set(shown);
 }
 
 fn typebar_home(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
@@ -2423,17 +2949,16 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
                 pal.on_primary_container,
             );
         }
-        ui.p.text(
-            &ui.state.user_name,
-            Rect::new(
-                avatar.right() + 10.0 * m.d,
-                rect.y,
-                (account.w - side - 16.0 * m.d).max(0.0),
-                rect.h,
-            ),
-            TextStyle::new(t.font.smaller).weight(600.0),
-            profile_ink,
-        );
+        let name_w = account.w - side - 16.0 * m.d;
+        // The compact launcher has no room for the user name.
+        if name_w > 40.0 * m.d {
+            ui.p.text(
+                &ui.state.user_name,
+                Rect::new(avatar.right() + 10.0 * m.d, rect.y, name_w, rect.h),
+                TextStyle::new(t.font.smaller).weight(600.0),
+                profile_ink,
+            );
+        }
     }
     if ui.config.dashboard.enabled {
         let dashboard = if profile {
@@ -2588,6 +3113,75 @@ mod tests {
         assert_eq!((launcher.selected, launcher.first), (6, 6));
         launcher.page(-9);
         assert_eq!((launcher.selected, launcher.first), (0, 0));
+    }
+
+    /// A home view of `count` apps in `look`, with a page of 3 rows.
+    fn home(look: &str, count: usize) -> LauncherState {
+        let apps: Vec<App> = (0..count)
+            .map(|n| App {
+                id: format!("app{n:02}"),
+                name: format!("{} {n:02}", char::from(b'A' + (n / 3) as u8)),
+                search: String::new(),
+            })
+            .collect();
+        let mut config = Config::default();
+        config.launcher.style = look.into();
+        let mut launcher = LauncherState {
+            // Never the record of this computer.
+            usage_loaded: true,
+            home_fit: Cell::new(3),
+            ..Default::default()
+        };
+        launcher.refresh(&apps, &config);
+        launcher
+    }
+
+    #[test]
+    fn the_arrows_reach_every_app_of_each_look_and_it_stays_in_view() {
+        for (look, all) in [
+            ("classic", 12),
+            ("sidebar", 15),
+            ("grid", 60),
+            ("compact", 66),
+        ] {
+            let mut launcher = home(look, 60);
+            assert_eq!(launcher.items.len(), all, "{look}");
+            for _ in 0..200 {
+                launcher.move_grid(0, 1);
+                let columns = launcher.look.columns();
+                if launcher.grid_scrolls() {
+                    let row = launcher.selected / columns;
+                    let first = launcher.list_first;
+                    assert!(
+                        (first..first + 3).contains(&row),
+                        "{look}: {row} of {first}"
+                    );
+                }
+            }
+            assert_eq!(launcher.selected, all - 1, "{look}");
+            for _ in 0..200 {
+                launcher.move_grid(0, -1);
+            }
+            for _ in 0..10 {
+                launcher.move_grid(-1, 0);
+            }
+            assert_eq!((launcher.selected, launcher.list_first), (0, 0), "{look}");
+        }
+    }
+
+    #[test]
+    fn enter_opens_what_the_view_shows() {
+        let mut launcher = home("sidebar", 60);
+        launcher.selected = 4;
+        launcher.show(View::Category(0));
+        let shown = launcher.categories[0].1.clone();
+        assert_eq!((launcher.selected, &launcher.items), (0, &shown));
+        launcher.show(View::List);
+        assert_eq!(launcher.items.len(), 60);
+        // The wheel stops with the last row at the bottom.
+        let mut launcher = home("grid", 60);
+        launcher.scroll_list(99);
+        assert_eq!(launcher.list_first, 60_usize.div_ceil(7) - 3);
     }
 
     #[test]

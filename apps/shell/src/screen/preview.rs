@@ -1361,6 +1361,7 @@ fn control_centre() -> Result<()> {
     state.brightness.insert(monitor, 0.35);
     state.wifi.report = Some(norbanner_shell::wifi::Report {
         adapter: true,
+        blocked: false,
         on: true,
         location: true,
         networks: vec![norbanner_shell::wifi::Network {
@@ -1388,7 +1389,26 @@ fn control_centre() -> Result<()> {
         config.theme.glass_frame = "pane".into();
         config.bar.side = side;
         state.timer = timer.then_some(counting);
-        state.timer_done = (!timer).then_some((Instant::now(), 15));
+        // The notice would cover the ways to project: only once.
+        state.timer_done = (name == "left-glass").then_some((Instant::now(), 15));
+        crate::strings::set_language(match name {
+            "right" => norbanner_config::Language::Fr,
+            _ => norbanner_config::Language::Es,
+        });
+        // Projecting to a second screen, with none, or the timer.
+        let session = SessionState {
+            projecting: !timer,
+            ..Default::default()
+        };
+        state.projection = norbanner_shell::projection::Report {
+            mode: Some(if name == "right" {
+                norbanner_shell::projection::Projection::Internal
+            } else {
+                norbanner_shell::projection::Projection::Extend
+            }),
+            connected: if name == "right" { 1 } else { 2 },
+        };
+        state.night_light = Some(timer);
         let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
         if glass {
             palette = palette.liquid(dark);
@@ -1413,7 +1433,7 @@ fn control_centre() -> Result<()> {
                 &palette,
                 &state,
                 &LauncherState::default(),
-                &SessionState::default(),
+                &session,
                 Instant::now() + Duration::from_secs(5),
             )?;
         }
@@ -2171,5 +2191,434 @@ fn notification_centre() -> Result<()> {
         let image = screen.surface.pixels(&gpu)?;
         std::fs::write(folder.join(format!("bar-inbox-{name}.bgra")), &image.bgra)?;
     }
+    Ok(())
+}
+
+/// The background apps bubble, with apps and with none, and what the Wi-Fi
+/// panel says when Windows keeps the adapter or its networks back: written as
+/// `bw-*.bgra`, with where the panel is in the name.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn tray_and_wifi() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let mut config = norbanner_config::Config::default();
+    config.appearance.neon_frame = false;
+    config.appearance.anim_scale = 0.0;
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1600,
+        bottom: 900,
+    };
+    let missing = |blocked| norbanner_shell::wifi::Report {
+        adapter: true,
+        blocked,
+        on: true,
+        location: blocked,
+        networks: Vec::new(),
+    };
+    let apps: Vec<_> = norbanner_shell::tray_apps::running()
+        .into_iter()
+        .map(|app| crate::state::TrayEntry {
+            key: crate::state::image_key(&app.path),
+            path: app.path,
+            icon: app.icon.map(Arc::new),
+        })
+        .collect();
+    for name in [
+        "tray",
+        "tray-empty",
+        "wifi-blocked",
+        "wifi-location",
+        "wifi-real",
+    ] {
+        let mut state = SystemState {
+            clock: Clock::now(),
+            ..Default::default()
+        };
+        if name == "tray" {
+            state.tray.clone_from(&apps);
+        }
+        state.wifi.report = Some(if name == "wifi-real" {
+            // What this computer finds around it.
+            norbanner_shell::wifi::scan()
+        } else {
+            missing(name == "wifi-blocked")
+        });
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        let tray = name.starts_with("tray");
+        screen.tray.set(tray, 0.0, Instant::now());
+        screen.wifi.set(!tray, 0.0, Instant::now());
+        for _ in 0..6 {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let p = &screen.placements;
+        let r = if tray { p.tray.content } else { p.wifi.content };
+        let image = screen.surface.pixels(&gpu)?;
+        let at = format!("{:.0}-{:.0}-{:.0}-{:.0}", r.x, r.y, r.w, r.h);
+        std::fs::write(folder.join(format!("bw-{name}@{at}.bgra")), &image.bgra)?;
+    }
+    Ok(())
+}
+
+/// The weather card and page with short and long places, conditions and
+/// temperatures: nothing may be cut.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn weather_cards() -> Result<()> {
+    use crate::modules::dashboard::Page;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1600,
+        bottom: 900,
+    };
+    let long = "San Cristóbal de las Casas, Chiapas, México";
+    for (name, place, code, now, high, low, fahrenheit) in [
+        (
+            "short",
+            "Medellín, Antioquia, Colombia",
+            3,
+            20.0,
+            29.0,
+            17.0,
+            false,
+        ),
+        (
+            "cold",
+            "Ushuaia, Tierra del Fuego, Argentina",
+            71,
+            -12.0,
+            -10.0,
+            -18.0,
+            false,
+        ),
+        ("long", long, 2, 39.0, 41.0, 38.0, true),
+    ] {
+        for page in [Page::Dashboard, Page::Weather] {
+            let mut config = norbanner_config::Config::default();
+            config.appearance.neon_frame = false;
+            config.appearance.anim_scale = 0.0;
+            config.services.use_fahrenheit = fahrenheit;
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut state = SystemState {
+                clock: Clock::now(),
+                ..Default::default()
+            };
+            state.weather.report = Some(crate::weather::Report {
+                location: place.into(),
+                temperature: now,
+                code,
+                is_day: true,
+                feels_like: now,
+                humidity: 70,
+                wind_kmh: 9.0,
+                rain_chance: 80,
+                sunrise: "06:00".into(),
+                sunset: "18:00".into(),
+                hourly: Vec::new(),
+                forecast: vec![crate::weather::Day {
+                    year: 2026,
+                    month: 12,
+                    day: 29,
+                    code,
+                    high,
+                    low,
+                }],
+            });
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.dashboard.set(true, 0.0, Instant::now());
+            screen.dash_state.select(page, Instant::now());
+            for _ in 0..6 {
+                screen.dirty = true;
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &LauncherState::default(),
+                    &SessionState::default(),
+                    Instant::now() + Duration::from_secs(5),
+                )?;
+            }
+            let r = screen.placements.dashboard.content;
+            let image = screen.surface.pixels(&gpu)?;
+            let at = format!("{:.0}-{:.0}-{:.0}-{:.0}", r.x, r.y, r.w, r.h);
+            let what = format!("wc-{name}-{page:?}@{at}.bgra");
+            std::fs::write(folder.join(what), &image.bgra)?;
+        }
+    }
+    Ok(())
+}
+
+/// The launcher in each of its layouts, and an app folder in each of its
+/// looks: `drawer-*.bgra` and `folder-*.bgra`, cut to their size.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn drawer_and_folder_looks() -> Result<()> {
+    use crate::modules::launcher::View;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    // This computer's own bar, for real icons; nothing of it is written.
+    let (saved, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let apps = norbanner_shell::apps::list();
+    let mut state = SystemState {
+        clock: Clock::now(),
+        apps: Arc::new(apps),
+        user_name: "Norbanner".into(),
+        ..Default::default()
+    };
+    state.icons.start(HWND::default());
+    let folders = saved.bar.folders.clone();
+    let session = SessionState::default();
+    // Every icon first, so each picture has them.
+    let ids: Vec<String> = state.apps.iter().map(|a| a.id.clone()).collect();
+    for id in ids.iter().chain(folders.iter().flat_map(|f| f.apps.iter())) {
+        let _ = state.icons.get(id);
+    }
+    // Until none has come for four seconds, or for thirty in all.
+    let start = Instant::now();
+    let mut last = start;
+    while last.elapsed() < Duration::from_secs(4) && start.elapsed() < Duration::from_secs(30) {
+        if state.icons.receive() {
+            last = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the drawer and a little around it, its size in the name.
+    let write = |what: &str, at: Rect, screen: &Screen| -> Result<()> {
+        let image = screen.surface.pixels(&gpu)?;
+        let (w, h) = (image.width as usize, image.height as usize);
+        let (x0, y0) = (
+            (at.x - 24.0).max(0.0) as usize,
+            (at.y - 24.0).max(0.0) as usize,
+        );
+        let x1 = ((at.right() + 24.0) as usize).min(w);
+        let y1 = ((at.bottom() + 24.0) as usize).min(h);
+        let part: Vec<u8> = (y0..y1)
+            .flat_map(|y| &image.bgra[(y * w + x0) * 4..(y * w + x1) * 4])
+            .copied()
+            .collect();
+        let name = format!("{what}@{}x{}.bgra", x1 - x0, y1 - y0);
+        std::fs::write(folder.join(name), part)?;
+        Ok(())
+    };
+    let views = [
+        ("classic", "home", View::Categories, ""),
+        ("sidebar", "home", View::Categories, ""),
+        ("sidebar", "category", View::Category(6), ""),
+        ("sidebar", "list", View::List, ""),
+        ("sidebar", "search", View::Categories, "c"),
+        ("grid", "home", View::Categories, ""),
+        ("grid", "category", View::Category(4), ""),
+        ("compact", "home", View::Categories, ""),
+        ("compact", "commands", View::Categories, ">"),
+    ];
+    for dark in [true, false] {
+        let palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        let mode = if dark { "dark" } else { "light" };
+        let mut config = norbanner_config::Config::default();
+        config.appearance.anim_scale = 0.0;
+        config.bar.pins.clone_from(&saved.bar.pins);
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        for (style, name, view, query) in views {
+            config.launcher.style = style.into();
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut launcher = LauncherState::default();
+            launcher.taskbar = config.bar.pins.clone().unwrap_or_default();
+            // It opens empty, as when someone types into it.
+            launcher.refresh(&state.apps, &config);
+            launcher.show(view);
+            launcher.query = query.into();
+            launcher.refresh(&state.apps, &config);
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.launcher.set(true, 0.0, Instant::now());
+            for _ in 0..3 {
+                screen.dirty = true;
+                let now = Instant::now();
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, now,
+                )?;
+            }
+            let at = screen.placements.launcher.content;
+            write(&format!("drawer-{style}-{name}-{mode}"), at, &screen)?;
+        }
+        // The user's first folder, then many apps and none.
+        let of = |name: &str, apps: &[String]| norbanner_config::BarFolder {
+            name: name.into(),
+            apps: apps.to_vec(),
+        };
+        let mine = folders.first().cloned();
+        config.bar.folders = vec![
+            mine.unwrap_or_else(|| of("Juegos", &ids[..ids.len().min(4)])),
+            of("Muchas", &ids[..ids.len().min(11)]),
+            of("Nueva", &[]),
+        ];
+        let look = norbanner_config::Bar::FOLDER_STYLES;
+        for (style, k) in look.iter().flat_map(|s| [0, 1, 2].map(|k| (*s, k))) {
+            config.bar.folder_style = style.into();
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let launcher = LauncherState::default();
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            screen.bar_state.folder_open = Some(k);
+            screen.folder.set(true, 0.0, Instant::now());
+            for _ in 0..4 {
+                screen.dirty = true;
+                // On the first app, as it lights up.
+                let at = screen.placements.folder.content;
+                screen.pointer = (k == 0).then_some((at.x + 60.0, at.y + 80.0));
+                let now = Instant::now();
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, now,
+                )?;
+            }
+            let at = screen.placements.folder.content;
+            write(&format!("folder-{style}-{k}-{mode}"), at, &screen)?;
+        }
+    }
+    Ok(())
+}
+
+/// The bar as the settings have it, with a plugin framing the user's picture
+/// and without: `framed-*.bgra`, and where it is (its middle and its side, in
+/// pixels) in `framed.txt`, for the plugin to draw around it.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn framed_pictures() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    let (config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    let logo = std::path::Path::new(&config.bar.logo);
+    let mut state = SystemState {
+        clock: Clock::now(),
+        avatar: norbanner_shell::user::picture()
+            .and_then(|p| wallpaper::thumbnail(&p, 160))
+            .map(Arc::new),
+        logo: norbanner_shell::imagery::logo(logo, config.bar.logo_covers()).map(|image| {
+            let logo = crate::state::Logo {
+                frames: vec![image],
+                delays: Vec::new(),
+                start: Instant::now(),
+                own: false,
+            };
+            (1, Arc::new(logo))
+        }),
+        ..Default::default()
+    };
+    let scale = 1.25;
+    let tokens = Tokens::for_scale(&config, scale);
+    let mut screen = Screen::new(&gpu, 1, rect, scale)?;
+    for (name, words) in [
+        ("framed-off", &[][..]),
+        ("framed-square", &["avatar", "square"]),
+        ("framed-on", &["avatar"]),
+    ] {
+        if !words.is_empty() {
+            let by = (screen.hwnd.0 as isize).to_string();
+            state.frames =
+                crate::places::Frames::read(&[&[by.as_str()], words].concat()).unwrap_or_default();
+            assert!(state.frames.avatar());
+        }
+        for _ in 0..6 {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("{name}.1920x1080.bgra")), &image.bgra)?;
+    }
+    let name = windows::core::w!("NorbannerAvatar");
+    // SAFETY: Reads a number kept in our own window, as a plugin does.
+    let told = unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(screen.hwnd, name) };
+    let told = told.0 as usize as u64;
+    assert_eq!(told >> 48, 100, "it does not say where it is");
+    let short = |n: u32| (told >> n & 0xffff) as f32;
+    let (x, y, side) = (short(0) / 2.0, short(16) / 2.0, short(32) / 4.0);
+    std::fs::write(folder.join("framed.txt"), format!("{x} {y} {side}\n"))?;
     Ok(())
 }

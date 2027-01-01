@@ -62,6 +62,8 @@ pub enum Event {
         area: String,
     },
     DisplayChange,
+    /// The screens were turned on or off.
+    ScreensOn(bool),
     Timer(usize),
     /// The Windows key was tapped on its own.
     SuperTap,
@@ -112,8 +114,6 @@ pub enum Event {
         at: (i32, i32),
         files: Vec<std::path::PathBuf>,
     },
-    /// Files, a picture or text were let go on the mascot.
-    MascotFed(crate::draft::Taken),
     WindowsChanged,
     /// The order of the windows on the screen changed.
     Reordered,
@@ -163,6 +163,23 @@ pub fn push(event: Event) {
         }
         q.push_back(event);
     });
+}
+
+impl Event {
+    /// What this is, if it is something the shell does by itself: one that
+    /// takes long is worth a line in the log. None of these opens a menu.
+    pub fn chore(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::DisplayChange => "following the screens",
+            Self::ScreensOn(_) => "waking up with the screens",
+            Self::WindowsChanged | Self::Foreground | Self::Reordered => "looking at the windows",
+            Self::PointerMoved => "following the pointer",
+            Self::Timer(_) => "a timer",
+            Self::SettingChange { .. } => "a changed setting of Windows",
+            Self::TaskbarCreated => "File Explorer starting",
+            _ => return None,
+        })
+    }
 }
 
 pub fn pop() -> Option<Event> {

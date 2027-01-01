@@ -60,8 +60,8 @@ use windows::{
                 KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
                 SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
                 WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE,
-                WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
-                WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                WM_ENDSESSION, WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -87,7 +87,6 @@ use crate::{
 mod depth;
 mod desk;
 mod desk_icons;
-mod desk_mascot;
 mod notification_center;
 mod screen_walls;
 mod wallpaper;
@@ -119,6 +118,8 @@ const WM_LANGUAGE: u32 = WM_APP + 43;
 /// The built-in panel's brightness jumped (a brightness key, not the light
 /// sensor's small steps).
 const WM_BRIGHTNESS: u32 = WM_APP + 44;
+/// Windows' night light went on or off.
+const WM_NIGHT_LIGHT: u32 = WM_APP + 45;
 
 const TIMER_POLL: usize = 1;
 const TIMER_SECOND: usize = 2;
@@ -206,6 +207,8 @@ enum Work {
     DesktopSwitch(Instant, Option<desktops::Destination>),
     NotificationFallback(u32, String),
     Notifications(u64, Option<Vec<crate::notifications::Notification>>),
+    /// The mascot's widget is no more: she is a plugin.
+    MascotLeft,
     Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
@@ -227,8 +230,9 @@ enum Work {
         expect(dead_code, reason = "game-safe uses DWM thumbnails instead of PrintWindow previews")
     )]
     Previews(Vec<(isize, Option<IconImage>)>),
-    /// The apps running in the background, for the tray bubble.
-    Tray(Vec<norbanner_shell::tray_apps::TrayApp>),
+    /// The apps running in the background, for the tray bubble, tagged with
+    /// the `tray_host::revision()` captured before scanning.
+    Tray(u64, Vec<norbanner_shell::tray_apps::TrayApp>),
     /// The apps with sound, for the volume mixer.
     Mixer(Vec<norbanner_shell::mixer::AppVolume>),
     /// The speakers and the microphones, for the volume mixer.
@@ -246,7 +250,10 @@ enum Work {
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
-    Weather(Result<crate::weather::Report, String>),
+    /// How the screens show the picture, and whether changing it worked.
+    Projection(norbanner_shell::projection::Report, bool),
+    /// The weather, with the place of the settings it was asked for.
+    Weather(String, Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
@@ -290,6 +297,14 @@ enum MixerJob {
     SetMute(String, bool),
 }
 
+/// The answer to `weather now`: 1, with 2 more while it rains and 4 while it
+/// is cold. Plugins ask it.
+static WEATHER_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// How long after starting the plugins open and news is told: once the
+/// desktop is there.
+const SETTLED: Duration = Duration::from_secs(6);
+
 unsafe extern "system" fn control_proc(
     hwnd: HWND,
     msg: u32,
@@ -309,6 +324,10 @@ unsafe extern "system" fn control_proc(
                 } else {
                     1
                 });
+            }
+            // A question: only it has more to answer than whether it is known.
+            if command.trim() == "weather now" {
+                return LRESULT(WEATHER_NOW.load(Ordering::Relaxed) as isize);
             }
             let known = is_known_command(&command);
             if known {
@@ -357,6 +376,13 @@ unsafe extern "system" fn control_proc(
         WM_DISPLAYCHANGE => {
             events::push(Event::DisplayChange);
             LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            // SAFETY: This is a WM_POWERBROADCAST being handled.
+            if let Some(on) = unsafe { norbanner_shell::power::display_on(wparam.0, lparam.0) } {
+                events::push(Event::ScreensOn(on));
+            }
+            LRESULT(1)
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION | WM_CLOSE => {
@@ -454,6 +480,9 @@ pub fn is_known_command(command: &str) -> bool {
             | ["reload"]
             | ["apps", "reload"]
             | ["wallpaper", "set", ..]
+            | ["shelf", "add", _, ..]
+            | ["weather", "now"]
+            | ["frames", _, ..]
             | ["scheme", "variant" | "mode", _]
             | ["mpris", "playPause" | "next" | "previous"]
             | ["lyrics", "toggle"]
@@ -1475,6 +1504,10 @@ fn copy_to_clipboard(owner: HWND, text: &str) {
 pub struct App {
     gpu: Gpu,
     control: HWND,
+    /// Tells when the screens are turned on or off, and since when they are
+    /// off: nothing is drawn meanwhile (see `rests_in_the_dark`).
+    _displays: Option<norbanner_shell::power::DisplayWatch>,
+    dark: Option<Instant>,
     screens: Vec<Screen>,
     /// Norbanner's desktop, one layer per screen (see `desk`).
     desks: Vec<crate::desktop::DesktopLayer>,
@@ -1568,6 +1601,7 @@ pub struct App {
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
     wallpaper_watch: Option<RegistryWatch>,
+    night_light_watch: Option<RegistryWatch>,
     /// Wallpaper Engine's folder, while it runs: its wallpaper decides the
     /// colours, and it changes without Windows' wallpaper changing.
     engine_watch: Option<FileWatch>,
@@ -1631,6 +1665,10 @@ pub struct App {
     /// Receives the notification area's icons while the shell replaces the
     /// taskbar, so the background apps bubble can press them.
     tray_host: Option<crate::tray_host::TrayHost>,
+    /// Last `tray_host::revision()` applied to `self.state.tray`, and whether
+    /// a background refresh worker is currently in flight.
+    tray_revision: u64,
+    tray_pending: bool,
     /// The screen whose window has the keyboard (launcher/session open).
     keyboard: Option<isize>,
     /// Whether media timeline updates are subscribed (only while a
@@ -1739,11 +1777,41 @@ pub struct App {
     raw_mouse_active: bool,
 }
 
+/// Apps running in the background: preserves Windows 11's
+/// `HKCU\Control Panel\NotifyIconSettings` order and friendly tooltip names
+/// first (backfilling any missing icon from live `TrayHost` icons), then
+/// appends any live icons not listed in the registry (all icons on Windows 10,
+/// plus freshly started/updated apps on Windows 11).
+fn running_tray_apps() -> Vec<norbanner_shell::tray_apps::TrayApp> {
+    let mut apps = norbanner_shell::tray_apps::running();
+    let mut by_path: std::collections::HashMap<String, usize> = apps
+        .iter()
+        .enumerate()
+        .map(|(i, app)| (app.path.to_lowercase(), i))
+        .collect();
+    for live in crate::tray_host::running() {
+        let key = live.path.to_lowercase();
+        if let Some(&idx) = by_path.get(&key) {
+            if apps[idx].icon.is_none() && live.icon.is_some() {
+                apps[idx].icon = live.icon;
+            }
+        } else {
+            by_path.insert(key, apps.len());
+            apps.push(live);
+        }
+    }
+    apps
+}
+
 impl App {
     /// `recovered`: the guard brings it back after a failure, so it returns
     /// quietly, without the intro over what the user was doing.
     pub fn new(recovered: bool) -> Result<Self> {
         let config_path = norbanner_config::default_path();
+        let mascot_left = norbanner_config::retire_mascot(&config_path).unwrap_or_else(|error| {
+            norbanner_shell::log::line(&format!("the mascot's widget stays saved: {error}"));
+            false
+        });
         let (config, error) = norbanner_config::load_or_default(&config_path);
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
@@ -1833,6 +1901,8 @@ impl App {
             session: SessionState::default(),
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
             _network: NetworkWatch::new(control.0 as isize, WM_NETWORK),
+            _displays: norbanner_shell::power::DisplayWatch::new(control.0 as isize),
+            dark: None,
             _brightness: norbanner_shell::power::BrightnessWatch::new(
                 control.0 as isize,
                 WM_BRIGHTNESS,
@@ -1858,6 +1928,12 @@ impl App {
                 true,
                 control.0 as isize,
                 WM_DESKTOPS,
+            ),
+            night_light_watch: RegistryWatch::new(
+                norbanner_shell::night_light::WATCH_KEY,
+                false,
+                control.0 as isize,
+                WM_NIGHT_LIGHT,
             ),
             wallpaper_watch: RegistryWatch::new(
                 w!(r"Control Panel\Desktop"),
@@ -1899,6 +1975,8 @@ impl App {
             reservation_repairs: Vec::new(),
             reservation_paused: None,
             tray_host: None,
+            tray_revision: 0,
+            tray_pending: false,
             keyboard: None,
             media_progress: false,
             pins: Vec::new(),
@@ -1997,6 +2075,11 @@ impl App {
             app.raw_mouse_active = !NO_RAW_MOUSE.load(Ordering::Relaxed);
         }
         app.reserve_space();
+        // `SHAppBarMessage` inside `reserve_space` interacts with Explorer's
+        // taskbar; re-assert our `Shell_TrayWnd` Z-order precedence afterward.
+        if let Some(host) = &app.tray_host {
+            host.keep_first();
+        }
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
@@ -2012,6 +2095,15 @@ impl App {
             app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
             crate::hotkeys::set_star_play(true);
         }
+        let (tx, control) = (app.work_tx.clone(), app.control.0 as isize);
+        norbanner_shell::launcher::off_thread("the plugins", move || {
+            thread::sleep(SETTLED);
+            norbanner_shell::plugins::start();
+            if mascot_left {
+                let _ = tx.send(Work::MascotLeft);
+                wake(control);
+            }
+        });
         Ok(app)
     }
 
@@ -2385,6 +2477,7 @@ impl App {
             self.theme = self.theme.liquid(&custom);
             self.theme_other = self.theme_other.liquid(&accents);
         }
+        crate::look::publish(&self.theme, &self.config.appearance);
         // The glass bends the sharp wallpaper, which is otherwise loaded
         // only for Norbanner's own desktop.
         if self.config.theme.liquid_glass != self.liquid {
@@ -2483,6 +2576,30 @@ impl App {
         }
         self.reserve_space();
         self.mark_all_dirty();
+    }
+
+    /// The screens are on: everything is drawn again, over the monitors as
+    /// they are now.
+    fn lights_on(&mut self) {
+        let Some(since) = self.dark.take() else {
+            return;
+        };
+        norbanner_shell::log::line(&format!(
+            "the screens were off for {} s; drawing again",
+            since.elapsed().as_secs()
+        ));
+        self.repair_screens();
+        self.mark_all_dirty();
+    }
+
+    /// Whether to draw nothing because the screens are off: frames nobody
+    /// sees would only pile up for when they come back. What has to end by
+    /// itself (the goodbye before shutting down) goes on.
+    fn rests_in_the_dark(&self) -> bool {
+        self.dark.is_some()
+            && self.state.overlay.is_none()
+            && self.after_overlay.is_none()
+            && self.state.confirm_power.is_none()
     }
 
     /// Puts our windows back over their whole monitors if Windows moved or
@@ -2950,13 +3067,18 @@ impl App {
     }
 
     /// Finds the apps running in the background, off the UI thread.
-    fn request_tray(&self) {
+    fn request_tray(&mut self) {
+        if self.tray_pending {
+            return;
+        }
+        self.tray_pending = true;
+        let rev = crate::tray_host::revision();
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
-        let _ = thread::Builder::new().name("tray".into()).spawn(move || {
+        let spawned = thread::Builder::new().name("tray".into()).spawn(move || {
             // SAFETY: COM for this worker thread only (icons decode with WIC).
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
+            let _ = tx.send(Work::Tray(rev, running_tray_apps()));
             // SAFETY: As in `start_workers`.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2967,6 +3089,22 @@ impl App {
                 );
             }
         });
+        if spawned.is_err() {
+            self.tray_pending = false;
+        }
+    }
+
+    /// Once a second: looks for the background apps again while their bubble
+    /// is out and something changed. Closed, it costs nothing, and opening it
+    /// looks anyway.
+    fn keep_tray(&mut self, periodic: bool) {
+        if !self.tray_pending
+            && self.screens.iter().any(|s| s.tray.wanted)
+            && (crate::tray_host::revision() != self.tray_revision
+                || crate::tray_host::explorer_may_know_more(periodic))
+        {
+            self.request_tray();
+        }
     }
 
     /// Asks for the mixer's apps off the UI thread: every second while the
@@ -3395,12 +3533,18 @@ impl App {
         };
         let musical = !self.config.desktop.music_wallpaper && config.desktop.music_wallpaper;
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
+        let moved = config.services.weather_location != self.config.services.weather_location;
         self.config = config;
         self.refresh_pinned_apps();
         self.configure_notifications();
         hotkeys::set_instant_workspaces(
             !self.config.bar.workspaces.windows_switch_animation && desktops::can_switch_directly(),
         );
+        // Only if it was asked for already: who does not look at the weather
+        // sends nothing.
+        if moved && self.state.weather.fetched.is_some() {
+            self.weather_work();
+        }
         if !self.config.session.confirm_power && self.state.confirm_power.take().is_some() {
             self.release_confirm_focus();
         }
@@ -3446,6 +3590,9 @@ impl App {
         }
         if theme_changed {
             self.recompute_theme();
+        } else {
+            // Its letter or its corners may be others.
+            crate::look::publish(&self.theme, &self.config.appearance);
         }
         self.launcher.refresh(&self.state.apps, &self.config);
         self.reserve_space();
@@ -4262,6 +4409,9 @@ impl App {
                     Some(Action::OpenTrayApp(path)) => {
                         return self.tray_menu(i, &path, x, y);
                     }
+                    Some(Action::ShowTrayBubble | Action::RefreshTray) => {
+                        return self.tray_bubble_menu(i, x, y);
+                    }
                     Some(Action::OpenFolder(crate::modules::bar::MORE)) => return,
                     // One of the apps the bar has no room for.
                     Some(action @ Action::ActivateApp { .. }) => {
@@ -4294,6 +4444,11 @@ impl App {
                     },
                     Some(_) => return,
                     None => {
+                        // Right-clicking empty margin inside the open tray
+                        // bubble offers the tray refresh menu.
+                        if screen.tray.wanted && screen.placements.tray.clip.contains(lx, ly) {
+                            return self.tray_bubble_menu(i, x, y);
+                        }
                         // The launcher's empty space is not the bar: the
                         // Start menu offers nothing there.
                         if screen.launcher.wanted {
@@ -4604,8 +4759,26 @@ impl App {
         }
     }
 
+    /// Context menu for the tray button or empty space in the tray bubble.
+    fn tray_bubble_menu(&mut self, i: usize, x: i32, y: i32) {
+        use crate::menu::Entry;
+        let entries = [Entry::Icon(
+            1,
+            crate::strings::word("refresh").into(),
+            crate::icons::CACHED,
+        )];
+        let screen = &self.screens[i];
+        let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
+        if crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &entries) == Some(1)
+        {
+            self.perform(Action::RefreshTray);
+        }
+        self.mark_all_dirty();
+    }
+
     /// The menu of an app in the background apps bubble: bring it forward,
-    /// show its program in its folder, or close it.
+    /// open its own menu, show its program in its folder, refresh the tray,
+    /// or close it.
     fn tray_menu(&mut self, i: usize, path: &str, x: i32, y: i32) {
         use crate::menu::Entry;
         let word = crate::strings::word;
@@ -4620,6 +4793,7 @@ impl App {
         }
         entries.extend([
             Entry::Icon(2, word("reveal").into(), crate::icons::FOLDER),
+            Entry::Icon(5, word("refresh").into(), crate::icons::CACHED),
             Entry::Separator,
             Entry::Icon(3, strings::text().tray_close.into(), crate::icons::CLOSE),
         ]);
@@ -4631,8 +4805,17 @@ impl App {
             Some(2) => norbanner_shell::desktop_items::reveal(std::path::Path::new(path)),
             Some(3) => self.perform(Action::CloseTrayApp(path.to_string())),
             Some(4) => {
+                // Close Norbanner's topmost tray bubble before opening the
+                // app's own popup menu so it does not cover or steal focus.
+                for screen in &mut self.screens {
+                    screen.tray.close_now();
+                    screen.dirty = true;
+                }
+                self.render();
                 crate::tray_host::click(path, crate::tray_host::Click::Menu);
+                return;
             }
+            Some(5) => self.perform(Action::RefreshTray),
             _ => {}
         }
         self.mark_all_dirty();
@@ -5027,6 +5210,10 @@ impl App {
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
             screen.dashboard_pinned = false;
+            // The bar's bubbles too, even with the pointer over a window that
+            // hides it from the shell (one run as administrator).
+            screen.windows.set(false, scale, now);
+            screen.folder.set(false, scale, now);
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
@@ -5767,7 +5954,7 @@ impl App {
             .name("weather".into())
             .spawn(move || {
                 let result = crate::weather::fetch(&location);
-                let _ = tx.send(Work::Weather(result));
+                let _ = tx.send(Work::Weather(location, result));
                 wake(control);
             });
     }
@@ -6107,6 +6294,44 @@ impl App {
         self.trigger_custom_super_target(target);
     }
 
+    /// Reads how the screens show the picture, after changing it to `mode`
+    /// if one is given: Windows can take some seconds over it.
+    fn projection_work(&self, mode: Option<norbanner_shell::projection::Projection>) {
+        use norbanner_shell::projection;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("projection".into())
+            .spawn(move || {
+                let done = mode.is_none_or(projection::set);
+                let _ = tx.send(Work::Projection(projection::read(), done));
+                // SAFETY: As in `start_workers`.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(control as *mut _)),
+                        WM_WORKER,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+    }
+
+    fn read_night_light(&mut self) {
+        let on = norbanner_shell::night_light::is_on();
+        if self.state.night_light != on {
+            self.state.night_light = on;
+            self.mark_all_dirty();
+        }
+    }
+
+    fn control_centre_opened(&mut self) {
+        self.session.projecting = false;
+        self.read_night_light();
+        self.projection_work(None);
+        self.refresh_wifi_if_stale(Duration::from_secs(30));
+    }
+
     /// Share a recent scan between the control centre and the Wi-Fi drawer.
     fn refresh_wifi_if_stale(&mut self, max_age: Duration) {
         if !self.state.wifi.scanning
@@ -6173,7 +6398,7 @@ impl App {
             }
         } else if let Some(i) = self.panel_screen() {
             self.open_keyboard_drawer(i, false);
-            self.refresh_wifi_if_stale(Duration::from_secs(30));
+            self.control_centre_opened();
         }
     }
 
@@ -6830,6 +7055,11 @@ impl App {
                 self.mark_all_dirty();
             }
             Action::LauncherView(view) => {
+                // From the sidebar, over the results of a search.
+                if !self.launcher.home {
+                    self.launcher.clear();
+                    self.refresh_launcher();
+                }
                 self.launcher.show(view);
                 self.request_visible_icons();
                 self.mark_all_dirty();
@@ -6915,6 +7145,36 @@ impl App {
                 }
             }
             Action::IgnoreClick => {}
+            Action::ToggleProjection => {
+                self.session.projecting = !self.session.projecting;
+                if self.session.projecting {
+                    // A screen may have been connected since it opened.
+                    self.projection_work(None);
+                }
+                self.mark_all_dirty();
+            }
+            Action::Project(mode) => {
+                // The screens are about to change under the panel.
+                self.close_keyboard_drawers();
+                self.session.projecting = false;
+                self.projection_work(Some(mode));
+            }
+            Action::ProjectWireless => {
+                self.close_keyboard_drawers();
+                open_uri("ms-settings-connectabledevices:devicediscovery");
+            }
+            Action::NightLight(on) => {
+                if norbanner_shell::night_light::set(on) {
+                    self.read_night_light();
+                } else {
+                    self.close_keyboard_drawers();
+                    open_uri("ms-settings:nightlight");
+                }
+            }
+            Action::OpenNightLightSettings => {
+                self.close_keyboard_drawers();
+                open_uri("ms-settings:nightlight");
+            }
             Action::TimerStart(minutes) => {
                 let total = Duration::from_secs(u64::from(minutes) * 60);
                 self.state.timer = Some(crate::state::Countdown {
@@ -7055,7 +7315,8 @@ impl App {
                         norbanner_shell::tray_apps::quit(&path);
                         // SAFETY: COM for this worker thread only (icons decode with WIC).
                         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                        let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
+                        let rev = crate::tray_host::revision();
+                        let _ = tx.send(Work::Tray(rev, running_tray_apps()));
                         // SAFETY: As in `start_workers`.
                         unsafe {
                             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -7066,6 +7327,12 @@ impl App {
                             );
                         }
                     });
+            }
+            Action::RefreshTray => {
+                if let Some(host) = &self.tray_host {
+                    host.refresh();
+                }
+                self.request_tray();
             }
             Action::ShowTrayBubble => {
                 // The bubble already opens on hover; a click (or a touch)
@@ -7932,6 +8199,25 @@ impl App {
             ["wallpaper", "set", rest @ ..] => {
                 self.perform(Action::SetWallpaper(PathBuf::from(rest.join(" "))))
             }
+            // As it came: a path may have two spaces together.
+            ["shelf", "add", ..] => {
+                let path = (command.trim_start().strip_prefix("shelf"))
+                    .and_then(|rest| rest.trim_start().strip_prefix("add"))
+                    .map(|path| PathBuf::from(path.trim()));
+                if let Some(path) = path.filter(|path| path.is_absolute() && path.exists()) {
+                    self.keep_on_shelf(crate::draft::Taken {
+                        files: vec![path],
+                        picture: None,
+                    });
+                }
+            }
+            // A plugin that draws around the user's picture.
+            ["frames", rest @ ..] => {
+                if let Some(frames) = crate::places::Frames::read(rest) {
+                    self.state.frames = frames;
+                    self.mark_all_dirty();
+                }
+            }
             ["scheme", "variant", v] => self.perform(Action::SetVariant((*v).to_string())),
             ["scheme", "mode", m] => self.perform(Action::SetMode(*m != "light")),
             ["mpris", "playPause"] => self.perform(Action::Media(Control::PlayPause)),
@@ -8433,6 +8719,8 @@ impl App {
                 }
             }
             Event::DisplayChange => self.follow_displays(),
+            Event::ScreensOn(false) => self.dark = Some(Instant::now()),
+            Event::ScreensOn(true) => self.lights_on(),
             Event::FilesOver(over) => {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
@@ -8440,11 +8728,12 @@ impl App {
             Event::FilesDropped(taken) => {
                 self.keep_on_shelf(taken);
             }
-            Event::MascotFed(taken) => self.feed_mascot(taken),
             Event::DeskDragged { hwnd, at } => self.desk_dragged(hwnd, at),
             Event::DeskDropped { hwnd, at, files } => self.desk_dropped(hwnd, at, &files),
             Event::PointerMoved => {
                 POINTER_PENDING.store(false, Ordering::Release);
+                // Someone is there, whatever Windows said of the screens.
+                self.lights_on();
                 let now = Instant::now();
                 self.pointer_seen = now;
                 if self
@@ -9268,6 +9557,12 @@ impl App {
                 // notification must not restart full-surface rendering.
                 return;
             }
+            WM_NIGHT_LIGHT => {
+                if let Some(watch) = &mut self.night_light_watch {
+                    watch.arm();
+                }
+                self.read_night_light();
+            }
             WM_WALLPAPER => {
                 if let Some(watch) = &mut self.wallpaper_watch {
                     watch.arm();
@@ -9407,6 +9702,11 @@ impl App {
                     files,
                     picture: None,
                 }),
+                Work::MascotLeft => self.tell(
+                    crate::modules::notice::Kind::Info,
+                    strings::word("mascot_left"),
+                    strings::word("mascot_left_body"),
+                ),
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
                         && self.state.shelf.items.contains(&path)
@@ -9533,6 +9833,19 @@ impl App {
                         }
                     }
                 }
+                Work::Projection(report, done) => {
+                    if self.state.projection != report {
+                        self.state.projection = report;
+                        self.mark_all_dirty();
+                    }
+                    if !done {
+                        self.tell(
+                            crate::modules::notice::Kind::Failed,
+                            strings::word("project_failed"),
+                            "",
+                        );
+                    }
+                }
                 Work::Wifi(mut report) => {
                     let view = &mut self.state.wifi;
                     view.scanning = false;
@@ -9655,7 +9968,9 @@ impl App {
                         self.mark_mixer_dirty();
                     }
                 }
-                Work::Tray(apps) => {
+                Work::Tray(rev, apps) => {
+                    self.tray_pending = false;
+                    self.tray_revision = self.tray_revision.max(rev);
                     self.state.tray = apps
                         .into_iter()
                         .map(|app| crate::state::TrayEntry {
@@ -9689,12 +10004,18 @@ impl App {
                         self.show_osd_on(i);
                     }
                 }
-                Work::Weather(result) => {
+                Work::Weather(place, result) => {
                     self.state.weather.loading = false;
+                    // Another place was chosen meanwhile.
+                    if place != self.config.services.weather_location {
+                        self.weather_work();
+                        continue;
+                    }
                     self.state.weather.fetched = Some(Instant::now());
                     match result {
                         Ok(report) => {
                             self.weather_error_logged = None;
+                            WEATHER_NOW.store(crate::weather::bits(&report), Ordering::Relaxed);
                             self.state.weather.report = Some(report);
                             self.state.weather.error = None;
                         }
@@ -9720,13 +10041,7 @@ impl App {
     /// Whether the bar shows the music item: only along the top or the
     /// bottom, as a side bar has no room for it.
     fn bar_music(&self) -> bool {
-        matches!(self.config.bar.side, Side::Top | Side::Bottom)
-            && self
-                .config
-                .bar
-                .entries
-                .iter()
-                .any(|e| e.enabled && e.id == "music")
+        self.config.bar.shows_music()
     }
 
     /// Whether the neon light is on and has an edge to be on: without a
@@ -9964,6 +10279,7 @@ impl App {
         if let Some(host) = &self.tray_host {
             host.keep_first();
         }
+        self.keep_tray(clock.second.is_multiple_of(5));
         if clock.second == 0 {
             self.remind_update();
             self.maybe_check_for_update();
@@ -10574,7 +10890,11 @@ impl App {
                         wanted_previews = Some(app.windows.clone());
                     }
                 }
-                let want = (tile.is_some() || over_panel) && !panel_open && !carrying;
+                // The launcher may reach over where it comes out.
+                let want = (tile.is_some() || over_panel)
+                    && !panel_open
+                    && !carrying
+                    && !screen.launcher.wanted;
                 if want != screen.windows.wanted {
                     if want {
                         screen.destination_scroll = Default::default();
@@ -10828,8 +11148,8 @@ impl App {
         }
         if wanted_session {
             self.session.focused = None;
-        }
-        if wanted_session || refresh_wifi {
+            self.control_centre_opened();
+        } else if refresh_wifi {
             self.refresh_wifi_if_stale(Duration::from_secs(30));
         }
     }
@@ -10860,6 +11180,7 @@ impl App {
     pub fn render(&mut self) -> bool {
         self.gpu.present_time.set(Duration::ZERO);
         let now = Instant::now();
+        self.gpu.new_round();
         let media_dashboard_visible = self
             .screens
             .iter()
@@ -11189,6 +11510,9 @@ impl App {
     }
 
     pub fn wants_frame(&self) -> bool {
+        if self.rests_in_the_dark() {
+            return false;
+        }
         let now = Instant::now();
         self.screens.iter().any(|s| {
             s.dirty
@@ -11625,6 +11949,9 @@ mod tests {
         assert!(is_known_command("launcher toggle"));
         assert!(is_known_command("scheme variant vibrant"));
         assert!(is_known_command("wallpaper set C:\\walls\\a b.jpg"));
+        assert!(is_known_command("shelf add C:\\my  files\\a.txt"));
+        assert!(is_known_command("weather now"));
+        assert!(!is_known_command("shelf add"));
         assert!(!is_known_command("rm -rf"));
         assert!(is_known_command("drawers close"));
         assert!(is_known_command("osd show"));

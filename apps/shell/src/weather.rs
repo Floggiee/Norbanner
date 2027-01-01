@@ -61,6 +61,15 @@ struct Location {
     longitude: f64,
 }
 
+/// What a plugin may know of it (see `weather now`): 1, with 2 more while it
+/// rains and 4 while it is cold.
+pub fn bits(report: &Report) -> u32 {
+    let kind = kind(report.code);
+    let rains = matches!(kind, Kind::Rain | Kind::Thunder);
+    let cold = report.temperature < 8.0 || kind == Kind::Snow;
+    1 | u32::from(rains) << 1 | u32::from(cold) << 2
+}
+
 pub fn kind(code: u32) -> Kind {
     match code {
         0 => Kind::Clear,
@@ -188,37 +197,21 @@ fn ipinfo_location(json: Value) -> Result<Location, String> {
     })
 }
 
-fn configured_location(name: &str) -> Result<Location, String> {
-    let query = percent_encode(name.trim());
-    let json = get_json(
-        "geocoding-api.open-meteo.com",
-        &format!("/v1/search?name={query}&count=1&language=en&format=json"),
-    )?;
-    let result = json
-        .get("results")
-        .and_then(Value::as_array)
-        .and_then(|results| results.first())
-        .ok_or("weather location was not found")?;
-    let object = result
-        .as_object()
-        .ok_or("weather location result is not an object")?;
-    let place = result
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .ok_or("weather location has no name")?;
-    let country = result
-        .get("country")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty());
-    let location = country.map_or_else(
-        || place.to_string(),
-        |country| format!("{place}, {country}"),
-    );
+/// The place chosen in the settings; a bare name, written by hand in the
+/// file, is the best known one called so.
+fn configured_location(line: &str) -> Result<Location, String> {
+    use norbanner_shell::places;
+    let place = match places::kept(line) {
+        Some(place) => place,
+        None => places::search(line, "en")?
+            .into_iter()
+            .next()
+            .ok_or("weather location was not found")?,
+    };
     Ok(Location {
-        name: location,
-        latitude: coordinate(object, "latitude")?,
-        longitude: coordinate(object, "longitude")?,
+        name: place.name,
+        latitude: place.latitude,
+        longitude: place.longitude,
     })
 }
 
@@ -405,20 +398,6 @@ fn date_parts(date: &str) -> Result<(i32, u32, u32), String> {
     }
 }
 
-fn percent_encode(text: &str) -> String {
-    let mut encoded = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push('%');
-            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte >> 4)]));
-            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte & 0xf)]));
-        }
-    }
-    encoded
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,7 +435,11 @@ mod tests {
     #[test]
     fn dates_and_location_queries_parse() {
         assert_eq!(date_parts("2026-12-13").ok(), Some((2026, 12, 13)));
-        assert_eq!(percent_encode("New York"), "New%20York");
+        let place = configured_location("Cali, Colombia (3.4372, -76.5225)");
+        assert_eq!(
+            place.map(|p| (p.name, p.latitude, p.longitude)),
+            Ok(("Cali, Colombia".into(), 3.4372, -76.5225))
+        );
     }
 
     #[test]

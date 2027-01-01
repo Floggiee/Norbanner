@@ -17,7 +17,6 @@ pub mod keyboard;
 pub mod launcher;
 pub mod lyric_fx;
 pub mod lyrics;
-pub mod mascot;
 pub mod mixer;
 pub mod mouth;
 pub mod music_wall;

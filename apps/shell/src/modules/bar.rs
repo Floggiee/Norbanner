@@ -65,6 +65,9 @@ pub struct BarState {
     pub power: Option<Rect>,
     /// The logo last frame, which an animated GIF redraws as it moves.
     pub logo: Option<Rect>,
+    /// The logo's picture is left out, to be drawn over the rest as it moves
+    /// ([`logo_picture`]).
+    pub logo_apart: bool,
     /// The app folders' tiles last frame (with each folder's place), and
     /// the + that makes one.
     pub folder_tiles: Vec<(Rect, usize)>,
@@ -102,6 +105,7 @@ impl Default for BarState {
             status_area: None,
             power: None,
             logo: None,
+            logo_apart: false,
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
@@ -797,7 +801,10 @@ fn item(
     match entry {
         Entry::Logo => {
             state.logo = Some(rect);
-            logo(ui, rect);
+            ui.click(rect, Action::ToggleLauncher);
+            if !state.logo_apart {
+                logo_picture(ui, rect);
+            }
         }
         Entry::Desktops => desktops(ui, rect, state, along),
         Entry::Workspaces => workspaces(ui, rect, state, &sizes.apps, fit, along, monitor),
@@ -1597,7 +1604,7 @@ fn claude_quota(
 
 /// The logo, on its own (no background): the image set in `bar.logo`, or
 /// Norbanner's, with the corners set in `bar.logo_rounding`. It grows a little under the pointer. Click: the launcher.
-fn logo(ui: &mut Ui, rect: Rect) {
+pub fn logo_picture(ui: &mut Ui, rect: Rect) {
     let hovered = ui.hovered(rect);
     ui.click(rect, Action::ToggleLauncher);
     let custom = ui.state.logo.as_ref().is_some_and(|(_, logo)| !logo.own);
@@ -3311,7 +3318,16 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     let side = rect.w.min(rect.h) * 0.9;
     let shape = rect.centered(side, side);
     let (cx, cy) = shape.center();
+    // A plugin's frame takes the place of the ring.
+    let framed = ui.state.frames.avatar();
+    let round = crate::places::round(rect);
     if let Some(picture) = ui.state.avatar.clone() {
+        if framed {
+            let key = crate::state::image_key("avatar");
+            let corners = ui.state.frames.corners(round.w);
+            ui.p.image(key, &picture, round, corners);
+            return;
+        }
         avatar(ui, shape, &picture, (a, b), hovered);
         return;
     }
@@ -3323,8 +3339,12 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
     } else {
         (pal.surface_container_high, a, b)
     };
-    ui.p.rect_gradient(shape, side / 2.0, a, b);
-    ui.p.circle(cx, cy, side / 2.0 - 2.5, inner);
+    if framed {
+        ui.p.rect(round, ui.state.frames.corners(round.w), inner);
+    } else {
+        ui.p.rect_gradient(shape, side / 2.0, a, b);
+        ui.p.circle(cx, cy, side / 2.0 - 2.5, inner);
+    }
     // The power symbol, drawn: an open ring and a stem through its gap.
     let r = side * 0.24;
     let stroke = (side * 0.075).max(2.0);

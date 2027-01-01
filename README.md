@@ -53,22 +53,24 @@ Caelestia's design, not its code.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
-  sleep, restart, shut down. Arithmetic shows its result as you type. The home
-  page's automatic app folders can be hidden to fit more pinned apps while
-  keeping the A–Z list button. Settings also offers a search-first layout that
-  shows starred apps at home and switches to filtered results when you type.
+  sleep, restart, shut down. Arithmetic shows its result as you type. Four
+  layouts to choose from (classic, sidebar, grid and compact), plus a
+  search-first layout (Typebar / Spotlight) and the option to hide automatic
+  app folders to fit more pinned apps while keeping the A–Z list button.
 - **Pinned apps.** Right-click an app on the bar to pin it, then reorder pins
-  in Settings → Bar. Pins stay in a fixed position as you switch desktops;
-  choose whether running apps are grouped by desktop, limited to the current
-  desktop, or shown together from every desktop. Right-click a launcher app to
-  pin it separately to Start, then reorder Start pins in Settings → Panels.
+  in Settings → Bar, or group them in folders with four looks. Pins stay in a
+  fixed position as you switch desktops; choose whether running apps are
+  grouped by desktop, limited to the current desktop, or shown together from
+  every desktop. Right-click a launcher app to pin it separately to Start,
+  then reorder Start pins in Settings → Panels.
 - **Background apps bubble.** The tray's hidden icons in a small bubble,
   icons only, with a right-click menu to open an app, show it in its folder
   or close it.
 - **Control centre** (your picture in the bar, by hovering or clicking):
   Wi-Fi, what plays, brightness and volume, screen capture, mute, Bluetooth,
-  settings, a timer, and lock, sleep, restart, shut down and sign out, with
-  keyboard navigation. The bar itself only keeps the battery.
+  settings, projecting to another screen, Windows' night light, a timer, and
+  lock, sleep, restart, shut down and sign out, with keyboard navigation.
+  The bar itself only keeps the battery.
 - **Volume and brightness sliders** on the right edge when the level changes
   or when you hover there. Brightness works on external monitors over DDC/CI.
 - **Material You.** The whole shell is coloured from the wallpaper (or
@@ -117,9 +119,13 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
   fills with light as it is sung, the lines around blur, three dots breathe
   through pauses. Also in the island and six more styles (karaoke, pop, wave,
   neon, typewriter, lines).
-- **A mascot.** A little shark girl who looks at the pointer, likes being
-  petted, dances while music plays, naps when left alone and keeps the files
-  you feed her on the shelf (the originals never move).
+- **A mascot, if you want her.** A little shark girl who walks on your screen and
+  your windows. She is a [plugin](plugins/README.md): install her in Settings →
+  *Plugins*.
+- **Frames for your picture.** A dragon that bites, a cat on the rim, a
+  storm, the Reaper… 13 living frames and 44 moving rings for your picture in
+  the bar, and Steam's avatar frames. Another
+  [plugin](plugins/frames/README.md).
 - **An editor.** Click *Edit desktop* and each widget gets an inspector:
   style, colour (the theme's or your own), background (glass, liquid glass,
   solid or none), 3D tilt shown live, font (picked from every installed
@@ -201,7 +207,6 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-core` | Platform-independent motion, geometry, distance field, search |
 | `crates/norbanner-theme` | Material You colour schemes |
 | `crates/norbanner-config` | `shell.json` schema and persistence |
-| `crates/norbanner-mascot` | The mascot: drawing, skeleton, poses, behaviour |
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
 | `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the widgets in depth |
@@ -225,9 +230,10 @@ network request paths:
   [Better Lyrics API](https://github.com/better-lyrics/api) to find its
   synced lyrics, word by word when one of them has them.
 - The weather panel makes an IP-based location request to `ipapi.co` and
-  asks Open-Meteo for the current conditions and forecast. It runs while the
+  `ipinfo.io`, and asks Open-Meteo for the current conditions and forecast. It runs while the
   dashboard (which shows the weather summary) or the bar's weather item (off
-  by default) is open.
+  by default) is open. With a city chosen in Settings neither of the
+  first two is asked; what you type to look for it is sent to Open-Meteo.
 
 ## Credits
 

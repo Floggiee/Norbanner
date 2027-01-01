@@ -8,7 +8,6 @@ mod fonts;
 pub mod gel;
 mod outline;
 pub mod paint;
-pub mod puppet;
 
 use std::cell::RefCell;
 
@@ -73,13 +72,13 @@ pub struct Gpu {
     blob: blob::Pipeline,
     /// The liquid that drips; `None` inside: it could not be made.
     gel: std::cell::OnceCell<Option<gel::Pipeline>>,
-    /// The mascot, the same way.
-    puppet: std::cell::OnceCell<Option<puppet::Pipeline>>,
     /// The sharp wallpaper for liquid glass, and its generation.
     /// A few: each screen may have a wallpaper of its own.
     wallpaper: RefCell<Vec<(u32, ID3D11ShaderResourceView)>>,
     /// What the frame being drawn goes to, for lenses among Direct2D's.
     target: RefCell<Option<(ID3D11RenderTargetView, u32, u32)>>,
+    /// A frame of this round has waited for the monitor (see `new_round`).
+    waited: std::cell::Cell<bool>,
 }
 
 fn create_device(driver: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -129,13 +128,6 @@ pub fn wait_for_hardware() {
 }
 
 impl Gpu {
-    /// Bytes the mascot's pictures take on the graphics card.
-    #[cfg(test)]
-    pub fn puppet_bytes(&self) -> usize {
-        let pipeline = self.puppet.get().and_then(Option::as_ref);
-        pipeline.map_or(0, puppet::Pipeline::bytes)
-    }
-
     pub fn new() -> Result<Self> {
         let (d3d, ctx) = create_device(D3D_DRIVER_TYPE_HARDWARE)
             .or_else(|error| {
@@ -174,9 +166,9 @@ impl Gpu {
                 fonts,
                 blob,
                 gel: std::cell::OnceCell::new(),
-                puppet: std::cell::OnceCell::new(),
                 wallpaper: RefCell::new(Vec::new()),
                 target: RefCell::new(None),
+                waited: std::cell::Cell::new(false),
             })
         }
     }
@@ -223,6 +215,12 @@ impl Gpu {
             surface.create_views(self)?;
             Ok(surface)
         }
+    }
+
+    /// Begins a round of frames, one for each window that changed: the first
+    /// to show waits for the monitor, the rest go with it.
+    pub fn new_round(&self) {
+        self.waited.set(false);
     }
 
     /// Draws one frame: the surface shape, then `content` with Direct2D
@@ -310,8 +308,13 @@ impl Gpu {
         // SAFETY: Releases the target so ResizeBuffers can succeed.
         unsafe { self.dc.SetTarget(None) };
         drawn.context("Direct2D could not draw")?;
-        let sync = u32::from(!cfg!(test));
+        // One window waits for the monitor in each round, for all of them:
+        // each waiting its own turn, two monitors with their desktops drew
+        // 35 frames a second instead of 60.
+        let waits = !self.waited.replace(true);
+        let sync = u32::from(waits && !cfg!(test));
         let start = std::time::Instant::now();
+        let _timed = crate::pace::timed("showing a frame");
         let shown = match parts {
             Some(parts) => {
                 let mut rects = parts.to_vec();
@@ -370,9 +373,6 @@ impl Gpu {
     /// time. The next frame makes again the little it needs.
     pub fn rest(&self) {
         paint::with_cache(paint::Cache::rest);
-        if let Some(Some(puppet)) = self.puppet.get() {
-            puppet.rest();
-        }
         // SAFETY: Between frames, on the thread that draws; nothing is bound
         // after `ClearState`, and every frame binds what it uses.
         unsafe {
@@ -497,11 +497,6 @@ impl Surface {
         self.steady += 1;
         self.steady_at = now;
         false
-    }
-
-    /// Whether frames in parts have begun, if there are any to draw.
-    pub fn settled(&self) -> bool {
-        self.parts.is_empty() || self.steady >= 2
     }
 
     fn create_views(&mut self, gpu: &Gpu) -> Result<()> {

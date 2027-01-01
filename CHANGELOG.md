@@ -6,6 +6,106 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.48]
+
+### English
+
+- **Change your frame from Settings**: *Settings → Plugins* now has a *Change frame* button for *Norbanner Frames*. Before, while the plugin was open, there was only *Close*, and no way from there to choose another frame.
+- Opening *Norbanner Frames* from the launcher always shows its panel too. Update the plugin to 0.1.1 for this.
+
+### Español
+
+- **Cambia tu marco desde Configuración**: *Configuración → Plugins* tiene ahora un botón *Cambiar marco* para *Norbanner Frames*. Antes, con el plugin abierto, solo salía *Cerrar*, y desde ahí no había forma de elegir otro marco.
+- Al abrir *Norbanner Frames* desde el lanzador también sale siempre su panel. Para esto, actualiza el plugin a la 0.1.1.
+
+## [0.2.47]
+
+### English
+
+- **Frames for your picture**: Norbanner's bar now works with the new *Norbanner Frames* plugin. It has 13 living frames (a dragon that bites, a cat on the rim, a storm, the Reaper…), 44 moving rings, and Steam's avatar frames, with your picture square to fit them. Install it in *Settings → Plugins*.
+- While a frame is on, the bar takes off its own ring, and puts it back when the frame goes.
+
+### Español
+
+- **Marcos para tu foto**: la barra de Norbanner ya funciona con el nuevo plugin *Norbanner Frames*. Trae 13 marcos vivos (un dragón que muerde, un gato en el borde, una tormenta, la Parca…), 44 aros animados y los marcos de avatar de Steam, con tu foto cuadrada para que encajen. Instálalo en *Configuración → Plugins*.
+- Mientras hay un marco puesto, la barra quita su propio aro, y lo devuelve cuando el marco se va.
+
+## [0.2.46]
+
+### English
+
+- **The launcher, laid out your way**: in *Settings → Panels → Launcher*, choose between *Classic*, *Sidebar* (the categories down the left), *Grid* (large icons on tiles of their own colour) and *Compact* (a narrow column with every app).
+- **New app folders**: the folders in the bar now show each app on a tile of its icon's colour, with its whole name. In *Settings → Bar* you can also have them as *Cards*, as *Icons only*, or *Classic*, as they were.
+- **Project and night light in the control centre**: choose whether the picture shows on this computer, on both screens or only on the second, and turn on Windows' night light with a click. Its arrow opens how strong it is and its hours.
+- The arrow keys and Enter now work inside a category and in the A–Z list, and the list follows the selection.
+- Fixed: the bubble with an app's windows could stay open under the launcher.
+- Fixed: if Windows was slow to start its media service, Norbanner did not show the music until it was opened again. Now it keeps trying.
+
+### Español
+
+- **El lanzador, a tu manera**: en *Configuración → Paneles → Lanzador*, elige entre *Clásico*, *Panel lateral* (las categorías a la izquierda), *Cuadrícula* (iconos grandes sobre placas de su propio color) y *Compacto* (una columna estrecha con todas las apps).
+- **Nuevas carpetas de apps**: las carpetas de la barra muestran cada app sobre una placa del color de su icono, con el nombre completo. En *Configuración → Barra* también puedes tenerlas como *Tarjetas*, *Solo iconos* o en *Clásico*, como eran.
+- **Proyectar y luz nocturna en el centro de control**: elige si la imagen se ve en este equipo, en las dos pantallas o solo en la segunda, y enciende la luz nocturna de Windows con un clic. Su flecha abre la intensidad y el horario.
+- Las flechas e Intro ya funcionan dentro de una categoría y en la lista A–Z, y la lista sigue a la selección.
+- Arreglado: la burbuja con las ventanas de una app podía quedarse abierta debajo del lanzador.
+- Arreglado: si Windows tardaba en iniciar su servicio multimedia, Norbanner no mostraba la música hasta volver a abrirlo. Ahora lo sigue intentando.
+
+## [0.2.45]
+
+### English
+
+- **Choose the weather's city**: in *Settings → Panels → Weather*, search for yours by name. Left on automatic, it is found from your internet connection, as before.
+- **Smoother with several monitors**: with more than one monitor, animations could run at about half the speed of the screen. Now they keep up with it.
+- **Hidden icons, for more apps**: the bubble also finds those of Windows 10, those of apps that start late, and opens the menus of apps such as KDE Connect. Thanks to LeojGH.
+- While the screens are off, Norbanner stops drawing until they come back.
+- When Windows does not let Norbanner use the Wi-Fi, it now says so instead of claiming that there is no adapter.
+- The weather card now has room for the day's high and low.
+- Fixed: the *Song* neon frame did not show with songs whose cover is grey or black and white.
+- Fixed: closing Norbanner left an error in the Windows event log.
+
+### Español
+
+- **Elige la ciudad del clima**: en *Configuración → Paneles → Clima*, busca la tuya por su nombre. En automático se sigue buscando por tu conexión a internet, como antes.
+- **Más fluido con varios monitores**: con más de un monitor, las animaciones podían ir a cerca de la mitad de la velocidad de la pantalla. Ahora van a su ritmo.
+- **Iconos ocultos, para más apps**: la burbuja también encuentra los de Windows 10 y los de apps que se abren tarde, y abre los menús de apps como KDE Connect. Gracias a LeojGH.
+- Con las pantallas apagadas, Norbanner deja de dibujar hasta que vuelven.
+- Cuando Windows no deja que Norbanner use el Wi-Fi, ahora lo dice, en vez de decir que no hay adaptador.
+- En la tarjeta del clima ya caben la máxima y la mínima del día.
+- Arreglado: el marco de neón *Canción* no aparecía con canciones de portada gris o en blanco y negro.
+- Arreglado: al cerrar Norbanner quedaba un error en el registro de eventos de Windows.
+
+## [0.2.44]
+
+### English
+
+- Fixed: Windows could show a security warning the first time the mascot was opened from Norbanner. She never needed administrator rights. Plugins from other people are still checked by Windows.
+
+### Español
+
+- Arreglado: Windows podía mostrar un aviso de seguridad la primera vez que se abría la mascota desde Norbanner. Nunca necesitó permisos de administrador. Los plugins de otras personas los sigue comprobando Windows.
+
+## [0.2.43]
+
+### English
+
+- **The mascot is a plugin now**: she no longer comes with Norbanner. Whoever wants her installs her in *Settings → Plugins*, and there she walks all over the screen and climbs onto your windows. If you had her on the desktop, a notice tells you once.
+- **Plugins tell what they do**: press *What it does* to read a plugin's own description, with its pictures, before installing it.
+- **Plugins that work with Norbanner**: a list with those tried with it, installed with one click, and a page on what can be added and how to make one.
+- **Open with Norbanner**: each plugin can start along with it. You can also see which are open and close them from there.
+- Plugins can match your theme: Norbanner shares its colours, its letter and its corners with them.
+- A plugin that is open closes by itself to update or to be removed, and opens again afterwards if it was updated.
+- Fixed: the whole desktop could move slowly while the mascot was on it.
+
+### Español
+
+- **La mascota ahora es un plugin**: ya no viene con Norbanner. Quien la quiera la instala en *Configuración → Plugins*, y ahí camina por toda la pantalla y se sube a tus ventanas. Si la tenías en el escritorio, un aviso te lo cuenta una vez.
+- **Los plugins cuentan lo que hacen**: pulsa *Qué hace* para leer la descripción propia de cada plugin, con sus imágenes, antes de instalarlo.
+- **Plugins compatibles con Norbanner**: una lista con los que están probados, que se instalan con un clic, y una página con lo que se puede añadir y cómo hacer uno.
+- **Abrir con Norbanner**: cada plugin puede iniciarse junto a él. También ves cuáles están abiertos y los cierras desde ahí.
+- Los plugins pueden seguir tu tema: Norbanner comparte con ellos sus colores, su letra y sus esquinas.
+- Un plugin abierto se cierra solo para actualizarse o quitarse, y se vuelve a abrir si se actualizó.
+- Arreglado: todo el escritorio podía moverse lento mientras la mascota estaba en él.
+
 ## [0.2.42]
 
 ### English

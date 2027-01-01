@@ -21,7 +21,7 @@ use windows::{
     },
     Storage::Streams::{DataReader, IRandomAccessStreamReference},
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{ERROR_TIMEOUT, HWND, LPARAM, REGDB_E_CLASSNOTREG, WPARAM},
         System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
         UI::WindowsAndMessaging::PostMessageW,
     },
@@ -34,6 +34,10 @@ const TRACK: u8 = 2;
 const PLAYBACK: u8 = 4;
 const TIMELINE: u8 = 8;
 const TIMEOUT: Duration = Duration::from_secs(3);
+/// The wait before asking Windows' media service again when it does not
+/// answer, doubled each time up to the longest.
+const RETRY: Duration = Duration::from_secs(2);
+const RETRY_LONGEST: Duration = Duration::from_secs(60);
 
 /// A local monotonic anchor, advanced without querying the player on each tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -683,6 +687,47 @@ fn choose(
     playing.or(windows)
 }
 
+/// Asks for the media service until it answers. At sign-in, on a slow
+/// computer, it can come up after the shell: giving up then left the shell
+/// without music until it was started again. `None` once the shell closes, or
+/// where Windows does not have the service at all.
+fn connect<T>(
+    window: &AtomicIsize,
+    inbox: &Receiver<()>,
+    first: Duration,
+    mut request: impl FnMut() -> windows::core::Result<T>,
+) -> Option<T> {
+    use norbanner_shell::log;
+    let mut wait = first;
+    let mut failed = false;
+    while window.load(Ordering::Acquire) != 0 {
+        match request() {
+            Ok(manager) => {
+                if failed {
+                    log::line("the media service answers now");
+                }
+                return Some(manager);
+            }
+            Err(error) if error.code() == REGDB_E_CLASSNOTREG => {
+                log::line("this Windows has no media service: no music is shown");
+                return None;
+            }
+            Err(error) => {
+                if !failed {
+                    log::line(&format!(
+                        "the media service does not answer, trying again: {error}"
+                    ));
+                }
+                failed = true;
+            }
+        }
+        // Closing the shell wakes this at once.
+        let _ = inbox.recv_timeout(wait);
+        wait = (wait * 2).min(RETRY_LONGEST);
+    }
+    None
+}
+
 struct Worker<'a> {
     window: &'a AtomicIsize,
     message: u32,
@@ -706,7 +751,9 @@ impl Worker<'_> {
             progress,
             seek,
         } = self;
-        let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
+        let request =
+            || complete(Manager::RequestAsync()?).ok_or_else(|| ERROR_TIMEOUT.to_hresult().into());
+        let Some(manager) = connect(window, inbox, RETRY, request) else {
             return;
         };
         let sessions = events.clone();
@@ -933,6 +980,36 @@ mod native_probe {
             Duration::ZERO
         );
         assert_eq!(timeline_age(0, now), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_media_service_that_is_late_is_asked_again() {
+        let window = AtomicIsize::new(1);
+        let (_wake, inbox) = mpsc::sync_channel(1);
+        let late = || windows::core::Error::from(ERROR_TIMEOUT.to_hresult());
+        let mut asked = 0;
+        let found = connect(&window, &inbox, Duration::from_millis(1), || {
+            asked += 1;
+            if asked < 4 { Err(late()) } else { Ok(asked) }
+        });
+        assert_eq!(found, Some(4));
+
+        // Windows without the service: asked once.
+        let mut asked = 0;
+        let none: Option<()> = connect(&window, &inbox, Duration::from_millis(1), || {
+            asked += 1;
+            Err(REGDB_E_CLASSNOTREG.into())
+        });
+        assert_eq!((none, asked), (None, 1));
+
+        // The shell closes meanwhile.
+        let mut asked = 0;
+        let none: Option<()> = connect(&window, &inbox, Duration::from_millis(1), || {
+            asked += 1;
+            window.store(0, Ordering::Release);
+            Err(late())
+        });
+        assert_eq!((none, asked), (None, 1));
     }
 
     #[test]

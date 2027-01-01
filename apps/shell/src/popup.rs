@@ -26,14 +26,14 @@ use windows::{
                 VK_RIGHT, VK_SPACE, VK_UP,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetForegroundWindow, IDC_ARROW, LWA_ALPHA, LoadCursorW, MSG,
-                MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW,
-                SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow, TranslateMessage,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
-                WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
+                DispatchMessageW, GetCursorPos, GetForegroundWindow, IDC_ARROW, LWA_ALPHA,
+                LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+                RegisterClassW, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow,
+                TranslateMessage, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -195,6 +195,17 @@ pub fn run(
     // SAFETY: Our own window.
     unsafe { SetCapture(root) };
     let result = menu.pump(owner, fill);
+    if result.is_some() {
+        // Grant foreground rights BEFORE destroying `root` while our menu
+        // still legitimately holds the foreground from the user's click; once
+        // `DestroyWindow(root)` runs, Windows shifts focus to another window
+        // and subsequent `AllowSetForegroundWindow` calls for target popups
+        // (such as Qt `QMenu` in KDE Connect) fail with `ERROR_ACCESS_DENIED`.
+        // SAFETY: No pointers; transfers foreground rights to the command target.
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+    }
     // SAFETY: Releases the capture taken above.
     unsafe {
         let _ = ReleaseCapture();
@@ -401,6 +412,8 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
         };
         (look, colour)
     });
+    // A menu runs its own loop, at the monitor's pace.
+    gpu.new_round();
     let _ = gpu.frame_clear(&mut level.surface, 96.0 * s, |p| {
         p.glass = glass;
         p.faded(ease, |p| {

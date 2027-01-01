@@ -515,6 +515,9 @@ pub struct Screen {
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
+    /// The bar's picture and what can be clicked in it, while only the
+    /// frame's light changes (`Painter::begin_keep`).
+    bar_kept: Option<(u64, Vec<Hit>)>,
     pub dash_state: DashState,
     pub osd_state: OsdState,
     /// Another monitor continues past this edge: the pointer crosses it on
@@ -588,6 +591,8 @@ pub struct Screen {
     transparent: bool,
     activatable: bool,
     hidden: bool,
+    /// Where the plugins were last told the user's picture is.
+    told: crate::places::Told,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -787,6 +792,7 @@ impl Screen {
             corners: [[0.0; 4]; 4],
             covered: false,
             bar_state: BarState::default(),
+            bar_kept: None,
             dash_state: DashState::default(),
             osd_state: OsdState::default(),
             right_shared: false,
@@ -831,6 +837,7 @@ impl Screen {
             transparent: true,
             activatable: false,
             hidden: false,
+            told: crate::places::Told::default(),
         })
     }
 
@@ -1588,10 +1595,8 @@ impl Screen {
                 };
                 (at(progress), Some(at(1.0).content))
             } else {
-                let apps = open
-                    .and_then(|k| config.bar.folders.get(k))
-                    .map_or(0, |f| f.apps.len());
-                let (fw, fh) = crate::modules::folder::size(ctx, apps);
+                let folder = open.and_then(|k| config.bar.folders.get(k));
+                let (fw, fh) = crate::modules::folder::size(ctx, folder);
                 // Centred on its tile.
                 let along = hug_dock_along(anchor, dock_across(fh, fw));
                 let out = place(dock_inner, dock_edge, along, fw, fh, progress, radius, k);
@@ -2008,6 +2013,7 @@ impl Screen {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
                 self.hidden = true;
+                self.told.tell(self.hwnd, None, self.scale, 0.0);
             }
             return Ok(());
         }
@@ -2129,8 +2135,8 @@ impl Screen {
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
         let mut blob_scene = blob_scene;
-        if let Some(light) = crate::modules::neon::light(config, state, now)
-            && placements.inner.w > 0.0
+        if let Some(light) = crate::modules::neon::light(config, state, palette, now)
+            && self.scene.inner.w > 0.0
             && !(config.bar.frameless() && self.scene.blobs.is_empty())
         {
             // It goes with the frame, which a full-screen app has none of.
@@ -2154,6 +2160,21 @@ impl Screen {
         let mut hits = Vec::new();
         let mut window_thumb_slots = Vec::new();
         let mut drawn_dock: Option<Rect> = None;
+        // Between two of the light's steps the bar stays as it was: painting
+        // it again was most of the work. Not with liquid glass, which bends
+        // the light behind it, nor with the song's bars in it. An animated
+        // logo is drawn over the picture.
+        let bar_still = in_parts
+            && glass.is_none()
+            && !config.bar.shows_music()
+            && !config.bar.gnome()
+            && !(bar_reveal > 0.01 && fs > 0.01);
+        self.bar_state.logo_apart =
+            bar_still && state.logo.as_ref().is_some_and(|(_, logo)| logo.animated());
+        if !bar_still && let Some((key, _)) = self.bar_kept.take() {
+            crate::render::paint::forget_kept(key);
+        }
+        let bar_kept = &mut self.bar_kept;
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
         let notification_offset = self.notification_offset;
@@ -2173,6 +2194,10 @@ impl Screen {
             .map(|d| (d.app_id.clone(), d.at))
             .or_else(|| self.desk_ghost.clone());
         let only = in_parts.then_some(parts.as_slice());
+        // How much of the bar shows, for what plugins draw on it: nothing
+        // under what covers the whole screen.
+        let covered = state.overlay.is_some() || power_confirm;
+        let mut bar_solid = 0.0;
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, only, |p| {
             p.glass = glass;
             let mut ui = Ui {
@@ -2194,6 +2219,13 @@ impl Screen {
                 Side::Top => Rect::new(0.0, 0.0, w, placements.bar_width),
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
+            let frame_depth = if bar_reveal > 0.01 && fs > 0.01 {
+                placements.border
+            } else {
+                config.frame_depth()
+            };
+            let bar_shows = !config.bar.gnome() && show_bar && placements.bar_width > frame_depth + 1.0;
+            let whole = ui.p.whole_pixels(bar_rect);
             if config.bar.gnome() {
                 if show_bar {
                     let top_bar = (placements.top_bar_height > 1.0)
@@ -2213,19 +2245,13 @@ impl Screen {
                     bar_state.app_tiles.clear();
                     bar_state.folder_tiles.clear();
                 }
-            } else if show_bar
-                && placements.bar_width
-                    > (if bar_reveal > 0.01 && fs > 0.01 {
-                        placements.border
-                    } else {
-                        config.frame_depth()
-                    }) + 1.0
+            } else if bar_shows
+                && let Some((key, before)) = bar_kept.as_ref()
+                && ui.p.draw_kept(*key, whole)
             {
-                let frame_depth = if bar_reveal > 0.01 && fs > 0.01 {
-                    placements.border
-                } else {
-                    config.frame_depth()
-                };
+                bar_solid = 1.0;
+                ui.hits.extend_from_slice(before);
+            } else if bar_shows {
                 let full = bar::width(
                     bar_tokens.bar_inner,
                     frame_depth,
@@ -2234,6 +2260,15 @@ impl Screen {
                 let reveal = ((placements.bar_width - frame_depth)
                     / (full - frame_depth).max(1.0))
                 .clamp(0.0, 1.0);
+                // Its width is in whole pixels: all of it may be a little less.
+                bar_solid = if reveal > 0.97 { 1.0 } else { reveal };
+                let key = ui.p.keep_key(("bar", monitor));
+                let keep = bar_still
+                    .then(|| {
+                        crate::render::paint::forget_kept(key);
+                        ui.p.begin_keep(key, whole)
+                    })
+                    .flatten();
                 ui.p.clip(bar_rect);
                 let full_rect = match config.bar.side {
                     Side::Left => Rect::new(placements.bar_width - full, 0.0, full, h),
@@ -2258,6 +2293,18 @@ impl Screen {
                 bar::draw(&mut bar_ui, full_rect, bar_state, monitor);
                 ui.p.opacity = before;
                 ui.p.unclip();
+                if let Some(keep) = keep {
+                    ui.p.end_keep(keep);
+                    ui.p.draw_kept(key, whole);
+                    *bar_kept = Some((key, ui.hits.clone()));
+                }
+            }
+            if bar_shows {
+                if bar_state.logo_apart
+                    && let Some(rect) = bar_state.logo
+                {
+                    bar::logo_picture(&mut ui, rect);
+                }
             } else {
                 // Away: nothing of it is there to point at.
                 bar_state.app_tiles.clear();
@@ -2458,6 +2505,9 @@ impl Screen {
         // A slow present can run past the end of the slide. Draw its final
         // position even if there are no new input events to wake the shell.
         self.tick |= self.bar_state.animating(now);
+        let solid = if covered { 0.0 } else { bar_solid * (1.0 - fs) };
+        self.told
+            .tell(self.hwnd, self.bar_state.power, self.scale, solid);
         Ok(())
     }
 

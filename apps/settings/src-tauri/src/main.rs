@@ -498,6 +498,17 @@ fn png_uri(image: norbanner_shell::icons::IconImage) -> Option<String> {
     ))
 }
 
+/// Places called `query`, for the weather, named in `language`.
+#[tauri::command]
+async fn search_places(
+    query: String,
+    language: String,
+) -> Result<Vec<norbanner_shell::places::Place>, String> {
+    tauri::async_runtime::spawn_blocking(move || norbanner_shell::places::search(&query, &language))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// A small data URI, never a path or screenshot of the user's desktop.
 #[tauri::command]
 async fn wallpaper_preview() -> Option<String> {
@@ -1029,6 +1040,7 @@ fn main() {
             fonts::list_fonts,
             fonts::search_google_fonts,
             fonts::install_google_font,
+            search_places,
             plugins::list_plugins,
             plugins::refresh_plugins,
             plugins::add_plugin_repository,
@@ -1036,6 +1048,12 @@ fn main() {
             plugins::install_plugin,
             plugins::remove_plugin,
             plugins::open_plugin,
+            plugins::close_plugin,
+            plugins::set_plugin_autostart,
+            plugins::plugin_catalogue,
+            plugins::plugin_readme,
+            plugins::plugin_picture,
+            plugins::open_plugin_link,
             plugins::open_plugin_page
         ])
         .run(tauri::generate_context!());

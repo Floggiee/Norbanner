@@ -717,8 +717,17 @@ section!(
         /// opening as a bubble of its apps.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         folders: Vec<BarFolder> = Vec::new(),
+        /// How those folders open: `colour` (each app on a tile of its
+        /// icon's colour), `cards` (icon and name side by side), `icons`
+        /// (large icons alone) or `classic` (grey tiles).
+        folder_style: String = "colour".into(),
     }
 );
+
+impl Launcher {
+    /// The launcher's layouts; the first is the default.
+    pub const STYLES: [&str; 4] = ["classic", "sidebar", "grid", "compact"];
+}
 
 impl Bar {
     #[must_use]
@@ -740,10 +749,21 @@ impl Bar {
         self.style == "gnome"
     }
 
+    /// The looks of an open app folder; the first is the default.
+    pub const FOLDER_STYLES: [&str; 4] = ["colour", "cards", "icons", "classic"];
+
     /// Whether the bar's look goes without the frame around the screen.
     #[must_use]
     pub fn frameless(&self) -> bool {
         Self::FRAMELESS.contains(&self.style.as_str())
+    }
+
+    /// Whether the music item shows: only along the top or the bottom, as a
+    /// side bar has no room for it.
+    #[must_use]
+    pub fn shows_music(&self) -> bool {
+        matches!(self.side, Side::Top | Side::Bottom)
+            && self.entries.iter().any(|e| e.enabled && e.id == "music")
     }
 
     /// Whether the logo's image fills its square (else it shows whole).
@@ -834,6 +854,10 @@ section!(
         show_return_to_windows: bool = true,
         greeting: String = String::new(),
         max_shown: u32 = 7,
+        /// How it is laid out: `classic` (pinned apps over the category
+        /// tiles), `sidebar` (the categories down the left), `grid` (large
+        /// icons on coloured tiles) or `compact` (a narrow column).
+        style: String = "classic".into(),
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `custom_super` (tap the Norbanner Super key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
@@ -936,8 +960,7 @@ section!(
     /// One widget on the desktop.
     Widget {
         /// `clock`, `music`, `lyrics`, `calendar`, `notes`, `system`,
-        /// `claude` (Claude Code's tokens), `text` (the user's own words) or
-        /// `mascot`.
+        /// `claude` (Claude Code's tokens) or `text` (the user's own words).
         kind: String = "clock".into(),
         /// How it looks; each kind has its own (see `WIDGET_STYLES`).
         style: String = String::new(),
@@ -997,9 +1020,6 @@ section!(
         /// How much of the wallpaper's light and shade a mouth takes: `none`,
         /// `soft` or `strong`.
         blend: String = "none".into(),
-        /// What the mascot wears on her hair: `clips`, `brooch`, `band`,
-        /// `bow`, `fin` or nothing (`bare`).
-        hair: String = "clips".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// Until 0.2.34 a clock had a date, which could be moved apart from
@@ -1154,7 +1174,6 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
             "bars", "wave", "circle", "fluid", "minimal", "pulse", "mouth",
         ],
     ),
-    ("mascot", &["shirt", "jacket"]),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -1174,7 +1193,6 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
     ),
     ("lyrics", &[("title", true)]),
     ("visualizer", &[("peaks", false), ("eye", true)]),
-    ("mascot", &[("border", true)]),
 ];
 
 /// The pieces a widget of this kind and style can show.
@@ -1193,7 +1211,7 @@ pub fn widget_parts(kind: &str, style: &str) -> &'static [(&'static str, bool)] 
         .map_or(&[], |(_, parts)| parts)
 }
 
-/// A choice about how a widget shows the sound, or how the mascot looks.
+/// A choice about how a widget shows the sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visual {
     Bars,
@@ -1203,14 +1221,13 @@ pub enum Visual {
     Tone,
     Look,
     Blend,
-    Hair,
 }
 
 impl Visual {
     /// The ones a widget of this kind and style has.
     #[must_use]
     pub fn of(kind: &str, style: &str) -> &'static [Self] {
-        use Visual::{Bars, Blend, Flow, Grow, Hair, Look, Sense, Tone};
+        use Visual::{Bars, Blend, Flow, Grow, Look, Sense, Tone};
         match (kind, style) {
             ("visualizer", "wave") => &[Flow, Sense, Tone],
             ("visualizer", "circle" | "minimal") => &[Bars, Flow, Sense, Tone],
@@ -1219,7 +1236,6 @@ impl Visual {
             ("visualizer", "mouth") => &[Look, Blend, Sense],
             ("visualizer", _) => &[Bars, Flow, Grow, Sense, Tone],
             ("music", "spectrum") => &[Bars, Flow, Sense, Tone],
-            ("mascot", _) => &[Hair],
             _ => &[],
         }
     }
@@ -1235,7 +1251,6 @@ impl Visual {
             Self::Tone => &["even", "bass", "voice", "treble"],
             Self::Look => &["color", "line", "neon"],
             Self::Blend => &["none", "soft", "strong"],
-            Self::Hair => &["clips", "brooch", "band", "bow", "fin", "bare"],
         }
     }
 
@@ -1250,7 +1265,6 @@ impl Visual {
             Self::Tone => choice == widget.tone,
             Self::Look => choice == widget.look,
             Self::Blend => choice == widget.blend,
-            Self::Hair => choice == widget.hair,
         }
     }
 
@@ -1265,7 +1279,6 @@ impl Visual {
             Self::Sense => widget.sense = choice.into(),
             Self::Tone => widget.tone = choice.into(),
             Self::Blend => widget.blend = choice.into(),
-            Self::Hair => widget.hair = choice.into(),
             Self::Look => {
                 widget.look = choice.into();
                 // Only the line: no card behind it either.
@@ -1407,7 +1420,6 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
         ("visualizer", "mouth") => (180.0, 120.0),
         ("visualizer", _) => (160.0, 70.0),
-        ("mascot", _) => (140.0, 140.0),
         _ => (120.0, 80.0),
     }
 }
@@ -1457,7 +1469,6 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "minimal") => (220.0, 100.0),
         ("visualizer", "mouth") => (400.0, 340.0),
         ("visualizer", _) => (380.0, 160.0),
-        ("mascot", _) => (320.0, 320.0),
         _ => (240.0, 160.0),
     }
 }
@@ -1927,6 +1938,12 @@ impl Config {
         self.launcher.dashboard_width = self.launcher.dashboard_width.clamp(1, 3);
         self.launcher.custom_item_scale = self.launcher.custom_item_scale.clamp(60, 180);
         self.launcher.max_shown = self.launcher.max_shown.clamp(3, 12);
+        if !Bar::FOLDER_STYLES.contains(&self.bar.folder_style.as_str()) {
+            self.bar.folder_style = Bar::FOLDER_STYLES[0].into();
+        }
+        if !Launcher::STYLES.contains(&self.launcher.style.as_str()) {
+            self.launcher.style = Launcher::STYLES[0].into();
+        }
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
         }
@@ -1987,6 +2004,8 @@ impl Config {
             .chain(desktop.layouts.values_mut())
             .chain(desktop.themes.iter_mut().map(|t| &mut t.widgets))
         {
+            // 0.2.42 had the mascot as a widget; she is a plugin now.
+            list.retain(|w| w.kind != MASCOT);
             let dates: Vec<Widget> = list.iter_mut().filter_map(Widget::take_date).collect();
             list.extend(dates);
         }
@@ -2071,7 +2090,6 @@ impl Config {
                 (&mut w.tone, Visual::Tone.choices(), "even"),
                 (&mut w.look, Visual::Look.choices(), "color"),
                 (&mut w.blend, Visual::Blend.choices(), "none"),
-                (&mut w.hair, Visual::Hair.choices(), "clips"),
             ] {
                 if !choices.contains(&value.as_str()) {
                     *value = own.into();
@@ -2128,6 +2146,36 @@ pub fn load(path: &Path) -> Result<Option<Config>, ConfigError> {
             path: path.to_owned(),
             source,
         })
+}
+
+/// The kind of widget the mascot was in 0.2.42.
+const MASCOT: &str = "mascot";
+
+/// Takes the mascot's widgets, which only 0.2.42 had, out of the saved
+/// configuration. Whether there was one on the desktop: its owner should
+/// know where she went.
+pub fn retire_mascot(path: &Path) -> Result<bool, ConfigError> {
+    let had = |text: &str| -> Option<(bool, bool)> {
+        let config: Config = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let her = |list: &[Widget]| list.iter().any(|w| w.kind == MASCOT);
+        let desktop = &config.desktop;
+        let shown = her(&desktop.widgets);
+        let kept = (desktop.layouts.values().map(Vec::as_slice))
+            .chain(desktop.themes.iter().map(|t| t.widgets.as_slice()))
+            .any(her);
+        Some((shown, shown || kept))
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return Ok(false);
+    };
+    match had(&text) {
+        Some((shown, true)) => {
+            // Reading it already leaves them out.
+            update(path, |config| config)?;
+            Ok(shown)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Reads the configuration, falling back to defaults when it is missing or
@@ -2599,6 +2647,31 @@ mod tests {
     }
 
     #[test]
+    fn the_mascot_leaves_the_desktop_once() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = env::temp_dir().join(format!("norbanner-her-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let path = folder.join("shell.json");
+        fs::write(
+            &path,
+            r#"{"desktop":{"wallpaper":false,"widgets":[
+                {"kind":"clock"},{"kind":"mascot","style":"jacket","hair":"bow"}],
+                "layouts":{"home":[{"kind":"mascot"}]}}}"#,
+        )?;
+        assert!(retire_mascot(&path)?);
+        assert!(!retire_mascot(&path)?);
+        assert!(!fs::read_to_string(&path)?.contains("mascot"));
+        let config = load(&path)?.ok_or("no file")?;
+        assert_eq!(config.desktop.widgets.len(), 1);
+        assert!(!config.desktop.wallpaper);
+        // Without a file, or with a broken one, nothing is written.
+        fs::write(&path, "{ \"kind\": \"mascot\"")?;
+        assert!(!retire_mascot(&path)?);
+        fs::remove_dir_all(&folder)?;
+        assert!(!retire_mascot(&path)?);
+        Ok(())
+    }
+
+    #[test]
     fn a_text_keeps_its_words_and_both_colours() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(
             r##"{"desktop":{"widgets":[
@@ -2736,6 +2809,21 @@ mod tests {
             (config.bar.style.clone(), config.frame_depth())
         };
         assert_eq!(depth("frame"), ("frame".into(), 10.0));
+        // The launcher's and the folders' looks: only those there are.
+        let looks = |launcher: &str, folder: &str| {
+            let mut config = Config::default();
+            config.launcher.style = launcher.into();
+            config.bar.folder_style = folder.into();
+            let config = config.sanitized();
+            (config.launcher.style, config.bar.folder_style)
+        };
+        assert_eq!(looks("?", ""), ("classic".into(), "colour".into()));
+        for style in Launcher::STYLES {
+            assert_eq!(looks(style, "cards").0, style);
+        }
+        for style in Bar::FOLDER_STYLES {
+            assert_eq!(looks("grid", style).1, style);
+        }
         assert_eq!(depth("?"), ("frame".into(), 10.0));
         for style in Bar::FRAMELESS {
             assert_eq!(depth(style), (style.into(), 0.0));

@@ -40,6 +40,7 @@ mod icons;
 mod inbox;
 mod layout;
 mod live_wallpaper;
+mod look;
 mod lyrics;
 mod media;
 mod menu;
@@ -48,6 +49,7 @@ mod notes;
 mod notifications;
 mod pace;
 mod picker;
+mod places;
 mod popup;
 mod previews;
 mod render;
@@ -263,7 +265,10 @@ fn run(recovered: Option<u32>) -> Result<()> {
             }
         }
         let dispatched = Instant::now();
-        let batch = events::dispatch_for(BUDGET, |event| app.handle(event));
+        let batch = events::dispatch_for(BUDGET, |event| {
+            let _timed = event.chore().map(pace::timed);
+            app.handle(event);
+        });
         if app.quit {
             break;
         }
@@ -316,6 +321,7 @@ fn run(recovered: Option<u32>) -> Result<()> {
         guard.say_farewell();
     }
     drop(app);
+    render::paint::let_go();
     norbanner_shell::log::flush();
     Ok(())
 }

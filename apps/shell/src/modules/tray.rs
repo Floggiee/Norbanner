@@ -37,6 +37,30 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     let c = cell(&ctx);
     let area = rect.inset(t.padding.medium);
     let apps = ui.state.tray.clone();
+    if apps.is_empty() {
+        let tile = Rect::new(area.x, area.y, c, c).inset(t.padding.extra_small);
+        let (cx, cy) = tile.center();
+        let over = ui.hovered(tile);
+        ui.p.rect(
+            tile,
+            tile.w * 0.3,
+            pal.on_surface.with_alpha(if over { 0.12 } else { 0.06 }),
+        );
+        ui.click(tile, Action::RefreshTray);
+        ui.p.icon(
+            icons::CACHED,
+            cx,
+            cy,
+            tile.w * 0.48,
+            0.0,
+            if over {
+                pal.primary
+            } else {
+                pal.on_surface_variant.with_alpha(0.6)
+            },
+        );
+        return;
+    }
     for (i, app) in apps.iter().enumerate() {
         let r = Rect::new(
             area.x + (i % COLUMNS) as f32 * c,

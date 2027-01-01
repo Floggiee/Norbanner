@@ -1,0 +1,20 @@
+/* Un solo lienzo WebGL pinta cada marco y se copia donde haga falta. */
+const Motor=(()=>{const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('webgl2',{premultipliedAlpha:true,alpha:true,antialias:false,preserveDrawingBuffer:true});const ps={},err={};if(g){const N=256,v=new Float32Array(N*N),d=new Float32Array(N*N*2);let r=7;for(let i=0;i<N*N;i++){r=(r*1664525+1013904223)>>>0;v[i]=((r>>>8)%65521)/65521}for(let y=0;y<N;y++)for(let x=0;x<N;x++){d[(y*N+x)*2]=v[y*N+x];d[(y*N+x)*2+1]=v[((y+239)%N)*N+(x+37)%N]}g.bindTexture(g.TEXTURE_2D,g.createTexture());g.texImage2D(g.TEXTURE_2D,0,g.RG16F,N,N,0,g.RG,g.FLOAT,d);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR)}
+const mk=(k,s)=>{const o=g.createShader(k);g.shaderSource(o,s);g.compileShader(o);return o};
+const VS=g&&mk(g.VERTEX_SHADER,`#version 300 es
+void main(){vec2 p=vec2(gl_VertexID%2,gl_VertexID/2)*4.-1.;gl_Position=vec4(p,0,1);}`);
+const start=f=>{if(ps[f.id])return ps[f.id];const s=mk(g.FRAGMENT_SHADER,COMUN.replace('//BODY',()=>f.src)),p=g.createProgram();g.attachShader(p,VS);g.attachShader(p,s);g.linkProgram(p);return ps[f.id]={p,s}};
+const par=g&&g.getExtension('KHR_parallel_shader_compile');let espera=false;
+const ready=f=>{const o=start(f);if(o.u)return o;if(err[f.id])return null;if(espera&&par&&!g.getProgramParameter(o.p,par.COMPLETION_STATUS_KHR))return null;if(!g.getProgramParameter(o.p,g.LINK_STATUS)){err[f.id]=g.getShaderInfoLog(o.s)||g.getProgramInfoLog(o.p)||'?';return null}o.u=n=>o[n]??(o[n]=g.getUniformLocation(o.p,n));return o};
+return{ok:!!g,err,start,cv,ready,fondo(){espera=true},render(f,t,size,sq){const o=ready(f);if(!o)return null;if(cv.width<size||cv.height<size){cv.width=cv.height=size}g.viewport(0,cv.height-size,size,size);g.enable(g.SCISSOR_TEST);g.scissor(0,cv.height-size,size,size);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);g.useProgram(o.p);
+ g.uniform1f(o.u('T'),t);g.uniform1f(o.u('PX'),3/size);g.uniform1f(o.u('SIDE'),size);g.uniform2f(o.u('AT'),0,cv.height-size);g.drawArrays(g.TRIANGLES,0,3);return cv}}})();
+const pinta=(x,f,t,o)=>{const s=o.size,X=o.x||0,Y=o.y||0;x.save();x.setTransform(1,0,0,1,0,0);x.clearRect(X,Y,s,s);
+ x.save();x.translate(X+s/2,Y+s/2);x.scale(s/3,s/3);x.beginPath();if(o.square)x.roundRect(-.995,-.995,1.99,1.99,.34);else x.arc(0,0,.995,0,7);x.clip();o.pic(x);x.restore();
+ if(f){const k=o.ss||1,g=Motor.render(f,t,Math.round(s*k),o.square);if(g){x.imageSmoothingQuality='high';x.drawImage(g,0,0,Math.round(s*k),Math.round(s*k),X,Y,s,s)}}x.restore()};
+/* Avatar de muestra: una silueta a contraluz, sin nadie en particular. */
+const muestra=(()=>{const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');let g=x.createLinearGradient(0,0,0,512);g.addColorStop(0,'#0c1626');g.addColorStop(.55,'#38506b');g.addColorStop(.78,'#b98a6a');g.addColorStop(1,'#2a2024');x.fillStyle=g;x.fillRect(0,0,512,512);
+ g=x.createRadialGradient(330,300,0,330,300,250);g.addColorStop(0,'#ffe2b8');g.addColorStop(.18,'#f3b98099');g.addColorStop(1,'#f3b98000');x.fillStyle=g;x.fillRect(0,0,512,512);
+ const m=(y,a,q,s)=>{x.fillStyle=q;x.beginPath();x.moveTo(0,512);for(let i=0;i<=512;i+=6)x.lineTo(i,y+Math.sin(i*.011+s)*a+Math.sin(i*.031+s*3)*a*.4+Math.sin(i*.09+s)*a*.12);x.lineTo(512,512);x.fill()};x.filter='blur(3px)';m(345,34,'#5d5a69',1);x.filter='blur(1.500px)'.replace('00','');m(385,26,'#33323f',3);x.filter='none';
+ const b=new Path2D('M118 512C120 440 158 412 204 396 214 390 216 378 214 366 188 346 176 312 176 270 172 206 206 164 256 164 306 164 340 206 336 270 336 312 324 346 298 366 296 378 298 390 308 396 354 412 392 440 394 512Z');x.save();x.shadowColor='#ffcf9a';x.shadowBlur=26;x.fillStyle='#0b0d13';x.fill(b);x.restore();
+ x.save();x.clip(b);g=x.createLinearGradient(230,0,400,0);g.addColorStop(0,'#10131b');g.addColorStop(.62,'#1a1c25');g.addColorStop(1,'#a8765a');x.fillStyle=g;x.fillRect(0,0,512,512);x.filter='blur(7px)';x.strokeStyle='#ffd3a0';x.lineWidth=11;x.stroke(b);x.restore();return c})();
+const verMuestra=x=>x.drawImage(muestra,-1.02,-1.02,2.04,2.04);

@@ -1,7 +1,7 @@
 //! The neon frame: a soft light along the edge of the shell's surface
 //! (the frame around the windows and every bubble that grows out of it), in
-//! the playing song's cover colour or one of the user's, beating with the
-//! music. The surface's shader draws it (see `render::blob`); this decides its
+//! the playing song's cover colour (the theme's, for a grey cover or none) or
+//! one of the user's, beating with the music. The surface's shader draws it (see `render::blob`); this decides its
 //! colour and strength. Off in the settings (Appearance → neon frame), the
 //! desktop's menu or `>neon`, and in the performance profile. While nothing
 //! plays the song's colour goes out and the user's own stays lit, still:
@@ -10,7 +10,7 @@
 use std::{sync::OnceLock, time::Instant};
 
 use norbanner_config::Config;
-use norbanner_theme::Color;
+use norbanner_theme::{Color, Palette};
 
 use crate::state::SystemState;
 
@@ -28,7 +28,12 @@ const STILL: f32 = 0.65;
 /// The wave's phase starts when the shell starts drawing.
 static START: OnceLock<Instant> = OnceLock::new();
 
-pub fn light(config: &Config, state: &SystemState, now: Instant) -> Option<Light> {
+pub fn light(
+    config: &Config,
+    state: &SystemState,
+    palette: &Palette,
+    now: Instant,
+) -> Option<Light> {
     if !config.appearance.neon() {
         return None;
     }
@@ -36,7 +41,7 @@ pub fn light(config: &Config, state: &SystemState, now: Instant) -> Option<Light
     let own = norbanner_config::parse_hex(&config.appearance.neon_color).map(Color::from_u32);
     let colour = match own {
         Some(own) => own,
-        None if playing => state.cover_color?,
+        None if playing => state.cover_color.unwrap_or(palette.primary),
         None => return None,
     };
     let sound = if playing {
@@ -76,6 +81,11 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn palette() -> Palette {
+        norbanner_theme::Theme::from_source(0x0030_60d0, true, norbanner_theme::Variant::Fidelity)
+            .palette
+    }
+
     fn song(playing: bool) -> SystemState {
         let mut track = crate::media::Track::default();
         track.playing = playing;
@@ -90,9 +100,21 @@ mod tests {
     fn the_songs_colour_goes_out_with_it() {
         let config = Config::default();
         let now = Instant::now();
-        assert!(light(&config, &song(false), now).is_none());
-        let lit = light(&config, &song(true), now).map(|l| (l.colour.r, l.colour.g));
+        assert!(light(&config, &song(false), &palette(), now).is_none());
+        let lit = light(&config, &song(true), &palette(), now).map(|l| (l.colour.r, l.colour.g));
         assert_eq!(lit, Some((0.0, 1.0)));
+    }
+
+    #[test]
+    fn a_grey_cover_or_none_lights_it_in_the_themes_colour() {
+        let mut state = song(true);
+        state.cover_color = None;
+        let main = palette().primary;
+        let lit = light(&Config::default(), &state, &palette(), Instant::now());
+        assert_eq!(
+            lit.map(|l| (l.colour.r, l.colour.g, l.colour.b)),
+            Some((main.r, main.g, main.b))
+        );
     }
 
     #[test]
@@ -101,15 +123,20 @@ mod tests {
         config.appearance.neon_color = "#ff0000".into();
         let now = Instant::now();
         for state in [song(true), song(false), SystemState::default()] {
-            let lit = light(&config, &state, now).map(|l| (l.colour.r, l.colour.g));
+            let lit = light(&config, &state, &palette(), now).map(|l| (l.colour.r, l.colour.g));
             assert_eq!(lit, Some((1.0, 0.0)));
         }
         let at = |after: u64| {
-            light(&config, &song(false), now + Duration::from_millis(after))
-                .map(|l| (l.colour.a, l.reach))
+            light(
+                &config,
+                &song(false),
+                &palette(),
+                now + Duration::from_millis(after),
+            )
+            .map(|l| (l.colour.a, l.reach))
         };
         assert_eq!(at(0), at(370));
         config.appearance.neon_frame = false;
-        assert!(light(&config, &song(true), now).is_none());
+        assert!(light(&config, &song(true), &palette(), now).is_none());
     }
 }

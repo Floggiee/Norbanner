@@ -70,6 +70,15 @@ pub enum Action {
     CancelPower,
     /// A hit that only absorbs a click inside a modal card.
     IgnoreClick,
+    /// Shows or puts away the ways to project in the control centre.
+    ToggleProjection,
+    /// Changes which screens show the picture.
+    Project(norbanner_shell::projection::Projection),
+    /// Looks for a wireless screen, with Windows' own search.
+    ProjectWireless,
+    /// Turns Windows' night light on or off.
+    NightLight(bool),
+    OpenNightLightSettings,
     /// Starts the control centre's timer for this many minutes.
     TimerStart(u32),
     /// Gives the running timer more minutes.
@@ -176,6 +185,9 @@ pub enum Action {
     BluetoothSwitch(String, bool),
     /// Opens the background apps bubble (a click on the tray button).
     ShowTrayBubble,
+    /// Refreshes the background apps bubble (re-syncs live icons and
+    /// re-announces `TaskbarCreated` with a cooldown).
+    RefreshTray,
     /// Brings forward (or opens) a background app from the tray bubble.
     OpenTrayApp(String),
     /// Closes a background app from the tray bubble.

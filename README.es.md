@@ -49,16 +49,19 @@ código.
   entre las apps del menú Inicio con sus iconos; escribe `>` para comandos —
   calculadora, selector de fondos, variante del esquema de color,
   claro/oscuro, bloquear, cerrar sesión, suspender, reiniciar, apagar. Las
-  cuentas muestran su resultado mientras escribes.
+  cuentas muestran su resultado mientras escribes. Cuatro diseños a elegir:
+  clásico, panel lateral, cuadrícula y compacto.
 - **Apps fijadas.** Clic derecho en una app de la barra para fijarla; las
-  fijadas y las abiertas comparten una tira.
+  fijadas y las abiertas comparten una tira. Agrúpalas en carpetas, con cuatro
+  estilos.
 - **Burbuja de apps en segundo plano.** Los iconos ocultos de la bandeja en
   una burbuja pequeña, solo iconos, con menú de clic derecho para abrir la
   app, mostrarla en su carpeta o cerrarla.
 - **Centro de control** (tu foto en la barra, al pasar el puntero o con un
   clic): Wi-Fi, lo que suena, brillo y volumen, captura, silenciar, Bluetooth,
-  ajustes, un temporizador, y bloquear, suspender, reiniciar, apagar y cerrar
-  sesión, navegable con el teclado. En la barra solo queda la batería.
+  ajustes, proyectar en otra pantalla, la luz nocturna de Windows, un
+  temporizador, y bloquear, suspender, reiniciar, apagar y cerrar sesión,
+  navegable con el teclado. En la barra solo queda la batería.
 - **Deslizadores de volumen y brillo** en el borde derecho cuando cambia el
   nivel o al pasar el puntero. El brillo funciona en monitores externos por
   DDC/CI.
@@ -111,10 +114,13 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
   Music: cada palabra se llena de luz al cantarla, las líneas de alrededor se
   desenfocan y tres puntos respiran en las pausas. También en la isla, y seis
   estilos más (karaoke, pop, onda, neón, máquina de escribir, líneas).
-- **Una mascota.** Una pequeña chica tiburón que mira el puntero, se deja
-  acariciar, baila cuando suena música, se duerme si nadie le hace caso y
-  guarda en la estantería los archivos que le das (los originales no se
-  mueven).
+- **Una mascota, si la quieres.** Una pequeña chica tiburón que camina por tu
+  pantalla y tus ventanas. Es un [plugin](plugins/README.es.md): instálala en
+  Configuración → *Plugins*.
+- **Marcos para tu foto.** Un dragón que muerde, un gato en el borde, una
+  tormenta, la Parca… 13 marcos vivos y 44 aros animados para tu foto en la
+  barra, y los marcos de avatar de Steam. Otro
+  [plugin](plugins/frames/README.es.md).
 - **Un editor.** Pulsa *Editar escritorio* y cada widget tiene un inspector:
   estilo, color (los del tema o los tuyos), fondo (vidrio, vidrio líquido,
   sólido o ninguno), inclinación 3D en vivo, fuente (elegida entre todas las
@@ -195,10 +201,12 @@ de red, todas opcionales:
   [Unison](https://betterlyrics.org) y a la
   [API de Better Lyrics](https://github.com/better-lyrics/api) para buscar su
   letra sincronizada, palabra por palabra cuando alguno la tiene.
-- El panel del tiempo hace una petición de ubicación por IP a `ipapi.co` y
-  pide a Open-Meteo las condiciones y el pronóstico. Solo ocurre mientras el
+- El panel del tiempo hace una petición de ubicación por IP a `ipapi.co` e
+  `ipinfo.io`, y pide a Open-Meteo las condiciones y el pronóstico. Solo ocurre mientras el
   panel (que muestra el resumen del tiempo) o el elemento del tiempo de la
-  barra (apagado por defecto) están activos.
+  barra (apagado por defecto) están activos. Con una ciudad elegida en
+  Configuración no se consulta ninguno de los dos; lo que escribes para buscarla se
+  envía a Open-Meteo.
 
 ## Créditos
 

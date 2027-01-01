@@ -56,6 +56,8 @@ export interface Scale { scale: number }
 export interface FontStyle { minimumWeight: number; italic: boolean }
 
 export type LogoFit = "cover" | "contain";
+export type LauncherStyle = "classic" | "sidebar" | "grid" | "compact";
+export type AppFolderStyle = "colour" | "cards" | "icons" | "classic";
 export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock" | "gnome";
 export type GnomeDockShape = "island" | "notch";
 export type GnomeDockCorners = "rounded" | "pill";
@@ -128,6 +130,8 @@ export interface Config {
     drawerIconScale?: number;
     /** One with the frame, or one of the looks that go without it. */
     style?: BarStyle;
+    /** How an app folder of the bar opens. */
+    folderStyle?: AppFolderStyle;
     gnomeTopBarThickness?: number;
     gnomeDockShape?: GnomeDockShape;
     gnomeDockCorners?: GnomeDockCorners;
@@ -202,6 +206,8 @@ export interface Config {
     enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
+    /** How the launcher is laid out. */
+    style?: LauncherStyle;
     barGap?: number;
     design: LauncherDesign;
     showGreeting?: boolean;

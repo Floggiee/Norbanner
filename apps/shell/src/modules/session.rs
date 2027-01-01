@@ -1,6 +1,7 @@
 //! The control centre beside the user's picture in the bar: the Wi-Fi and
 //! what plays as two large cards, the brightness and the volume to slide,
-//! capture, mute, Bluetooth and Settings as tiles, a timer, and the session
+//! capture, mute, Bluetooth and Settings as tiles, projecting and the night
+//! light, a timer (whose place the ways to project take), and the session
 //! buttons (lock, sleep, restart, shut down; signing out by the name).
 //!
 //! It is designed at one size, in units of `unit`, and shrinks as a whole on
@@ -9,7 +10,7 @@
 use std::time::Duration;
 
 use norbanner_core::geom::Rect;
-use norbanner_shell::{session::Action as SessionAction, status::Network};
+use norbanner_shell::{projection::Projection, session::Action as SessionAction, status::Network};
 use norbanner_theme::Color;
 
 use crate::{
@@ -44,6 +45,8 @@ pub struct SessionState {
     /// The session button the keyboard is on; none until an arrow is
     /// pressed, so Enter alone never ends the session.
     pub focused: Option<usize>,
+    /// The ways to project are shown, in the timer's place.
+    pub projecting: bool,
 }
 
 impl SessionState {
@@ -65,11 +68,12 @@ const WIDE: f32 = 348.0;
 const HEAD: f32 = 34.0;
 const CARDS: f32 = 138.0;
 const SLIDERS: f32 = 152.0;
+const EYES: f32 = 62.0;
 const TIMER: f32 = 100.0;
 const ENDS: f32 = 64.0;
 const ROUND: f32 = 24.0;
 const WIDTH: f32 = WIDE + PAD * 2.0;
-const HEIGHT: f32 = PAD * 2.0 + HEAD + CARDS + SLIDERS + TIMER + ENDS + GAP * 4.0;
+const HEIGHT: f32 = PAD * 2.0 + HEAD + CARDS + SLIDERS + EYES + TIMER + ENDS + GAP * 5.0;
 
 /// The panel's size in a hole `room` high.
 pub fn size(ui: &Ctx, room: f32) -> (f32, f32) {
@@ -139,7 +143,15 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState, monitor: isize) {
     let r = row(SLIDERS);
     levels(ui, left(r), u, monitor);
     tiles(ui, right(r), u);
-    timer(ui, row(TIMER), u);
+    let r = row(EYES);
+    project(ui, left(r), u, session.projecting);
+    night_light(ui, right(r), u);
+    let r = row(TIMER);
+    if session.projecting {
+        projections(ui, r, u);
+    } else {
+        timer(ui, r, u);
+    }
     ends(ui, row(ENDS), u, session);
 }
 
@@ -553,6 +565,204 @@ fn tile(ui: &mut Ui, r: Rect, u: f32, glyph: char, name: &str, lit: bool, action
         TextStyle::new(11.0 * u).weight(600.0).center(),
         ink,
     );
+}
+
+/// A half-width card: a round icon, its name, how it is, and the arrow into
+/// more of it.
+#[allow(clippy::too_many_arguments)]
+fn strip(
+    ui: &mut Ui,
+    r: Rect,
+    u: f32,
+    glyph: char,
+    name: &str,
+    detail: &str,
+    lit: bool,
+    action: Action,
+) {
+    let pal = *ui.pal;
+    let radius = 20.0 * u * ui.config.appearance.rounding.scale;
+    card(ui, r, u, radius, lit.then_some(pal.primary));
+    let ink = if lit { pal.on_primary } else { pal.on_surface };
+    ui.button(r, radius, ink, action);
+    let side = 38.0 * u;
+    let (cx, cy) = (r.x + 11.0 * u + side / 2.0, r.center().1);
+    ui.p.circle(cx, cy, side / 2.0, ink.with_alpha(0.12));
+    ui.p.icon(glyph, cx, cy, side * 0.56, if lit { 1.0 } else { 0.0 }, ink);
+    let x = r.x + 58.0 * u;
+    let w = r.right() - 22.0 * u - x;
+    ui.p.text(
+        name,
+        Rect::new(x, cy - 18.0 * u, w, 18.0 * u),
+        TextStyle::new(13.0 * u).weight(700.0),
+        ink,
+    );
+    ui.p.text(
+        detail,
+        Rect::new(x, cy + 1.0 * u, w, 16.0 * u),
+        TextStyle::new(11.5 * u),
+        ink.with_alpha(0.75),
+    );
+}
+
+/// How a way to project is called.
+fn projection_name(mode: Projection) -> &'static str {
+    word(match mode {
+        Projection::Internal => "project_internal",
+        Projection::Clone => "project_clone",
+        Projection::Extend => "project_extend",
+        Projection::External => "project_external",
+    })
+}
+
+/// Which screens show the picture; it opens the ways to choose from.
+fn project(ui: &mut Ui, r: Rect, u: f32, open: bool) {
+    let mode = ui.state.projection.mode;
+    strip(
+        ui,
+        r,
+        u,
+        icons::SCREEN_SHARE,
+        word("project"),
+        mode.map_or("", projection_name),
+        open,
+        Action::ToggleProjection,
+    );
+    chevron(ui, r, u, open);
+}
+
+/// Windows' night light: the card turns it on and off, its arrow opens how
+/// strong it is and its hours.
+fn night_light(ui: &mut Ui, r: Rect, u: f32) {
+    let state = ui.state.night_light;
+    let on = state == Some(true);
+    let action = match state {
+        Some(on) => Action::NightLight(!on),
+        None => Action::OpenNightLightSettings,
+    };
+    strip(
+        ui,
+        r,
+        u,
+        icons::NIGHTLIGHT,
+        word("night_light"),
+        word(match state {
+            Some(true) => "night_light_on",
+            Some(false) => "night_light_off",
+            None => "night_light_open",
+        }),
+        on,
+        action,
+    );
+    let w = 28.0 * u;
+    ui.click(
+        Rect::new(r.right() - w, r.y, w, r.h),
+        Action::OpenNightLightSettings,
+    );
+    chevron(ui, r, u, on);
+}
+
+/// The arrow at a card's end, brighter under the pointer.
+fn chevron(ui: &mut Ui, r: Rect, u: f32, lit: bool) {
+    let w = 28.0 * u;
+    let over = ui.hovered(Rect::new(r.right() - w, r.y, w, r.h));
+    let ink = if lit {
+        ui.pal.on_primary
+    } else if over {
+        ui.pal.on_surface
+    } else {
+        ui.pal.on_surface_variant
+    };
+    ui.p.icon(
+        icons::CHEVRON_RIGHT,
+        r.right() - 14.0 * u,
+        r.center().1,
+        17.0 * u,
+        0.0,
+        ink,
+    );
+}
+
+/// The ways to project, in the timer's place.
+fn projections(ui: &mut Ui, r: Rect, u: f32) {
+    let pal = *ui.pal;
+    let pad = 14.0 * u;
+    let radius = ROUND * u * ui.config.appearance.rounding.scale;
+    let report = ui.state.projection;
+    let alone = report.connected < 2;
+    card(ui, r, u, radius, None);
+    let side = 38.0 * u;
+    let (cx, cy) = (r.x + pad + side / 2.0, r.y + 11.0 * u + side / 2.0);
+    ui.p.circle(cx, cy, side / 2.0, pal.primary);
+    ui.p.icon(
+        icons::SCREEN_SHARE,
+        cx,
+        cy,
+        side * 0.58,
+        1.0,
+        pal.on_primary,
+    );
+    // A wireless screen to look for, and back to the timer.
+    let b = 32.0 * u;
+    let mut end = r.right() - pad;
+    for (glyph, action) in [
+        (icons::CLOSE, Action::ToggleProjection),
+        (icons::CAST, Action::ProjectWireless),
+    ] {
+        let at = Rect::new(end - b, cy - b / 2.0, b, b);
+        ui.p.circle(at.center().0, cy, b / 2.0, pal.on_surface.with_alpha(0.1));
+        ui.button(at, b / 2.0, pal.on_surface, action);
+        ui.p.icon(glyph, at.center().0, cy, b * 0.56, 0.0, pal.on_surface);
+        end = at.x - 6.0 * u;
+    }
+    let x = r.x + pad + side + 12.0 * u;
+    let w = end - x;
+    ui.p.text(
+        word("project"),
+        Rect::new(x, r.y + 11.0 * u, w, 20.0 * u),
+        TextStyle::new(14.0 * u).weight(700.0),
+        pal.on_surface,
+    );
+    ui.p.text(
+        word(if alone {
+            "project_alone"
+        } else {
+            "project_pick"
+        }),
+        Rect::new(x, r.y + 31.0 * u, w, 17.0 * u),
+        TextStyle::new(11.5 * u),
+        pal.on_surface_variant,
+    );
+    // Each as wide as its name asks, so the long ones fit.
+    let gap = 7.0 * u;
+    let h = 30.0 * u;
+    let y = r.bottom() - 11.0 * u - h;
+    let style = TextStyle::new(12.0 * u).weight(650.0);
+    let widths = Projection::ALL.map(|mode| ui.p.measure(projection_name(mode), style).0);
+    let room = r.w - pad * 2.0 - gap * 3.0;
+    let spare = (room - widths.iter().sum::<f32>()) / 4.0;
+    let mut x = r.x + pad;
+    for (mode, text_w) in Projection::ALL.into_iter().zip(widths) {
+        let chip = Rect::new(x, y, text_w + spare, h);
+        x = chip.right() + gap;
+        let now = report.mode == Some(mode);
+        // With one screen there is nothing to choose.
+        let can = !alone && !now;
+        let over = can && ui.hovered(chip);
+        let (ground, ink) = if now || over {
+            (pal.primary, pal.on_primary)
+        } else {
+            (
+                pal.on_surface.with_alpha(if alone { 0.05 } else { 0.1 }),
+                pal.on_surface.with_alpha(if alone { 0.4 } else { 1.0 }),
+            )
+        };
+        ui.p.rect(chip, h / 2.0, ground);
+        if can {
+            ui.click(chip, Action::Project(mode));
+        }
+        ui.p.text(projection_name(mode), chip, style.center(), ink);
+    }
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour.

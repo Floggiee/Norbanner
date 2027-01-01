@@ -696,7 +696,7 @@ fn frame_cost() -> Result<()> {
         .enumerate()
         .map(|(i, w)| (i, widgets::rect_of(w, bounds, safe)))
         .collect();
-    let moving = widgets::moving(&all, &placed, &[], bounds, true);
+    let moving = widgets::moving(&all, &placed, &[], bounds);
     println!("{} of {} widgets move", moving.len(), all.len());
     let parts: Vec<RECT> = moving
         .iter()
@@ -737,23 +737,6 @@ fn frame_cost() -> Result<()> {
         song.timeline = crate::media::Timeline::starting(Duration::from_secs(60), 0.0);
     }
     let still = Instant::now();
-    for (pane, neon) in [("pane", true), ("soft", true), ("clear", false)] {
-        let mut config = config.clone();
-        config.theme.glass_frame = pane.into();
-        config.appearance.neon_frame = neon;
-        let mut pictures = Vec::new();
-        for fresh in [true, false] {
-            screen.dirty = true;
-            for _ in 0..7 {
-                screen.draw(
-                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, still,
-                )?;
-                screen.dirty = fresh;
-            }
-            pictures.push(screen.surface.pixels(&gpu)?);
-        }
-        println!("bar {pane}: differs by {:?}", apart(&pictures));
-    }
     let mut pictures = Vec::new();
     for whole in [true, false] {
         for n in 0..6 {
@@ -813,6 +796,63 @@ fn frame_cost() -> Result<()> {
         )?;
     }
     println!("desktop: differs by {:?}", apart(&pictures));
+    Ok(())
+}
+
+/// The bar kept as a picture while only the neon light moves looks and
+/// answers as one painted anew, a moving logo included.
+#[test]
+#[ignore = "needs a GPU and the user's settings"]
+fn the_kept_bar_is_the_same() -> Result<()> {
+    let gpu = Gpu::new()?;
+    let Stage {
+        config,
+        palette,
+        launcher,
+        mut state,
+    } = stage()?;
+    let (w, h) = SIZE;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let session = SessionState::default();
+    let still = Instant::now();
+    state.logo = Some((1, Arc::new(moving_logo(still))));
+    for (pane, neon) in [
+        ("pane", true),
+        ("soft", true),
+        ("clear", false),
+        ("none", true),
+    ] {
+        let mut config = config.clone();
+        config.theme.liquid_glass = pane != "none";
+        config.theme.glass_frame = pane.into();
+        config.appearance.neon_frame = neon;
+        config.bar.side = Side::Left;
+        let mut pictures = Vec::new();
+        let mut clicks = Vec::new();
+        for fresh in [true, false] {
+            screen.dirty = true;
+            for _ in 0..7 {
+                screen.draw(
+                    &gpu, &config, &tokens, &palette, &state, &launcher, &session, still,
+                )?;
+                screen.dirty = fresh;
+            }
+            pictures.push(screen.surface.pixels(&gpu)?);
+            clicks.push(screen.hits.clone());
+            assert_eq!(screen.bar_kept.is_some(), pane == "none" && !fresh);
+        }
+        let (most, _) = apart(&pictures);
+        println!("bar {pane}: differs by {:?}", apart(&pictures));
+        assert!(most <= 2, "{pane}: the kept bar looks different");
+        assert_eq!(clicks[0], clicks[1], "the kept bar answers the same clicks");
+    }
     Ok(())
 }
 
@@ -971,6 +1011,21 @@ fn apart(pictures: &[norbanner_shell::icons::IconImage]) -> (u8, usize) {
         pairs().map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0),
         pairs().filter(|(a, b)| a.abs_diff(**b) > 2).count(),
     )
+}
+
+/// A logo of two pictures, one after the other.
+fn moving_logo(start: Instant) -> crate::state::Logo {
+    let picture = |shade: u8| norbanner_shell::icons::IconImage {
+        width: 64,
+        height: 64,
+        bgra: [shade, 90, 255 - shade, 255].repeat(64 * 64),
+    };
+    crate::state::Logo {
+        frames: vec![picture(20), picture(230)],
+        delays: vec![100, 100],
+        start,
+        own: false,
+    }
 }
 
 /// A song as the visualizers hear it: strong lows, a voice, soft highs.
@@ -1664,314 +1719,52 @@ fn music_wall() -> Result<()> {
     }
     Ok(())
 }
-
-/// The mascot in every pose, `mascot-0.bgra` and on (1840×1380), and on a
-/// desktop, `mascot-desk.bgra` (1366×768), in the folder `NORBANNER_PREVIEW`.
+/// What a step of the neon light costs at its real pace, the bar kept.
 #[test]
-#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
-fn mascots() -> Result<()> {
-    use crate::modules::mascot;
-    use norbanner_mascot::{Mascot, Outfit, poses::Pose};
-    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
-        return Ok(());
-    };
-    let folder = std::path::PathBuf::from(folder);
-    let Stage {
-        palette, mut state, ..
-    } = stage()?;
+#[ignore = "measures; needs a GPU and the user's settings"]
+fn light_step_cost() -> Result<()> {
     let gpu = Gpu::new()?;
-    let mut config = Config::default();
-    let palettes = (palette, palette, true);
-    let picture = |name: &str,
-                   (w, h): (i32, i32),
-                   config: &Config,
-                   state: &SystemState,
-                   paint: &dyn Fn(&mut Ui, Rect)|
-     -> Result<()> {
-        let rect = RECT {
-            left: -20_000,
-            top: 0,
-            right: -20_000 + w,
-            bottom: h,
-        };
-        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
-        let tokens = Tokens::for_scale(config, 1.0);
-        let mut hits = Vec::new();
-        gpu.frame_clear(&mut screen.surface, 96.0, |p| {
-            let mut ui = Ui {
-                p,
-                pal: &palette,
-                t: &tokens,
-                config,
-                state,
-                hits: &mut hits,
-                pointer: None,
-                pressed: false,
-                now: Instant::now(),
-                layer: palette.surface_container,
-            };
-            paint(&mut ui, Rect::new(0.0, 0.0, w as f32, h as f32));
-        })?;
-        // The frame drawn is the other buffer now.
-        gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
-        std::fs::write(
-            folder.join(format!("{name}.bgra")),
-            &screen.surface.pixels(&gpu)?.bgra,
-        )?;
-        Ok(())
-    };
-    let (cols, side) = (4, 460.0);
-    for (n, poses) in Pose::ALL.chunks(12).enumerate() {
-        picture(
-            &format!("mascot-{n}"),
-            (1840, 1380),
-            &config,
-            &state,
-            &|ui, all| {
-                ui.p.rect(all, 0.0, norbanner_theme::Color::rgba(0.45, 0.5, 0.6, 1.0));
-                for (i, &pose) in poses.iter().enumerate() {
-                    let (x, y) = ((i % cols) as f32 * side, (i / cols) as f32 * side);
-                    let r = Rect::new(x, y, side, side);
-                    let frame = Mascot::portrait(pose, 1.3, |look| {
-                        look.hair = Some("ganchos");
-                        if (n + i) % 5 == 0 {
-                            look.outfit = Outfit::Jacket;
-                        }
-                    });
-                    let (origin, scale) = mascot::place(r);
-                    assert!(ui.p.puppet(&frame, origin, scale, r));
-                }
-            },
-        )?;
-    }
-    let her = |style: &str, x: f32, y: f32, size: f32| norbanner_config::Widget {
-        kind: mascot::KIND.into(),
-        style: style.into(),
-        background: "none".into(),
-        x,
-        y,
-        width: size,
-        height: size,
-        ..Default::default()
-    };
-    config.desktop.wallpaper = true;
-    config.desktop.widgets = vec![
-        her("shirt", 0.05, 0.4, 320.0),
-        norbanner_config::Widget {
-            hair: "bow".into(),
-            ..her("jacket", 0.35, 0.05, 480.0)
-        },
-        norbanner_config::Widget {
-            hair: "fin".into(),
-            tilt: 26.0,
-            background: "glass".into(),
-            ..her("shirt", 0.74, 0.3, 260.0)
-        },
-        norbanner_config::Widget {
-            parts: vec!["none".into()],
-            ..her("shirt", 0.02, 0.05, 140.0)
-        },
-    ];
-    state.pet.her().pass(0.2);
-    picture(
-        "mascot-desk",
-        (1366, 768),
-        &config,
-        &state,
-        &|ui, bounds| {
-            widgets::wallpaper(ui, bounds);
-            for w in &config.desktop.widgets {
-                let all = std::slice::from_ref(w);
-                // Drawn over what is there, as in parts.
-                let placed = [(0, widgets::rect_of(w, bounds, bounds))];
-                let which = widgets::moving(all, &placed, &[], bounds, false);
-                assert_eq!(which.len(), 1);
-                let view = widgets::DeskView::default();
-                widgets::draw_moving(ui, bounds, all, &which, palettes, view);
-            }
-        },
-    )
-}
-
-/// What the mascot costs, as she is drawn on the desktop.
-#[test]
-#[ignore = "measures; needs a GPU"]
-fn mascot_cost() -> Result<()> {
-    use crate::modules::mascot;
-    use norbanner_mascot::poses::Pose;
     let Stage {
-        palette, mut state, ..
+        mut config,
+        palette,
+        launcher,
+        mut state,
     } = stage()?;
-    let gpu = Gpu::new()?;
-    let mut config = Config::default();
-    config.desktop.wallpaper = true;
-    let palettes = (palette, palette, true);
-    let (w, h) = SIZE;
+    config.appearance.anim_scale = 0.0;
+    config.appearance.neon_frame = true;
     let rect = RECT {
         left: -20_000,
         top: 0,
-        right: -20_000 + w,
-        bottom: h,
+        right: -20_000 + 1920,
+        bottom: 1080,
     };
-    let tokens = Tokens::for_scale(&config, 1.0);
-    let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
     let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
-    let mut draw_with = |config: &Config, state: &SystemState, all: &[norbanner_config::Widget]| {
-        let placed: Vec<_> = (all.iter().enumerate())
-            .map(|(i, w)| (i, widgets::rect_of(w, bounds, bounds)))
-            .collect();
-        let which = widgets::moving(all, &placed, &[], bounds, false);
-        let parts = match which.first() {
-            Some((_, _, reach)) => vec![widgets::pixels(*reach, 1.0)],
-            None => vec![widgets::pixels(Rect::new(80.0, 80.0, 320.0, 320.0), 1.0)],
-        };
-        let mut hits = Vec::new();
-        let _ = gpu.frame_parts(&mut screen.surface, 96.0, &parts, |p| {
-            let mut ui = Ui {
-                p,
-                pal: &palette,
-                t: &tokens,
-                config,
-                state,
-                hits: &mut hits,
-                pointer: None,
-                pressed: false,
-                now: Instant::now(),
-                layer: palette.surface_container,
-            };
-            let view = widgets::DeskView::default();
-            widgets::draw_moving(&mut ui, bounds, all, &which, palettes, view);
-        });
-    };
-    cost(&gpu, "an empty frame", |_| draw_with(&config, &state, &[]));
-    let before = memory();
-    for (pose, size) in [
-        (Pose::Normal, 320.0),
-        (Pose::Dancing, 320.0),
-        (Pose::Walking, 320.0),
-        (Pose::Eating, 320.0),
-        (Pose::Sleeping, 320.0),
-        (Pose::Dancing, 640.0),
-    ] {
-        let all = [norbanner_config::Widget {
-            kind: mascot::KIND.into(),
-            style: "shirt".into(),
-            background: "none".into(),
-            x: 0.05,
-            y: 0.05,
-            width: size,
-            height: size,
-            ..Default::default()
-        }];
-        state.pet.her().keep(Some(pose));
-        cost(&gpu, &format!("{pose:?} {size}"), |_| {
-            state.pet.her().pass(1.0 / 30.0);
-            draw_with(&config, &state, &all);
-        });
-    }
-    // Over the musical wallpaper, with a song and with it paused.
-    let all = [norbanner_config::Widget {
-        kind: mascot::KIND.into(),
-        style: "shirt".into(),
-        background: "none".into(),
-        x: 0.6,
-        y: 0.1,
-        width: 320.0,
-        height: 320.0,
-        ..Default::default()
-    }];
-    let mut musical = config.clone();
-    musical.desktop.music_wallpaper = true;
-    println!(
-        "the musical one shows: {}",
-        crate::ui::music_wall(&musical, &state)
-    );
-    cost(&gpu, "over the musical one", |_| {
-        state.pet.her().pass(1.0 / 30.0);
-        draw_with(&musical, &state, &all);
-    });
-    cost(&gpu, "over the wallpaper", |_| {
-        state.pet.her().pass(1.0 / 30.0);
-        draw_with(&config, &state, &all);
-    });
-    let after = memory();
-    println!("memory before {before:?}, after {after:?}");
-    println!("her pictures: {:.1} MB", gpu.puppet_bytes() as f64 / 1e6);
-    Ok(())
-}
-
-/// Drawn again and again in her place, the mascot leaves no edge around it,
-/// at any scale Windows offers.
-#[test]
-#[ignore = "needs a GPU"]
-fn the_mascot_leaves_no_line_around_her() -> Result<()> {
-    use crate::modules::mascot;
-    let Stage { palette, state, .. } = stage()?;
-    let gpu = Gpu::new()?;
-    let mut config = Config::default();
-    config.desktop.wallpaper = true;
-    let palettes = (palette, palette, true);
-    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
-        let (w, h) = (1920, 1080);
-        let rect = RECT {
-            left: -20_000,
-            top: 0,
-            right: -20_000 + w,
-            bottom: h,
-        };
-        let bounds = Rect::new(0.0, 0.0, w as f32 / scale, h as f32 / scale);
-        let tokens = Tokens::for_scale(&config, scale);
-        let all = [norbanner_config::Widget {
-            kind: mascot::KIND.into(),
-            style: "shirt".into(),
-            background: "none".into(),
-            x: 0.331,
-            y: 0.217,
-            width: 301.0,
-            height: 303.0,
-            ..Default::default()
-        }];
-        let placed = [(0, widgets::rect_of(&all[0], bounds, bounds))];
-        let which = widgets::moving(&all, &placed, &[], bounds, false);
-        assert_eq!(which.len(), 1);
-        let part = [widgets::pixels(which[0].2, scale)];
-        let mut screen = Screen::new(&gpu, 1, rect, scale)?;
-        let mut pictures = Vec::new();
-        // (The first ones, while her pieces are painted, do not count.)
-        for turns in [0, 0, 12] {
-            for turn in 0..turns + 2 {
-                let mut hits = Vec::new();
-                let paint = |p: &mut crate::render::paint::Painter| {
-                    let mut ui = Ui {
-                        p,
-                        pal: &palette,
-                        t: &tokens,
-                        config: &config,
-                        state: &state,
-                        hits: &mut hits,
-                        pointer: None,
-                        pressed: false,
-                        now: Instant::now(),
-                        layer: palette.surface_container,
-                    };
-                    let view = widgets::DeskView::default();
-                    if turn < 2 {
-                        widgets::wallpaper(&mut ui, bounds);
-                        mascot::draw(&mut ui, &all[0], placed[0].1);
-                    } else {
-                        widgets::draw_moving(&mut ui, bounds, &all, &which, palettes, view);
-                    }
-                };
-                if turn < 2 {
-                    gpu.frame_clear(&mut screen.surface, 96.0 * scale, paint)?;
-                } else {
-                    gpu.frame_parts(&mut screen.surface, 96.0 * scale, &part, paint)?;
-                }
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let session = SessionState::default();
+    state.logo = Some((1, Arc::new(moving_logo(Instant::now()))));
+    for (name, painted) in [("painted anew", true), ("kept", false)] {
+        screen.dirty = true;
+        let (mut used, frames) = (0.0, 60);
+        for i in 0..frames + 4 {
+            state.spectrum.level = 0.3 + 0.02 * (i % 20) as f32;
+            screen.dirty |= painted;
+            let before = mega_cycles();
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            )?;
+            if i >= 4 {
+                used += mega_cycles() - before;
             }
-            pictures.push(screen.surface.pixels(&gpu)?);
+            std::thread::sleep(Duration::from_millis(50));
         }
-        let (most, count) = apart(&pictures[1..]);
-        assert!(most <= 2, "{scale}: {most} apart in {count} pixels");
+        println!("bar {name:<13} {:.2} Mcycles", used / f64::from(frames));
     }
     Ok(())
 }
