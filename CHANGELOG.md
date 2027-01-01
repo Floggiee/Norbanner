@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.47]
+
+### English
+
+- **Frames for your picture**: Norbanner's bar now works with the new *Norbanner Frames* plugin. It has 13 living frames (a dragon that bites, a cat on the rim, a storm, the Reaper…), 44 moving rings, and Steam's avatar frames, with your picture square to fit them. Install it in *Settings → Plugins*.
+- While a frame is on, the bar takes off its own ring, and puts it back when the frame goes.
+
+### Español
+
+- **Marcos para tu foto**: la barra de Norbanner ya funciona con el nuevo plugin *Norbanner Frames*. Trae 13 marcos vivos (un dragón que muerde, un gato en el borde, una tormenta, la Parca…), 44 aros animados y los marcos de avatar de Steam, con tu foto cuadrada para que encajen. Instálalo en *Configuración → Plugins*.
+- Mientras hay un marco puesto, la barra quita su propio aro, y lo devuelve cuando el marco se va.
+
 ## [0.2.46]
 
 ### English

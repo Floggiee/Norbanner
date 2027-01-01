@@ -117,8 +117,9 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
 - **Una mascota, si la quieres.** Una pequeña chica tiburón que camina por tu
   pantalla y tus ventanas. Es un [plugin](plugins/README.es.md): instálala en
   Configuración → *Plugins*.
-- **Marcos para tu foto.** 44 marcos redondos animados para tu foto en la
-  barra, desde oro hasta otros inspirados en cine, juegos y anime. Otro
+- **Marcos para tu foto.** Un dragón que muerde, un gato en el borde, una
+  tormenta, la Parca… 13 marcos vivos y 44 aros animados para tu foto en la
+  barra, y los marcos de avatar de Steam. Otro
   [plugin](plugins/frames/README.es.md).
 - **Un editor.** Pulsa *Editar escritorio* y cada widget tiene un inspector:
   estilo, color (los del tema o los tuyos), fondo (vidrio, vidrio líquido,
