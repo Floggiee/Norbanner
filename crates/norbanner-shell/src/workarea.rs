@@ -152,6 +152,20 @@ fn refit_maximized(area: RECT) {
         let _ = EnumWindows(Some(each), LPARAM(std::ptr::from_mut(&mut search) as isize));
     }
     for hwnd in search.windows {
+        #[cfg(feature = "game-safe")]
+        {
+            let mut pid = 0u32;
+            // SAFETY: Read-only query on a window handle from the enumeration.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    hwnd,
+                    Some(&raw mut pid),
+                );
+            }
+            if crate::tracker::is_protected_pid(pid) {
+                continue;
+            }
+        }
         let mut window = RECT::default();
         let mut visible = RECT::default();
         // SAFETY: Queries into correctly sized RECTs; the move is

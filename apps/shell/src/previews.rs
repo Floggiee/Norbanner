@@ -6,14 +6,339 @@
 //! delays only its own picture, never the shell.
 //!
 //! Under `--features game-safe`, `PrintWindow` is compiled out completely so
-//! no live pixel capture API exists in the binary.
+//! no live pixel capture API exists in the binary; instead, [`DwmPreviewHost`]
+//! uses Windows' standard DWM Thumbnail API (`DwmRegisterThumbnail`) so the
+//! desktop compositor renders live previews directly without CPU pixel readback.
 
+#[cfg(not(feature = "game-safe"))]
 use norbanner_shell::icons::IconImage;
 
-/// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.
+/// Centers a `src_w × src_h` source aspect ratio inside `dst`.
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe DWM thumbnails and unit tests")
+)]
+fn aspect_fit_rect(
+    src_w: i32,
+    src_h: i32,
+    dst: windows::Win32::Foundation::RECT,
+) -> windows::Win32::Foundation::RECT {
+    let dw = (dst.right - dst.left).max(1);
+    let dh = (dst.bottom - dst.top).max(1);
+    if src_w <= 0 || src_h <= 0 {
+        return dst;
+    }
+    let fit = (dw as f32 / src_w as f32).min(dh as f32 / src_h as f32);
+    let w = ((src_w as f32 * fit).round() as i32).clamp(1, dw);
+    let h = ((src_h as f32 * fit).round() as i32).clamp(1, dh);
+    let left = dst.left + (dw - w) / 2;
+    let top = dst.top + (dh - h) / 2;
+    windows::Win32::Foundation::RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+/// Click-through, no-activate host window that lets DWM composite live window
+/// thumbnails directly over the hover preview card without `PrintWindow` or
+/// `BitBlt` pixel capture.
 #[cfg(feature = "game-safe")]
-pub fn capture(_hwnd: isize) -> Option<IconImage> {
-    None
+#[derive(Default)]
+pub struct DwmPreviewHost {
+    hwnd: Option<windows::Win32::Foundation::HWND>,
+    thumbs: std::collections::HashMap<isize, isize>,
+    visible: bool,
+}
+
+#[cfg(feature = "game-safe")]
+impl DwmPreviewHost {
+    fn ensure_window(&mut self) -> Option<windows::Win32::Foundation::HWND> {
+        use std::sync::Once;
+        use windows::{
+            Win32::{
+                Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM},
+                Graphics::Gdi::CreateSolidBrush,
+                System::LibraryLoader::GetModuleHandleW,
+                UI::WindowsAndMessaging::{
+                    CreateWindowExW, DefWindowProcW, HTTRANSPARENT, LWA_COLORKEY, MA_NOACTIVATE,
+                    RegisterClassW, SetLayeredWindowAttributes, WM_MOUSEACTIVATE, WM_NCHITTEST,
+                    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                    WS_EX_TRANSPARENT, WS_POPUP,
+                },
+            },
+            core::w,
+        };
+
+        if let Some(hwnd) = self.hwnd {
+            return Some(hwnd);
+        }
+
+        unsafe extern "system" fn wndproc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            match msg {
+                WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+                WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+                // SAFETY: Default window procedure for our own host window.
+                _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            }
+        }
+
+        static REGISTER: Once = Once::new();
+        let class = w!("NorbannerDwmPreview");
+        // SAFETY: Registers a window class and creates our own click-through
+        // color-keyed popup window (never activated, no redirection suppression).
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None).ok()?;
+            REGISTER.call_once(|| {
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(wndproc),
+                    hInstance: instance.into(),
+                    hbrBackground: CreateSolidBrush(COLORREF(0)),
+                    lpszClassName: class,
+                    ..Default::default()
+                };
+                let _ = RegisterClassW(&wc);
+            });
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_LAYERED,
+                class,
+                w!("NorbannerPreview"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .ok()?;
+            // Color-key black pixels transparent so only DWM thumbnails show.
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY);
+            hwnd
+        };
+        self.hwnd = Some(hwnd);
+        Some(hwnd)
+    }
+
+    /// Synchronizes DWM thumbnails with the currently rendered hover preview
+    /// slots on a non-fullscreen screen. Protected/fullscreen PIDs and
+    /// minimized windows are skipped.
+    pub fn sync(
+        &mut self,
+        screen_rect: windows::Win32::Foundation::RECT,
+        scale: f32,
+        alpha: f32,
+        slots: &[(isize, norbanner_core::geom::Rect)],
+    ) {
+        use windows::{
+            Win32::{
+                Foundation::{HWND, RECT},
+                Graphics::Dwm::{
+                    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
+                    DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
+                    DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+                },
+                UI::WindowsAndMessaging::{
+                    GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow, SWP_NOACTIVATE,
+                    SWP_SHOWWINDOW, SetWindowPos,
+                },
+            },
+            core::BOOL,
+        };
+
+        if slots.is_empty() || alpha <= 0.02 {
+            self.hide();
+            return;
+        }
+
+        let mut valid: Vec<(isize, RECT)> = Vec::with_capacity(slots.len());
+        for &(src_raw, rect) in slots {
+            let src = HWND(src_raw as *mut _);
+            // SAFETY: Read-only window state and PID queries.
+            let skip = unsafe {
+                if !IsWindow(Some(src)).as_bool() || IsIconic(src).as_bool() {
+                    true
+                } else {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(src, Some(&raw mut pid));
+                    norbanner_shell::tracker::is_protected_pid(pid)
+                }
+            };
+            if skip {
+                continue;
+            }
+            let left = screen_rect.left + (rect.x * scale).round() as i32;
+            let top = screen_rect.top + (rect.y * scale).round() as i32;
+            let right = screen_rect.left + (rect.right() * scale).round() as i32;
+            let bottom = screen_rect.top + (rect.bottom() * scale).round() as i32;
+            if right > left && bottom > top {
+                valid.push((
+                    src_raw,
+                    RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                ));
+            }
+        }
+
+        if valid.is_empty() {
+            self.hide();
+            return;
+        }
+
+        let Some(host) = self.ensure_window() else {
+            return;
+        };
+
+        let mut bounds = valid[0].1;
+        for &(_, r) in &valid[1..] {
+            bounds.left = bounds.left.min(r.left);
+            bounds.top = bounds.top.min(r.top);
+            bounds.right = bounds.right.max(r.right);
+            bounds.bottom = bounds.bottom.max(r.bottom);
+        }
+
+        // SAFETY: Repositions our own click-through host window without focus.
+        unsafe {
+            let _ = SetWindowPos(
+                host,
+                Some(HWND_TOPMOST),
+                bounds.left,
+                bounds.top,
+                (bounds.right - bounds.left).max(1),
+                (bounds.bottom - bounds.top).max(1),
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        self.visible = true;
+
+        self.thumbs.retain(|&src, &mut thumb| {
+            let keep = valid.iter().any(|&(s, _)| s == src);
+            if !keep {
+                // SAFETY: Unregisters a DWM thumbnail handle owned by us.
+                unsafe {
+                    let _ = DwmUnregisterThumbnail(thumb);
+                }
+            }
+            keep
+        });
+
+        let opacity = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        for &(src_raw, phys) in &valid {
+            let thumb = match self.thumbs.get(&src_raw).copied() {
+                Some(existing) => existing,
+                None => {
+                    // SAFETY: Registers a compositor-only DWM thumbnail onto our host.
+                    match unsafe { DwmRegisterThumbnail(host, HWND(src_raw as *mut _)) } {
+                        Ok(handle) => {
+                            self.thumbs.insert(src_raw, handle);
+                            handle
+                        }
+                        Err(_) => continue,
+                    }
+                }
+            };
+            let local = RECT {
+                left: phys.left - bounds.left,
+                top: phys.top - bounds.top,
+                right: phys.right - bounds.left,
+                bottom: phys.bottom - bounds.top,
+            };
+            // SAFETY: Queries source size and updates destination rect/opacity.
+            unsafe {
+                let fitted = DwmQueryThumbnailSourceSize(thumb)
+                    .map_or(local, |size| aspect_fit_rect(size.cx, size.cy, local));
+                let props = DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE,
+                    rcDestination: fitted,
+                    opacity,
+                    fVisible: BOOL(1),
+                    ..Default::default()
+                };
+                let _ = DwmUpdateThumbnailProperties(thumb, &raw const props);
+            }
+        }
+    }
+
+    pub fn hide(&mut self) {
+        use windows::Win32::{
+            Graphics::Dwm::DwmUnregisterThumbnail,
+            UI::WindowsAndMessaging::{SW_HIDE, ShowWindow},
+        };
+        if !self.thumbs.is_empty() {
+            for (_, thumb) in self.thumbs.drain() {
+                // SAFETY: Unregisters DWM thumbnail owned by us.
+                unsafe {
+                    let _ = DwmUnregisterThumbnail(thumb);
+                }
+            }
+        }
+        if self.visible {
+            if let Some(host) = self.hwnd {
+                // SAFETY: Hides our own host window.
+                unsafe {
+                    let _ = ShowWindow(host, SW_HIDE);
+                }
+            }
+            self.visible = false;
+        }
+    }
+}
+
+#[cfg(feature = "game-safe")]
+impl Drop for DwmPreviewHost {
+    fn drop(&mut self) {
+        self.hide();
+        if let Some(host) = self.hwnd.take() {
+            // SAFETY: Destroys our own host window on shutdown.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(host);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aspect_fit_rect;
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn aspect_fit_centers_wide_and_tall_sources() {
+        let dst = RECT {
+            left: 10,
+            top: 20,
+            right: 170,
+            bottom: 110,
+        };
+        // 16:9 inside 160x90 fills cleanly.
+        assert_eq!(aspect_fit_rect(1920, 1080, dst), dst);
+        // Square 100x100 inside 160x90 fits height (90x90) centered horizontally.
+        assert_eq!(
+            aspect_fit_rect(100, 100, dst),
+            RECT {
+                left: 45,
+                top: 20,
+                right: 135,
+                bottom: 110,
+            }
+        );
+    }
 }
 
 /// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.

@@ -98,6 +98,8 @@ pub struct DesktopLayer {
     activatable: bool,
     /// Raised over the applications while the desktop is being edited.
     raised: bool,
+    /// Temporarily hidden while a fullscreen app covers this monitor.
+    fullscreen_hidden: bool,
     /// When the run of recent moves back to the bottom began, and how many
     /// there were: another program fighting for the same place (a
     /// wallpaper program) would otherwise loop forever.
@@ -165,6 +167,7 @@ impl DesktopLayer {
             transparent: true,
             activatable: false,
             raised: false,
+            fullscreen_hidden: false,
             low_moves: Cell::new((None, 0)),
             low_paused: Cell::new(None),
         };
@@ -175,6 +178,23 @@ impl DesktopLayer {
 
     pub fn id(&self) -> isize {
         self.hwnd.0 as isize
+    }
+
+    /// Hides the desktop widget layer while a fullscreen app covers this
+    /// monitor so widgets never float above newly launched games.
+    pub fn set_fullscreen_hidden(&mut self, hide: bool) -> bool {
+        if self.fullscreen_hidden == hide {
+            return false;
+        }
+        self.fullscreen_hidden = hide;
+        // SAFETY: Toggles visibility on our own window without taking focus.
+        unsafe {
+            let _ = ShowWindow(
+                self.hwnd,
+                if hide { SW_HIDE } else { SW_SHOWNOACTIVATE },
+            );
+        }
+        !hide
     }
 
     pub fn relocate(&mut self, gpu: &Gpu, rect: RECT, scale: f32) -> Result<()> {
@@ -578,7 +598,7 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 /// Whether process `pid` is a wallpaper program (Wallpaper Engine, Lively).
 fn is_wallpaper_program(pid: u32) -> bool {
     #[cfg(feature = "game-safe")]
-    if norbanner_shell::tracker::is_fullscreen_pid(pid) {
+    if norbanner_shell::tracker::is_protected_pid(pid) {
         return false;
     }
     use windows::{

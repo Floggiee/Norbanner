@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Select } from "./controls";
 import { listMonitors, type Config, type MonitorInfo, type Patch } from "./config";
 import type { Texts } from "./i18n";
 import { screenOrder } from "./monitors";
@@ -101,5 +102,72 @@ export function BarMonitorList({ t, config, change }: Props) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Per-monitor fallback target when fullscreen is active on that monitor
+ * in game-safe builds (`bar.monitors.fullscreenFallbacks`).
+ */
+export function FullscreenFallbackList({ t, config, change }: Props) {
+  const [monitors, setMonitors] = useState<MonitorInfo[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      listMonitors()
+        .then((list) => {
+          if (!alive) return;
+          setMonitors(Array.isArray(list) ? list : []);
+          setFailed(false);
+        })
+        .catch(() => {
+          if (!alive) return;
+          setMonitors([]);
+          setFailed(true);
+        });
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", load);
+    };
+  }, []);
+
+  if (failed) return <p className="row-hint">{t.barMonitorsFailed}</p>;
+  if (monitors === null) return <p className="row-hint">{t.barMonitorsLoading}</p>;
+  if (monitors.length < 2) return <p className="row-hint">{t.fullscreenFallbackSingle}</p>;
+
+  const ordered = screenOrder(monitors, (m) => ({ position: m, size: m }));
+  const fallbacks = config.bar.monitors?.fullscreenFallbacks ?? {};
+  const setFallback = (sourceId: string, targetId: string) => {
+    change({ bar: { monitors: { fullscreenFallbacks: { [sourceId]: targetId } } } });
+  };
+
+  return (
+    <ul className="monitor-list">
+      {ordered.map((monitor, index) => {
+        const label = `${t.screenNumber.replace("{number}", String(index + 1))}${monitor.primary ? ` (${t.barMonitorsPrimaryTag})` : ""}`;
+        const options = [
+          { value: "", label: t.fullscreenFallbackAuto },
+          ...ordered
+            .map((other, otherIndex) => ({ other, otherIndex }))
+            .filter(({ other }) => other.id !== monitor.id)
+            .map(({ other, otherIndex }) => ({
+              value: other.id,
+              label: `${t.screenNumber.replace("{number}", String(otherIndex + 1))}${other.primary ? ` (${t.barMonitorsPrimaryTag})` : ""}`,
+            })),
+        ];
+        return (
+          <li key={monitor.id} className="monitor-item">
+            <span className="monitor-name">{label}</span>
+            <Select label={label} value={fallbacks[monitor.id] ?? ""} options={options}
+              onChange={(targetId) => setFallback(monitor.id, targetId)} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }

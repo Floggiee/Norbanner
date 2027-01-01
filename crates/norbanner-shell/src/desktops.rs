@@ -23,10 +23,7 @@ use windows::{
             RemoteDesktop::ProcessIdToSessionId,
         },
         UI::{
-            Input::KeyboardAndMouse::{
-                GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_RIGHT,
-                VK_RWIN,
-            },
+            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_RIGHT},
             Shell::{IVirtualDesktopManager, VirtualDesktopManager},
         },
     },
@@ -398,7 +395,14 @@ fn hop_from(current: usize, count: usize, going: Option<usize>, to: usize) -> Ho
 
 /// Presses Ctrl+Win+`key`. A Windows key already held is left as it is:
 /// released here, the next number would be typed in the app in front.
+#[cfg(feature = "game-safe")]
+fn with_win(_key: VIRTUAL_KEY) {}
+
+/// Presses Ctrl+Win+`key`. A Windows key already held is left as it is:
+/// released here, the next number would be typed in the app in front.
+#[cfg(not(feature = "game-safe"))]
 fn with_win(key: VIRTUAL_KEY) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_RWIN};
     // SAFETY: Reads key states.
     let held = [VK_LWIN, VK_RWIN]
         .into_iter()

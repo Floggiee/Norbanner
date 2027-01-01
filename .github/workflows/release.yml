@@ -210,6 +210,160 @@ jobs:
           if ($LASTEXITCODE) { throw 'tauri signer sign failed' }
           Pop-Location
 
+      - name: Stage standard release files
+        if: env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/standard | Out-Null
+          Copy-Item target/release/norbanner-settings.exe dist/standard/ -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe dist/standard/norbanner.exe -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-splash.exe dist/standard/ -Force
+          Copy-Item "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-setup.exe" dist/standard/ -Force
+          if (Test-Path "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-setup.exe.sig") {
+            Copy-Item "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-setup.exe.sig" dist/standard/ -Force
+          }
+
+      - name: Build game-safe installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: ./scripts/build-installer.ps1 -GameSafe
+
+      - name: Upload unsigned game-safe test installer
+        if: env.SIGNING_MODE == 'UnsignedTest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: norbanner-game-safe-unsigned-test-${{ env.VERSION }}
+          path: target/release/bundle/nsis/Norbanner_${{ env.VERSION }}_x64-game-safe-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Collect the game-safe programs to sign
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force sign/game-safe-binaries | Out-Null
+          Copy-Item target/release/norbanner-settings.exe sign/game-safe-binaries/ -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe sign/game-safe-binaries/norbanner.exe -Force
+
+      - name: Upload the game-safe programs to sign
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        id: unsigned-binaries-game-safe
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-binaries-game-safe
+          path: sign/game-safe-binaries
+
+      - name: Sign the game-safe programs
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.unsigned-binaries-game-safe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: sign/game-safe-binaries-signed
+
+      - name: Verify both signed game-safe programs
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          PRODUCTION_THUMBPRINT: ${{ vars.SIGNPATH_PRODUCTION_CERTIFICATE_THUMBPRINT }}
+        run: |
+          ./scripts/Assert-Authenticode.ps1 -Mode $env:SIGNING_MODE `
+            -ProductionThumbprint $env:PRODUCTION_THUMBPRINT -ReportDirectory sign/verification-game-safe-binaries `
+            -Path sign/game-safe-binaries-signed/norbanner.exe,sign/game-safe-binaries-signed/norbanner-settings.exe
+
+      - name: Rebuild the game-safe installer around the signed programs
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PRODUCTION_THUMBPRINT: ${{ vars.SIGNPATH_PRODUCTION_CERTIFICATE_THUMBPRINT }}
+        run: |
+          Copy-Item sign/game-safe-binaries-signed/norbanner-settings.exe target/release/ -Force
+          Copy-Item sign/game-safe-binaries-signed/norbanner.exe apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe -Force
+          '{ "bundle": { "createUpdaterArtifacts": false } }' | Set-Content -Encoding ascii no-updater.json
+          Push-Location apps/settings
+          pnpm tauri bundle --bundles nsis --config src-tauri/tauri.bundle.conf.json --config ../../no-updater.json
+          if ($LASTEXITCODE) { throw 'tauri bundle failed' }
+          Pop-Location
+          ./scripts/Assert-Authenticode.ps1 -Mode $env:SIGNING_MODE `
+            -ProductionThumbprint $env:PRODUCTION_THUMBPRINT -ReportDirectory sign/verification-game-safe-bundled `
+            -Path target/release/norbanner-settings.exe,apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe
+          New-Item -ItemType Directory -Force sign/game-safe-installer | Out-Null
+          Copy-Item "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-setup.exe" sign/game-safe-installer/Norbanner-Setup.exe -Force
+
+      - name: Upload the game-safe installer to sign
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        id: unsigned-installer-game-safe
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer-game-safe
+          path: sign/game-safe-installer
+
+      - name: Sign the game-safe installer
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer-game-safe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: sign/game-safe-installer-signed
+
+      - name: Verify and use the signed game-safe installer
+        if: env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          PRODUCTION_THUMBPRINT: ${{ vars.SIGNPATH_PRODUCTION_CERTIFICATE_THUMBPRINT }}
+        run: |
+          New-Item -ItemType Directory -Force dist/game-safe | Out-Null
+          $setup = (Resolve-Path "dist/game-safe").Path + "/Norbanner_${env:VERSION}_x64-game-safe-setup.exe"
+          Copy-Item sign/game-safe-installer-signed/Norbanner-Setup.exe $setup -Force
+          Copy-Item sign/game-safe-binaries-signed/norbanner-settings.exe dist/game-safe/ -Force
+          Copy-Item sign/game-safe-binaries-signed/norbanner.exe dist/game-safe/ -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-splash.exe dist/game-safe/ -Force
+          ./scripts/Assert-Authenticode.ps1 -Mode $env:SIGNING_MODE `
+            -ProductionThumbprint $env:PRODUCTION_THUMBPRINT -ReportDirectory sign/verification-game-safe-installer -Path $setup
+
+      - name: Stage unsigned game-safe release files
+        if: env.SIGNING_MODE == 'Unsigned'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/game-safe | Out-Null
+          Copy-Item target/release/norbanner-settings.exe dist/game-safe/ -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe dist/game-safe/norbanner.exe -Force
+          Copy-Item apps/settings/src-tauri/binaries/norbanner-splash.exe dist/game-safe/ -Force
+          Copy-Item "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-game-safe-setup.exe" dist/game-safe/ -Force
+          if (Test-Path "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-game-safe-setup.exe.sig") {
+            Copy-Item "target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-game-safe-setup.exe.sig" dist/game-safe/ -Force
+          }
+
+      - name: Sign the final production game-safe installer for the updater
+        if: env.SIGNING_MODE == 'Production'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $setup = (Resolve-Path "dist/game-safe").Path + "/Norbanner_${env:VERSION}_x64-game-safe-setup.exe"
+          Push-Location apps/settings
+          pnpm tauri signer sign --app-version $env:VERSION $setup
+          if ($LASTEXITCODE) { throw 'tauri signer sign failed' }
+          Pop-Location
+
       - name: Keep signing artifacts and diagnostics
         if: always() && (env.SIGNING_MODE == 'Test' || env.SIGNING_MODE == 'Production')
         uses: actions/upload-artifact@v7
@@ -219,6 +373,8 @@ jobs:
             sign/binaries-signed/
             sign/installer-signed/
             sign/verification-*/
+            sign/game-safe-binaries-signed/
+            sign/game-safe-installer-signed/
           retention-days: 14
           if-no-files-found: warn
 
@@ -261,7 +417,7 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path `
-            target/release/norbanner-settings.exe,apps/settings/src-tauri/binaries/norbanner-x86_64-pc-windows-msvc.exe,apps/settings/src-tauri/binaries/norbanner-splash.exe,"target/release/bundle/nsis/Norbanner_${env:VERSION}_x64-setup.exe"
+            dist/standard/norbanner-settings.exe,dist/standard/norbanner.exe,dist/standard/norbanner-splash.exe,"dist/standard/Norbanner_${env:VERSION}_x64-setup.exe",dist/game-safe/norbanner-settings.exe,dist/game-safe/norbanner.exe,"dist/game-safe/Norbanner_${env:VERSION}_x64-game-safe-setup.exe"
 
       - name: Keep antivirus verification evidence
         if: always() && (env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned')
@@ -278,18 +434,21 @@ jobs:
         if: env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned'
         shell: pwsh
         run: |
-          $nsis = 'target/release/bundle/nsis'
+          $stdDir = 'dist/standard'
+          $gsDir = 'dist/game-safe'
           $setup = "Norbanner_${env:VERSION}_x64-setup.exe"
+          $gsSetup = "Norbanner_${env:VERSION}_x64-game-safe-setup.exe"
           New-Item -ItemType Directory -Force upload | Out-Null
-          Copy-Item "$nsis/$setup" upload/
-          Copy-Item "$nsis/$setup" upload/Norbanner-Setup.exe
+          Copy-Item "$stdDir/$setup" upload/
+          Copy-Item "$stdDir/$setup" upload/Norbanner-Setup.exe
+          Copy-Item "$gsDir/$gsSetup" upload/
+          Copy-Item "$gsDir/$gsSetup" upload/Norbanner-GameSafe-Setup.exe
 
           # The updater's signature (.sig) comes from the Tauri key, not from
           # Windows code signing, so unsigned releases have it too: publish
           # latest.json whenever it was made, or installed copies never see
           # the new version.
-          if (Test-Path "$nsis/$setup.sig") {
-            $signature = Get-Content "$nsis/$setup.sig" -Raw
+          if ((Test-Path "$stdDir/$setup.sig") -and (Test-Path "$gsDir/$gsSetup.sig")) {
             $repo = "https://github.com/$env:GITHUB_REPOSITORY"
             # Installed copies look for updates where tauri.conf.json says and
             # trust only its public key: both must be this repository's, or
@@ -301,25 +460,33 @@ jobs:
             }
             $keyId = { param($b64, $line) ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) -split "`n")[$line] }
             $publicKey = [Convert]::FromBase64String((& $keyId $updater.pubkey 1).Trim())[2..9]
-            $signedBy = [Convert]::FromBase64String((& $keyId $signature.Trim() 1).Trim())[2..9]
-            if (Compare-Object $publicKey $signedBy) {
-              throw 'The updater public key in tauri.conf.json is not the key this release is signed with.'
-            }
-            $manifest = [ordered]@{
-              version   = $env:VERSION
-              notes     = "$repo/releases/tag/$env:GITHUB_REF_NAME"
-              pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-              platforms = [ordered]@{
-                'windows-x86_64' = [ordered]@{
-                  signature = $signature.Trim()
-                  url       = "$repo/releases/download/$env:GITHUB_REF_NAME/$setup"
+
+            foreach ($item in @(
+              @{ Dir = $stdDir; File = $setup; Manifest = 'latest.json' },
+              @{ Dir = $gsDir; File = $gsSetup; Manifest = 'latest-game-safe.json' }
+            )) {
+              $sigPath = "$($item.Dir)/$($item.File).sig"
+              $signature = Get-Content $sigPath -Raw
+              $signedBy = [Convert]::FromBase64String((& $keyId $signature.Trim() 1).Trim())[2..9]
+              if (Compare-Object $publicKey $signedBy) {
+                throw "The updater public key in tauri.conf.json is not the key $($item.File) is signed with."
+              }
+              $manifest = [ordered]@{
+                version   = $env:VERSION
+                notes     = "$repo/releases/tag/$env:GITHUB_REF_NAME"
+                pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+                platforms = [ordered]@{
+                  'windows-x86_64' = [ordered]@{
+                    signature = $signature.Trim()
+                    url       = "$repo/releases/download/$env:GITHUB_REF_NAME/$($item.File)"
+                  }
                 }
               }
+              $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM "upload/$($item.Manifest)"
+              Copy-Item $sigPath upload/
             }
-            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM upload/latest.json
-            Copy-Item "$nsis/$setup.sig" upload/
           } else {
-            throw 'No updater signature (.sig) was produced: set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets.'
+            throw 'No updater signature (.sig) was produced for standard and game-safe installers: set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets.'
           }
 
           # The release text is this version's section of CHANGELOG.md (English

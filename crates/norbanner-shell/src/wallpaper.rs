@@ -2,11 +2,12 @@
 //! Material You source) and changing it from the launcher's switcher.
 
 #[cfg(not(feature = "game-safe"))]
-use std::{collections::HashSet, sync::Mutex};
+use std::collections::HashSet;
 use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use windows::{
@@ -199,6 +200,18 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
     // A scene (`.pkg`) or a video has no image to decode: its project's
     // preview is what the folder shows in Wallpaper Engine's browser.
     let folder = file.parent()?;
+    if let Some(preview) = read_limited(&folder.join("project.json"))
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|project| {
+            project
+                .get("preview")
+                .and_then(serde_json::Value::as_str)
+                .map(|name| folder.join(name))
+        })
+        .filter(|path| matches!(media(path), Some(Media::Image | Media::Gif)) && path.is_file())
+    {
+        return Some(preview);
+    }
     ["preview.jpg", "preview.png", "preview.gif", "preview.webp"]
         .into_iter()
         .map(|name| folder.join(name))
@@ -209,11 +222,20 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
 /// every few seconds: only the programs started since the last look are
 /// asked their name, as asking all of them kept the processor busy.
 ///
-/// Under `--features game-safe`, matches `szExeFile` from a ToolHelp snapshot
-/// first and only calls `OpenProcess` on `wallpaper64.exe`/`wallpaper32.exe`
-/// so games and anti-cheat processes are never opened.
+/// Under `--features game-safe`, caches the resolved Wallpaper Engine binary
+/// path on disk so once discovered, `config.json` and project preview images
+/// can be read purely from disk while paused or when an anti-cheat is active
+/// without running ToolHelp or `OpenProcess`.
 #[cfg(feature = "game-safe")]
 fn engine_program() -> Option<PathBuf> {
+    static CACHED_ENGINE: Mutex<Option<PathBuf>> = Mutex::new(None);
+    if crate::tracker::is_game_paused() || crate::tracker::is_anti_cheat_active() {
+        return CACHED_ENGINE
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .filter(|path| path.is_file());
+    }
     use windows::Win32::{
         Foundation::CloseHandle,
         System::Diagnostics::ToolHelp::{
@@ -250,7 +272,11 @@ fn engine_program() -> Option<PathBuf> {
         let _ = CloseHandle(snapshot);
         matched
     }?;
-    process_path(pid).filter(|path| is_engine(path))
+    let found = process_path(pid).filter(|path| is_engine(path));
+    if let Ok(mut guard) = CACHED_ENGINE.lock() {
+        *guard = found.clone();
+    }
+    found
 }
 
 #[cfg(not(feature = "game-safe"))]
@@ -429,12 +455,18 @@ pub fn snapshot(rect: windows::Win32::Foundation::RECT) -> Option<IconImage> {
 /// The screen's picture of `rect` (screen pixels), scaled to `side`×`side`:
 /// colours that match what is shown when a wallpaper program draws its own
 /// wallpaper instead of setting Windows'.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn capture(_rect: windows::Win32::Foundation::RECT, _side: u32) -> Option<IconImage> {
+    None
+}
+
+/// The screen's picture of `rect` (screen pixels), scaled to `side`×`side`:
+/// colours that match what is shown when a wallpaper program draws its own
+/// wallpaper instead of setting Windows'.
+#[cfg(not(feature = "game-safe"))]
 #[must_use]
 pub fn capture(rect: windows::Win32::Foundation::RECT, side: u32) -> Option<IconImage> {
-    #[cfg(feature = "game-safe")]
-    if crate::tracker::has_fullscreen_pid() {
-        return None;
-    }
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
         DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ, ReleaseDC, SRCCOPY,
@@ -520,12 +552,17 @@ pub fn capture(rect: windows::Win32::Foundation::RECT, side: u32) -> Option<Icon
 
 /// The average colour (0-1) the screen shows at these places; `None` when
 /// all of them are off it.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn colour_at(_places: &[(i32, i32)]) -> Option<[f32; 3]> {
+    None
+}
+
+/// The average colour (0-1) the screen shows at these places; `None` when
+/// all of them are off it.
+#[cfg(not(feature = "game-safe"))]
 #[must_use]
 pub fn colour_at(places: &[(i32, i32)]) -> Option<[f32; 3]> {
-    #[cfg(feature = "game-safe")]
-    if crate::tracker::has_fullscreen_pid() {
-        return None;
-    }
     use windows::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
     let mut sum = [0.0f32; 3];
     let mut seen = 0.0f32;
@@ -726,6 +763,16 @@ mod tests {
             std::fs::write(&scene, b"pkg")?;
             std::fs::write(&preview, b"jpg")?;
             assert_eq!(engine_current(&config(&scene)), Some(preview.clone()));
+            // A custom preview declared in project.json is also picked up.
+            let custom_preview = dir.join("thumb.jpeg");
+            std::fs::write(&custom_preview, b"jpg")?;
+            std::fs::write(
+                dir.join("project.json"),
+                r#"{"preview":"thumb.jpeg"}"#,
+            )?;
+            assert_eq!(engine_current(&config(&scene)), Some(custom_preview.clone()));
+            std::fs::remove_file(&custom_preview)?;
+            std::fs::remove_file(dir.join("project.json"))?;
             // Nothing to decode: nothing.
             std::fs::remove_file(&preview)?;
             assert_eq!(engine_current(&config(&scene)), None);

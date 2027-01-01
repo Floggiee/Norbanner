@@ -260,6 +260,8 @@ pub fn draw(
     app: Option<&DesktopApp>,
     monitor: isize,
     scroll: &DestinationScroll,
+    clip: Rect,
+    thumb_slots: &mut Vec<(isize, Rect)>,
 ) {
     let Some(app) = app else { return };
     let t = *ui.t;
@@ -350,6 +352,13 @@ pub fn draw(
         // The window's picture, or the app's icon until there is one (and
         // for minimized windows, which cannot draw themselves).
         let thumb = Rect::new(row.x + t.padding.medium, row.y + (row.h - th) / 2.0, tw, th);
+        if thumb.x >= clip.x - 1.0
+            && thumb.y >= clip.y - 1.0
+            && thumb.right() <= clip.right() + 1.0
+            && thumb.bottom() <= clip.bottom() + 1.0
+        {
+            thumb_slots.push((hwnd, thumb));
+        }
         match ui.state.previews.get(&hwnd) {
             Some((key, image)) => {
                 let (iw, ih) = (image.width as f32, image.height as f32);

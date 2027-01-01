@@ -76,7 +76,7 @@ function ShortcutKey({ t, label, value, superEnabled, superChord, owner, onChang
         }
         commit(pressed.keys);
       }}>
-      {listening ? (superPrefix ? "Super + …" : t.shortcutPress) : value ? showShortcut(value) : t.hotkeyNone}
+      {listening ? (superPrefix ? "Super + …" : t.shortcutPress) : value ? (value === "custom_super" ? t.hotkeyCustomSuper : showShortcut(value)) : t.hotkeyNone}
     </button>
     <button type="button" className="shortcut-clear" aria-label={`${t.shortcutClear}: ${label}`} title={t.shortcutClear}
       disabled={!value} onClick={() => { onChange(""); stop(); }}>✕</button>
@@ -84,19 +84,19 @@ function ShortcutKey({ t, label, value, superEnabled, superChord, owner, onChang
 }
 
 /** A shortcut for each of the launcher's commands. */
-export function CommandShortcuts({ t, config, change }: { t: Texts; config: Config; change: (patch: Patch<Config>) => void }) {
+export function CommandShortcuts({ t, config, change, gameSafe = false }: { t: Texts; config: Config; change: (patch: Patch<Config>) => void; gameSafe?: boolean }) {
   const names = t.commandNames as Record<string, string>;
   const shortcuts = config.launcher.shortcuts ?? {};
-  const superEnabled = !!config.launcher.superKeyEnabled;
+  const superEnabled = !gameSafe && !!config.launcher.superKeyEnabled;
   const superChord = config.launcher.superKey ?? "alt+space";
   const owner = (id: string) => (keys: string) => {
     if (sameShortcut(keys, config.launcher.hotkey)) return t.launcher;
     if (sameShortcut(keys, config.session.hotkey)) return t.session;
-    if (superEnabled && sameShortcut(keys, superChord)) return t.superKey;
+    if (config.launcher.superKeyEnabled && sameShortcut(keys, superChord)) return t.superKey;
     const other = Object.keys(shortcuts).find((k) => k !== id && sameShortcut(keys, shortcuts[k]));
     return other && (names[other] ?? other);
   };
-  return <Card id="shortcut-commands" title={t.shortcutsCommands} hint={superEnabled ? t.shortcutsHintSuper : t.shortcutsHint}>
+  return <Card id="shortcut-commands" title={t.shortcutsCommands} hint={gameSafe ? t.shortcutsHintSafe : (superEnabled ? t.shortcutsHintSuper : t.shortcutsHint)}>
     {SHORTCUT_COMMANDS.map((id) => <Row key={id} label={names[id]} hint={`${config.launcher.actionPrefix}${id}`}>
       <ShortcutKey t={t} label={names[id]} value={shortcuts[id] ?? ""}
         superEnabled={superEnabled} superChord={superChord} owner={owner(id)}

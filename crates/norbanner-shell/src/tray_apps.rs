@@ -489,7 +489,10 @@ unsafe fn binary(key: HKEY, sub: &HSTRING, value: PCWSTR) -> Option<Vec<u8>> {
 #[cfg(feature = "game-safe")]
 fn running_programs_matching(leaves: &std::collections::HashSet<String>) -> Vec<(u32, String)> {
     let mut map = Vec::new();
-    if leaves.is_empty() {
+    if leaves.is_empty()
+        || crate::tracker::is_game_paused()
+        || crate::tracker::is_anti_cheat_active()
+    {
         return map;
     }
     // SAFETY: Snapshot and process handles are closed before returning.
@@ -511,7 +514,7 @@ fn running_programs_matching(leaves: &std::collections::HashSet<String>) -> Vec<
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
             if leaves.contains(&name)
-                && !crate::tracker::is_fullscreen_pid(pid)
+                && !crate::tracker::is_protected_pid(pid)
                 && let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
             {
                 let mut buffer = [0u16; 1024];

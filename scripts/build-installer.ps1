@@ -89,6 +89,19 @@ try {
         if ($LASTEXITCODE) { throw 'tauri build failed' }
     } finally { Pop-Location }
 
-    Get-ChildItem (Join-Path $target "$release/bundle/nsis/*-setup.exe*") |
+    $nsisDir = Join-Path $target "$release/bundle/nsis"
+    if ($GameSafe) {
+        Get-ChildItem $nsisDir -Filter 'Norbanner_*_x64-setup.exe' | ForEach-Object {
+            $gameSafeName = $_.Name -replace '_x64-setup\.exe$', '_x64-game-safe-setup.exe'
+            $gameSafePath = Join-Path $nsisDir $gameSafeName
+            Move-Item -LiteralPath $_.FullName -Destination $gameSafePath -Force -ErrorAction Stop
+            $sig = "$($_.FullName).sig"
+            if (Test-Path -LiteralPath $sig) {
+                Move-Item -LiteralPath $sig -Destination "$gameSafePath.sig" -Force -ErrorAction Stop
+            }
+        }
+    }
+
+    Get-ChildItem (Join-Path $nsisDir '*-setup.exe*') |
         Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }
 } finally { Pop-Location }

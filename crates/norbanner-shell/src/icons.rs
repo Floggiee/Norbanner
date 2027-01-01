@@ -13,7 +13,11 @@ use windows::{
                 IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW,
                 SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
             },
-            WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
+            WindowsAndMessaging::{
+                DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetIconInfo, HICON,
+                ICON_BIG, ICON_SMALL, ICON_SMALL2, ICONINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+                SendMessageTimeoutW, WM_GETICON,
+            },
         },
     },
     core::{HSTRING, Interface},
@@ -150,6 +154,49 @@ fn icon_at(path: &str, index: i32, size: u32) -> Option<IconImage> {
     }
     let icon = OwnedIcon(icon);
     icon_image(icon.0)
+}
+
+/// Reads a running window's own `HICON` via `WM_GETICON` / `GetClassLongPtrW`
+/// without calling `OpenProcess` or reading any executable from disk.
+#[must_use]
+pub fn window_icon(hwnd: isize) -> Option<IconImage> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    let window = HWND(hwnd as *mut _);
+    if window.is_invalid() {
+        return None;
+    }
+    let query = |kind: u32| -> Option<HICON> {
+        let mut raw: usize = 0;
+        // SAFETY: Read-only bounded timeout message to retrieve a window's HICON.
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                window,
+                WM_GETICON,
+                WPARAM(kind as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                50,
+                Some(&raw mut raw),
+            )
+        };
+        (ok.0 != 0 && raw != 0).then_some(HICON(raw as *mut _))
+    };
+    let icon = query(ICON_BIG)
+        .or_else(|| query(ICON_SMALL2))
+        .or_else(|| query(ICON_SMALL))
+        .or_else(|| {
+            // SAFETY: Read-only class icon lookup.
+            let raw = unsafe { GetClassLongPtrW(window, GCLP_HICON) };
+            (raw != 0).then_some(HICON(raw as *mut _))
+        })
+        .or_else(|| {
+            // SAFETY: Read-only small class icon lookup.
+            let raw = unsafe { GetClassLongPtrW(window, GCLP_HICONSM) };
+            (raw != 0).then_some(HICON(raw as *mut _))
+        })?;
+    let mut img = icon_image(icon)?;
+    tidy(&mut img);
+    Some(img)
 }
 
 /// The pixels of `icon`, premultiplied; `None` for a monochrome icon. The

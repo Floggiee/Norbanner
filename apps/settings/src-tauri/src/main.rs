@@ -43,6 +43,70 @@ fn is_game_safe() -> bool {
     cfg!(feature = "game-safe")
 }
 
+#[tauri::command]
+fn get_game_pause() -> bool {
+    shell_link::send("game-pause status") == Some(2)
+}
+
+#[tauri::command]
+fn set_game_pause(paused: bool) -> bool {
+    let cmd = if paused {
+        "game-pause on"
+    } else {
+        "game-pause off"
+    };
+    if shell_link::send(cmd).is_some() {
+        paused
+    } else {
+        shell_link::send("game-pause status") == Some(2)
+    }
+}
+
+/// Builds the updater, switching `game-safe` builds onto their isolated
+/// `latest-game-safe.json` feed so auto-update never replaces them with the
+/// standard build.
+fn build_updater(
+    app: &AppHandle,
+    timeout: Option<Duration>,
+    restart_after_install: Option<bool>,
+) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    let mut builder = app.updater_builder();
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    if let Some(restart) = restart_after_install {
+        builder = builder.restart_after_install(restart);
+    }
+    #[cfg(feature = "game-safe")]
+    {
+        let mut endpoints: Vec<tauri::Url> = app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .and_then(|u| u.get("endpoints"))
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .filter_map(|url| {
+                url.replace("/latest.json", "/latest-game-safe.json")
+                    .parse::<tauri::Url>()
+                    .ok()
+            })
+            .collect();
+        if endpoints.is_empty()
+            && let Ok(fallback) =
+                "https://github.com/Floggiee/Norbanner/releases/latest/download/latest-game-safe.json"
+                    .parse::<tauri::Url>()
+        {
+            endpoints.push(fallback);
+        }
+        builder = builder.endpoints(endpoints)?;
+    }
+    builder.build()
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BarPin {
@@ -335,8 +399,7 @@ async fn check_update(
     app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
-    let update = app
-        .updater()
+    let update = build_updater(&app, None, None)
         .map_err(|error| error.to_string())?
         .check()
         .await
@@ -747,12 +810,7 @@ async fn install_now(app: AppHandle) {
     let tell = |what: &str| {
         let _ = shell_link::send(&format!("update {what}"));
     };
-    let found = match app
-        .updater_builder()
-        .timeout(Duration::from_secs(60))
-        .restart_after_install(false)
-        .build()
-    {
+    let found = match build_updater(&app, Some(Duration::from_secs(60)), Some(false)) {
         Ok(updater) => updater.check().await.ok().flatten(),
         Err(_) => None,
     };
@@ -798,15 +856,13 @@ async fn update_in_background(app: AppHandle) {
             return;
         }
     };
-    let found = match app.updater_builder().timeout(Duration::from_secs(60)) {
-        // The installer starts the shell again; this app need not come back.
-        builder if config.general.check_updates => {
-            match builder.restart_after_install(false).build() {
-                Ok(updater) => updater.check().await.ok().flatten(),
-                Err(_) => None,
-            }
+    let found = if config.general.check_updates {
+        match build_updater(&app, Some(Duration::from_secs(60)), Some(false)) {
+            Ok(updater) => updater.check().await.ok().flatten(),
+            Err(_) => None,
         }
-        _ => None,
+    } else {
+        None
     };
     // Opening Settings meanwhile lands in this process (single instance):
     // then it stays as the user's Settings, which shows the update itself,
@@ -929,6 +985,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             is_game_safe,
+            get_game_pause,
+            set_game_pause,
             get_bar_pins,
             pin_status,
             get_launcher_pins,

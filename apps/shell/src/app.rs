@@ -47,7 +47,8 @@ use windows::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             Input::KeyboardAndMouse::{
                 GetKeyState, SetFocus, VK_BACK, VK_CAPITAL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-                VK_LEFT, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+                VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RETURN, VK_RIGHT,
+                VK_RMENU, VK_TAB, VK_UP,
             },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
@@ -162,6 +163,12 @@ const TIMER_BAR: usize = 70;
 const BAR_LEFT: Duration = Duration::from_millis(350);
 /// The visualizer's eye is about to blink.
 pub(crate) const TIMER_BLINK: usize = 45;
+/// Waits for Alt to be released before handing focus back to the previous app.
+const TIMER_RETURN_FOCUS: usize = 46;
+/// Ends the custom Super tap-then-press leader window in game-safe builds.
+const TIMER_SUPER_LEADER: usize = 47;
+/// Defers single-tap launcher open when waiting for a double-tap or leader key.
+const TIMER_SUPER_SINGLE_TAP: usize = 48;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -184,6 +191,9 @@ const POINTER_LINGER: Duration = Duration::from_millis(1500);
 static POINTER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Raw mouse input could not be had: the pointer poll always runs.
 static NO_RAW_MOUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Mirrors `App::game_paused` so `WM_COPYDATA` can answer `game-pause status` synchronously.
+#[cfg(feature = "game-safe")]
+static GAME_PAUSED_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Lines show this much early, so their slide is under way as they are
 /// sung (the word sweep itself follows the exact position).
 const LYRICS_LEAD: Duration = Duration::from_millis(80);
@@ -212,6 +222,10 @@ enum Work {
     /// The colours beside the corners of the windows' hole, per monitor.
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
+    #[cfg_attr(
+        feature = "game-safe",
+        expect(dead_code, reason = "game-safe uses DWM thumbnails instead of PrintWindow previews")
+    )]
     Previews(Vec<(isize, Option<IconImage>)>),
     /// The apps running in the background, for the tray bubble.
     Tray(Vec<norbanner_shell::tray_apps::TrayApp>),
@@ -288,6 +302,14 @@ unsafe extern "system" fn control_proc(
             let Some(command) = (unsafe { shell_link::read_command(lparam) }) else {
                 return LRESULT(0);
             };
+            #[cfg(feature = "game-safe")]
+            if command.trim() == "game-pause status" {
+                return LRESULT(if GAME_PAUSED_FLAG.load(Ordering::Relaxed) {
+                    2
+                } else {
+                    1
+                });
+            }
             let known = is_known_command(&command);
             if known {
                 events::push(Event::Command(command));
@@ -445,6 +467,7 @@ pub fn is_known_command(command: &str) -> bool {
             ]
             | ["update", "available" | "progress", _]
             | ["update", "installing" | "failed"]
+            | ["game-pause", "on" | "off" | "toggle" | "status"]
     )
 }
 
@@ -468,6 +491,17 @@ fn starting(last: Option<&(String, Instant)>, app_id: &str, now: Instant) -> boo
 }
 
 /// Whether a mouse button is down (its real state).
+#[cfg(feature = "game-safe")]
+fn mouse_button_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LBUTTON, VK_RBUTTON};
+    // SAFETY: Reads key states.
+    [VK_LBUTTON, VK_RBUTTON]
+        .into_iter()
+        .any(|key| unsafe { GetKeyState(i32::from(key.0)) } < 0)
+}
+
+/// Whether a mouse button is down (its real state).
+#[cfg(not(feature = "game-safe"))]
 fn mouse_button_held() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     // SAFETY: Reads key states.
@@ -574,6 +608,138 @@ fn numbered(monitors: impl Iterator<Item = isize>) -> Vec<(isize, u32)> {
         *number = place as u32 + 1;
     }
     list
+}
+
+/// Strips non-alphanumeric characters and lowercases for safe executable-stem
+/// matching against Start Menu app names (`zenlesszonezero` == `Zenless Zone Zero`).
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe app index matching and unit tests")
+)]
+fn normalize_alnum(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Resolves a bare executable filename (e.g. `zenlesszonezero.exe` from a
+/// ToolHelp snapshot, zero `OpenProcess`) to a known full app id or Start Menu
+/// `shell:AppsFolder\…` entry so protected/fullscreen apps get their real icon
+/// and grouping in the bar.
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe app index matching and unit tests")
+)]
+fn match_exe_to_app_id<'a>(
+    bare_exe: &str,
+    known: &HashMap<String, String>,
+    pin_ids: impl IntoIterator<Item = &'a str>,
+    apps: &[norbanner_shell::apps::App],
+) -> Option<String> {
+    let lower = bare_exe.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if let Some(id) = known.get(&lower) {
+        return Some(id.clone());
+    }
+    if let Some(pin_id) = pin_ids.into_iter().find(|id| {
+        id.rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&lower))
+    }) {
+        return Some(pin_id.to_string());
+    }
+    if let Some(app) = apps.iter().find(|a| {
+        a.id.rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&lower))
+    }) {
+        return Some(app.id.clone());
+    }
+    let stem = normalize_alnum(lower.strip_suffix(".exe").unwrap_or(&lower));
+    if stem.len() >= 3
+        && let Some(app) = apps.iter().find(|a| normalize_alnum(&a.search) == stem)
+    {
+        return Some(app.id.clone());
+    }
+    None
+}
+
+/// What a single tap of the custom Super key opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CustomSuperTarget {
+    None,
+    Launcher,
+    Dashboard,
+    Workspaces,
+}
+
+/// Picks the adjacent monitor index in spatial left-to-right order (`direction < 0`
+/// moves left, `direction > 0` moves right, wrapping around).
+fn pick_adjacent_monitor(current_idx: usize, origins: &[(i32, i32)], direction: i8) -> Option<usize> {
+    if origins.len() < 2 || current_idx >= origins.len() {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..origins.len()).collect();
+    order.sort_by_key(|&i| (origins[i].0, origins[i].1, i));
+    let pos = order.iter().position(|&i| i == current_idx)?;
+    let next_pos = if direction < 0 {
+        (pos + order.len() - 1) % order.len()
+    } else {
+        (pos + 1) % order.len()
+    };
+    Some(order[next_pos])
+}
+
+/// Picks the configured fallback monitor for `preferred` if connected and not
+/// fullscreen; otherwise falls back to the lowest-numbered non-fullscreen screen.
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe routing and unit tests")
+)]
+fn pick_fallback_screen(
+    preferred: Option<usize>,
+    screens: &[(isize, &str, bool)],
+    monitors: &[(isize, u32)],
+    fallbacks: &std::collections::BTreeMap<String, String>,
+) -> Option<usize> {
+    if let Some(p) = preferred
+        && let Some(&(_, source_id, _)) = screens.get(p)
+        && let Some(target_id) = fallbacks.get(source_id)
+        && let Some(j) = screens
+            .iter()
+            .position(|&(_, id, is_fullscreen)| id == target_id && !is_fullscreen)
+    {
+        return Some(j);
+    }
+    let pairs: Vec<(isize, bool)> = screens.iter().map(|&(m, _, f)| (m, f)).collect();
+    pick_lowest_non_fullscreen(&pairs, monitors)
+}
+
+/// Picks the lowest-numbered screen that does not have a fullscreen app on it.
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe routing and unit tests")
+)]
+fn pick_lowest_non_fullscreen(
+    screens: &[(isize, bool)],
+    monitors: &[(isize, u32)],
+) -> Option<usize> {
+    screens
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, is_fullscreen))| !is_fullscreen)
+        .map(|(idx, &(monitor, _))| {
+            let number = monitors
+                .iter()
+                .find(|&&(m, _)| m == monitor)
+                .map_or(idx as u32 + 1, |&(_, n)| n);
+            (idx, number)
+        })
+        .min_by_key(|&(idx, number)| (number, idx))
+        .map(|(idx, _)| idx)
 }
 
 /// Notes a screen's size and scale, to tell from the log what someone has.
@@ -1428,6 +1594,7 @@ pub struct App {
     pointer_timer: bool,
     /// Whether the pointer poll runs now.
     poll_running: bool,
+    poll_interval_ms: u32,
     logo_running: bool,
     /// When to give back the memory that opening things took: a while after
     /// the last of them closed.
@@ -1488,6 +1655,12 @@ pub struct App {
     /// Super key is held, so tap-on-release and chords keep `WM_HOTKEY`'s
     /// foreground grant without flashing any panel.
     super_armed: Option<usize>,
+    /// Previous foreground window waiting for focus return once Alt is released.
+    pending_focus_return: Option<(isize, Instant)>,
+    /// Deadline of the custom Super tap-then-press leader window (`game-safe`).
+    super_leader_until: Option<Instant>,
+    /// True while waiting for `TIMER_SUPER_SINGLE_TAP` before opening launcher.
+    super_single_tap_pending: bool,
     /// The keyboard language just asked for, and the window it was asked of.
     language_asked: Option<(norbanner_shell::keyboard::Context, isize)>,
     /// When each app and window was first seen, so the bar keeps them in
@@ -1549,6 +1722,21 @@ pub struct App {
     notifications_watch: Option<Sender<()>>,
     notifications_generation: u64,
     notification_click: u32,
+    /// Maps lowercase executable filename (`chrome.exe`) to its previously
+    /// observed full `app_id`, used in `game-safe` without `OpenProcess`.
+    known_exe_ids: HashMap<String, String>,
+    #[cfg(feature = "game-safe")]
+    dwm_previews: crate::previews::DwmPreviewHost,
+    #[cfg(feature = "game-safe")]
+    bounded_osd: crate::modules::osd::BoundedOsd,
+    #[cfg(feature = "game-safe")]
+    window_icon_tried: std::collections::HashSet<String>,
+    #[cfg(feature = "game-safe")]
+    game_paused: bool,
+    #[cfg(feature = "game-safe")]
+    anti_cheat_checked: Instant,
+    #[cfg(feature = "game-safe")]
+    raw_mouse_active: bool,
 }
 
 impl App {
@@ -1690,6 +1878,7 @@ impl App {
             pointer_polled: None,
             pointer_timer: false,
             poll_running: false,
+            poll_interval_ms: 0,
             logo_running: false,
             rest_at: Some(Instant::now() + REST_AFTER),
             wallpaper_forced: false,
@@ -1720,6 +1909,9 @@ impl App {
             super_tap_at: None,
             super_hotkey_at: None,
             super_armed: None,
+            pending_focus_return: None,
+            super_leader_until: None,
+            super_single_tap_pending: false,
             language_asked: None,
             first_seen: std::collections::HashMap::new(),
             window_seen: std::collections::HashMap::new(),
@@ -1751,6 +1943,19 @@ impl App {
             notifications_watch: None,
             notifications_generation: 0,
             notification_click: 0,
+            known_exe_ids: HashMap::new(),
+            #[cfg(feature = "game-safe")]
+            dwm_previews: crate::previews::DwmPreviewHost::default(),
+            #[cfg(feature = "game-safe")]
+            bounded_osd: crate::modules::osd::BoundedOsd::default(),
+            #[cfg(feature = "game-safe")]
+            window_icon_tried: std::collections::HashSet::new(),
+            #[cfg(feature = "game-safe")]
+            game_paused: false,
+            #[cfg(feature = "game-safe")]
+            anti_cheat_checked: Instant::now(),
+            #[cfg(feature = "game-safe")]
+            raw_mouse_active: false,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -1787,6 +1992,10 @@ impl App {
             SetTimer(Some(control), TIMER_SECOND, 1000, None);
         }
         listen_to_mouse(control);
+        #[cfg(feature = "game-safe")]
+        {
+            app.raw_mouse_active = !NO_RAW_MOUSE.load(Ordering::Relaxed);
+        }
         app.reserve_space();
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
@@ -2490,6 +2699,32 @@ impl App {
         }
     }
 
+    fn resolve_safe_app_id(&mut self, app_id: String) -> String {
+        if (app_id.contains('\\') || app_id.contains('/'))
+            && app_id.to_ascii_lowercase().ends_with(".exe")
+            && let Some(leaf) = app_id.rsplit(['\\', '/']).next()
+        {
+            self.known_exe_ids
+                .insert(leaf.to_ascii_lowercase(), app_id.clone());
+            return app_id;
+        }
+        #[cfg(feature = "game-safe")]
+        if !app_id.contains('\\')
+            && !app_id.contains('/')
+            && !app_id.starts_with("shell:")
+            && !app_id.starts_with("protected:")
+            && let Some(matched) = match_exe_to_app_id(
+                &app_id,
+                &self.known_exe_ids,
+                self.state.pinned_apps.iter().map(|p| p.id.as_str()),
+                &self.state.apps,
+            )
+        {
+            return matched;
+        }
+        app_id
+    }
+
     fn refresh_desktop_apps(&mut self) {
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
@@ -2503,6 +2738,7 @@ impl App {
             {
                 continue;
             }
+            let resolved_id = self.resolve_safe_app_id(window.app_id);
             let index = self
                 .window_desktops
                 .as_ref()
@@ -2519,10 +2755,10 @@ impl App {
             let Some(list) = apps.get_mut(index) else {
                 continue;
             };
-            match list.iter_mut().find(|app| app.app_id == window.app_id) {
+            match list.iter_mut().find(|app| app.app_id == resolved_id) {
                 Some(app) => app.windows.push(window.hwnd),
                 None => list.push(DesktopApp {
-                    app_id: window.app_id.clone(),
+                    app_id: resolved_id,
                     windows: vec![window.hwnd],
                     ..Default::default()
                 }),
@@ -2561,11 +2797,25 @@ impl App {
         self.first_seen.retain(|id, _| alive_apps.contains(id));
         self.window_seen
             .retain(|hwnd, _| alive_windows.contains(hwnd));
+        #[cfg(feature = "game-safe")]
+        self.window_icon_tried.retain(|id| alive_apps.contains(id));
         let previous_apps = std::mem::replace(&mut self.state.desktop_apps, apps);
         self.refresh_pinned_apps();
         for list in &self.state.desktop_apps {
             for app in list {
                 let _ = self.state.icons.get(&app.app_id);
+                #[cfg(feature = "game-safe")]
+                if !app.app_id.contains('\\')
+                    && !app.app_id.contains('/')
+                    && !app.app_id.starts_with("shell:")
+                    && !self.state.icons.has(&app.app_id)
+                    && let Some(&hwnd) = app.windows.first()
+                    && self.window_icon_tried.insert(app.app_id.clone())
+                    && let Some(icon) = norbanner_shell::icons::window_icon(hwnd)
+                {
+                    let name = tracker::title(hwnd);
+                    self.state.icons.insert_fallback(&app.app_id, icon, name);
+                }
             }
         }
         for pin in &self.state.pinned_apps {
@@ -2783,26 +3033,35 @@ impl App {
 
     /// Takes pictures of `windows` for the windows panel, off the UI thread.
     fn request_previews(&self, windows: Vec<isize>) {
-        let tx = self.work_tx.clone();
-        let control = self.control.0 as isize;
-        let _ = thread::Builder::new()
-            .name("previews".into())
-            .spawn(move || {
-                let pictures = windows
-                    .into_iter()
-                    .map(|hwnd| (hwnd, crate::previews::capture(hwnd)))
-                    .collect();
-                let _ = tx.send(Work::Previews(pictures));
-                // SAFETY: As in `start_workers`.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(HWND(control as *mut _)),
-                        WM_WORKER,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
-                }
-            });
+        // Under `game-safe`, live thumbnails are composited directly by DWM
+        // via `DwmPreviewHost` without `PrintWindow` worker threads.
+        #[cfg(feature = "game-safe")]
+        {
+            let _ = windows;
+        }
+        #[cfg(not(feature = "game-safe"))]
+        {
+            let tx = self.work_tx.clone();
+            let control = self.control.0 as isize;
+            let _ = thread::Builder::new()
+                .name("previews".into())
+                .spawn(move || {
+                    let pictures = windows
+                        .into_iter()
+                        .map(|hwnd| (hwnd, crate::previews::capture(hwnd)))
+                        .collect();
+                    let _ = tx.send(Work::Previews(pictures));
+                    // SAFETY: As in `start_workers`.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(HWND(control as *mut _)),
+                            WM_WORKER,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                });
+        }
     }
 
     fn refresh_active(&mut self) {
@@ -2837,7 +3096,7 @@ impl App {
             .map(|app_id| ActiveWindow {
                 hwnd: foreground,
                 title,
-                app_id,
+                app_id: self.resolve_safe_app_id(app_id),
             });
         // Keep the title and bar layout stable through an empty foreground
         // between desktops. The post-slide scan settles a failed activation.
@@ -2869,18 +3128,124 @@ impl App {
     }
 
     fn refresh_fullscreen(&mut self, foreground: isize, now: Instant) {
-        let mut any = false;
-        for screen in &mut self.screens {
-            let fullscreen = tracker::window_is_fullscreen(foreground, screen.rect);
-            any |= fullscreen;
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+        #[cfg(feature = "game-safe")]
+        {
+            if self.game_paused {
+                self.bounded_osd.hide();
+                for screen in &mut self.screens {
+                    screen.allow_fullscreen_overlay = false;
+                    screen.set_fullscreen(true, self.config.appearance.anim(), now);
+                }
+                for desk in &mut self.desks {
+                    let _ = desk.set_fullscreen_hidden(true);
+                }
+                tracker::set_game_paused(true);
+                self.sync_raw_mouse();
+                return;
+            }
+            let rects: Vec<RECT> = self.screens.iter().map(|s| s.rect).collect();
+            let per_monitor = tracker::fullscreen_windows_per_monitor(&rects);
+            let mut pids = Vec::new();
+            let fg_pid = tracker::window_pid(foreground);
+            let allow_fs_overlay = !self.game_paused && self.config.osd.overlay_fullscreen;
+            for (i, screen) in self.screens.iter_mut().enumerate() {
+                screen.allow_fullscreen_overlay = allow_fs_overlay;
+                let fg_full = tracker::window_is_fullscreen(foreground, screen.rect);
+                let mon_pid = per_monitor.get(i).copied().flatten();
+                if let Some(pid) = mon_pid {
+                    pids.push(pid);
+                }
+                if fg_full && fg_pid != 0 {
+                    pids.push(fg_pid);
+                }
+                let fullscreen = mon_pid.is_some() || fg_full;
+                screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+            }
+            tracker::set_fullscreen_pids(&pids);
+            if let Some(mon) = self.bounded_osd.active_monitor()
+                && self
+                    .screens
+                    .iter()
+                    .find(|s| s.monitor == mon)
+                    .is_none_or(|s| !s.is_fullscreen)
+            {
+                self.bounded_osd.hide();
+            }
+            self.sync_raw_mouse();
         }
-        tracker::set_fullscreen_pid(if any {
-            tracker::window_pid(foreground)
-        } else {
-            0
-        });
+        #[cfg(not(feature = "game-safe"))]
+        {
+            let mut any = false;
+            for screen in &mut self.screens {
+                let fullscreen = tracker::window_is_fullscreen(foreground, screen.rect);
+                any |= fullscreen;
+                screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
+            }
+            tracker::set_fullscreen_pid(if any {
+                tracker::window_pid(foreground)
+            } else {
+                0
+            });
+        }
+        let mut desk_shown = false;
+        for desk in &mut self.desks {
+            let hide = self
+                .screens
+                .iter()
+                .find(|s| s.monitor == desk.monitor)
+                .is_some_and(|s| s.is_fullscreen);
+            desk_shown |= desk.set_fullscreen_hidden(hide);
+        }
+        if desk_shown {
+            self.keep_desks_low();
+        }
     }
+
+    #[cfg(feature = "game-safe")]
+    fn sync_raw_mouse(&mut self) {
+        if NO_RAW_MOUSE.load(Ordering::Relaxed) {
+            self.raw_mouse_active = false;
+            return;
+        }
+        let want_raw = !self.game_paused
+            && !tracker::is_anti_cheat_active()
+            && !self.screens.iter().any(|s| s.is_fullscreen);
+        if want_raw != self.raw_mouse_active {
+            if want_raw {
+                listen_to_mouse(self.control);
+            } else {
+                unlisten_to_mouse();
+            }
+            self.raw_mouse_active = want_raw;
+        }
+    }
+
+    #[cfg(feature = "game-safe")]
+    fn set_game_paused(&mut self, paused: bool) {
+        if self.game_paused == paused {
+            return;
+        }
+        self.game_paused = paused;
+        GAME_PAUSED_FLAG.store(paused, Ordering::Relaxed);
+        tracker::set_game_paused(paused);
+        if paused {
+            self.dwm_previews.hide();
+            self.bounded_osd.hide();
+            self.close_keyboard_drawers();
+        }
+        self.refresh_fullscreen(tracker::foreground_window(), Instant::now());
+        if !paused {
+            self.tell(
+                crate::modules::notice::Kind::Info,
+                strings::word("game_pause_off"),
+                "",
+            );
+        }
+        self.mark_all_dirty();
+    }
+
+    #[cfg(not(feature = "game-safe"))]
+    fn set_game_paused(&mut self, _paused: bool) {}
 
     /// Which screens have a maximized window: the frame covers its square
     /// corners.
@@ -3107,7 +3472,7 @@ impl App {
         hotkeys::set_start_off(start_off, &keys);
         if start_off {
             start_menu::hide();
-        } else if was_off {
+        } else if was_off || cfg!(feature = "game-safe") {
             start_menu::give_back();
         }
         let taken = self.hooks.configure(
@@ -3119,6 +3484,8 @@ impl App {
                 chord: &launcher.super_key,
                 numbers_enabled: launcher.super_numbers_enabled,
                 number_desktops: launcher.super_numbers == "desktops",
+                workspace_numbers_modifier: &launcher.workspace_numbers_modifier,
+                volume_keys: self.config.osd.enabled && self.audio.is_some(),
             },
         );
         // Once for each: saving other settings must not repeat it.
@@ -3156,6 +3523,10 @@ impl App {
                     self.open_launcher_at(&command);
                 }
             }
+            Kind::Run(Action::OpenDashboardPage(page)) => {
+                self.open_dashboard_page_from_hotkey(page);
+            }
+            Kind::Run(Action::ToggleDashboard) => self.toggle_dashboard_from_hotkey(),
             Kind::Run(action) => self.perform(action),
             Kind::App(_) | Kind::Calc(_) => {}
         }
@@ -4618,6 +4989,8 @@ impl App {
     // ---- drawers -------------------------------------------------------
 
     fn open_keyboard_drawer(&mut self, index: usize, launcher: bool) {
+        self.cancel_pending_focus_return();
+        self.cancel_pending_super_tap();
         self.wall_target = None;
         self.close_keyboard_languages();
         let now = Instant::now();
@@ -4687,6 +5060,10 @@ impl App {
     }
 
     fn close_keyboard_drawers(&mut self) {
+        self.close_keyboard_drawers_inner(false);
+    }
+
+    fn close_keyboard_drawers_inner(&mut self, keep_activatable: bool) {
         let now = Instant::now();
         let scale = self.config.appearance.anim();
         self.close_keyboard_languages();
@@ -4712,13 +5089,71 @@ impl App {
                 screen.mixer.set(false, scale, now);
                 screen.mixer_pinned = false;
             }
-            screen
-                .dash_state
-                .select(crate::modules::dashboard::Page::Dashboard, scale, now);
-            screen.set_activatable(false);
+            if !screen.dashboard.wanted {
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, scale, now);
+            }
+            if !keep_activatable {
+                screen.set_activatable(false);
+            }
             screen.dirty = true;
         }
         self.keyboard = None;
+    }
+
+    fn alt_held() -> bool {
+        // SAFETY: Read-only thread key-state query for Alt.
+        [VK_MENU, VK_LMENU, VK_RMENU]
+            .into_iter()
+            .any(|key| unsafe { GetKeyState(i32::from(key.0)) } < 0)
+    }
+
+    fn cancel_pending_focus_return(&mut self) {
+        if self.pending_focus_return.take().is_some() {
+            // SAFETY: Cancels our own window's timer.
+            unsafe {
+                let _ = KillTimer(Some(self.control), TIMER_RETURN_FOCUS);
+            }
+        }
+    }
+
+    fn close_and_return_focus(&mut self) {
+        if Self::alt_held() && self.keyboard.is_some() && self.previous_front != 0 {
+            let target = self.previous_front;
+            self.close_keyboard_drawers_inner(true);
+            self.pending_focus_return = Some((target, Instant::now()));
+            // SAFETY: Polls until Alt is released so the previous app never sees Alt key-up.
+            unsafe {
+                SetTimer(Some(self.control), TIMER_RETURN_FOCUS, 25, None);
+            }
+        } else {
+            self.cancel_pending_focus_return();
+            self.close_keyboard_drawers();
+            self.return_focus();
+        }
+    }
+
+    fn clear_super_leader(&mut self) {
+        if self.super_leader_until.take().is_some() {
+            // SAFETY: Cancels our own window's timer.
+            unsafe {
+                let _ = KillTimer(Some(self.control), TIMER_SUPER_LEADER);
+            }
+            if self.state.app_numbers {
+                self.show_app_numbers(false);
+            }
+        }
+    }
+
+    fn cancel_pending_super_tap(&mut self) {
+        if self.super_single_tap_pending {
+            self.super_single_tap_pending = false;
+            // SAFETY: Cancels our own window's one-shot timer.
+            unsafe {
+                let _ = KillTimer(Some(self.control), TIMER_SUPER_SINGLE_TAP);
+            }
+        }
     }
 
     fn close_drawers(&mut self, now: Instant) {
@@ -4885,6 +5320,103 @@ impl App {
         }
     }
 
+    /// Focuses the topmost visible window on the adjacent monitor (-1 = left, 1 = right).
+    /// Uses only standard `EnumWindows` + `SetForegroundWindow` (zero hooks, zero `SendInput`).
+    fn focus_monitor(&mut self, direction: i8) {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM},
+            Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
+            UI::WindowsAndMessaging::{EnumWindows, GetShellWindow, IsIconic},
+        };
+        use windows::core::BOOL;
+
+        if self.screens.len() < 2 {
+            return;
+        }
+        let front = tracker::foreground_window();
+        let current_idx = if front != 0 {
+            // SAFETY: Read-only monitor lookup for the current foreground window.
+            let mon =
+                unsafe { MonitorFromWindow(HWND(front as *mut _), MONITOR_DEFAULTTONEAREST) }.0
+                    as isize;
+            self.screens
+                .iter()
+                .position(|s| s.monitor == mon)
+                .or_else(|| self.pointer_screen())
+        } else {
+            self.pointer_screen()
+        };
+        let Some(current_idx) = current_idx else {
+            return;
+        };
+        let origins: Vec<(i32, i32)> = self
+            .screens
+            .iter()
+            .map(|s| (s.rect.left, s.rect.top))
+            .collect();
+        let Some(target_idx) = pick_adjacent_monitor(current_idx, &origins, direction) else {
+            return;
+        };
+        let target_monitor = self.screens[target_idx].monitor;
+
+        let mut candidates: std::collections::HashSet<isize> = std::collections::HashSet::new();
+        if let Some(list) = self.state.desktop_apps.get(self.state.desktops.current) {
+            for app in list {
+                for &hwnd in &app.windows {
+                    if self.state.window_monitors.get(&hwnd) == Some(&target_monitor) {
+                        candidates.insert(hwnd);
+                    }
+                }
+            }
+        }
+        for &hwnd in &self.state.shared_windows {
+            if self.state.window_monitors.get(&hwnd) == Some(&target_monitor) {
+                candidates.insert(hwnd);
+            }
+        }
+
+        // Walk Windows' Z-order top-to-bottom to pick the topmost visible window.
+        struct Search<'a> {
+            candidates: &'a std::collections::HashSet<isize>,
+            found: Option<isize>,
+        }
+        unsafe extern "system" fn first_match(hwnd: HWND, param: LPARAM) -> BOOL {
+            // SAFETY: `param` points to `Search` on the caller's stack for this synchronous call.
+            let search = unsafe { &mut *(param.0 as *mut Search<'_>) };
+            let raw = hwnd.0 as isize;
+            if search.candidates.contains(&raw) {
+                // SAFETY: Read-only minimized check.
+                if !unsafe { IsIconic(hwnd) }.as_bool() {
+                    search.found = Some(raw);
+                    return BOOL(0);
+                }
+            }
+            BOOL(1)
+        }
+        let mut search = Search {
+            candidates: &candidates,
+            found: None,
+        };
+        // SAFETY: `search` lives for the entire synchronous EnumWindows call.
+        unsafe {
+            let _ = EnumWindows(Some(first_match), LPARAM(&raw mut search as isize));
+        }
+
+        self.close_keyboard_drawers();
+        if let Some(hwnd) = search.found {
+            shell_launcher::activate(&[hwnd]);
+        } else {
+            // Empty target monitor: focus the desktop shell so a game releases cursor lock.
+            // SAFETY: Standard foreground call on Explorer's desktop shell window.
+            unsafe {
+                let shell = GetShellWindow();
+                if !shell.is_invalid() {
+                    let _ = SetForegroundWindow(shell);
+                }
+            }
+        }
+    }
+
     /// Gives the keyboard back to the app a panel of the shell took it from.
     fn return_focus(&mut self) {
         let front = tracker::foreground_window();
@@ -4960,7 +5492,7 @@ impl App {
 
     /// Shows the languages for `time`, and on while the pointer is there.
     fn show_keyboard_languages(&mut self, time: Duration) {
-        let Some(i) = self.pointer_screen() else {
+        let Some(i) = self.panel_screen() else {
             return;
         };
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
@@ -5308,15 +5840,43 @@ impl App {
         true
     }
 
+    /// Configured fallback screen for `preferred`, or the highest-numbered
+    /// screen that does not currently have a fullscreen app.
+    #[cfg(feature = "game-safe")]
+    fn fallback_non_fullscreen_screen(&self, preferred: Option<usize>) -> Option<usize> {
+        if self.game_paused {
+            return None;
+        }
+        let screens: Vec<(isize, &str, bool)> = self
+            .screens
+            .iter()
+            .map(|s| (s.monitor, s.monitor_id.as_str(), s.is_fullscreen))
+            .collect();
+        pick_fallback_screen(
+            preferred,
+            &screens,
+            &self.state.monitors,
+            &self.config.bar.monitors.fullscreen_fallbacks,
+        )
+    }
+
     /// Screen where a user-invoked panel (launcher, dashboard, session) should
     /// open. Under `--features game-safe`, redirects away from any fullscreen
-    /// game monitor to a non-fullscreen monitor so the game stays uncovered
-    /// while cleanly releasing cursor lock.
+    /// game monitor to the configured fallback (or highest-numbered
+    /// non-fullscreen monitor) so the game stays uncovered while cleanly
+    /// releasing cursor lock.
     pub(super) fn panel_screen(&self) -> Option<usize> {
         let preferred = self.pointer_screen()?;
         #[cfg(feature = "game-safe")]
+        if self.game_paused {
+            return None;
+        }
+        #[cfg(feature = "game-safe")]
         if self.screens[preferred].is_fullscreen {
-            return self.screens.iter().position(|s| !s.is_fullscreen);
+            if self.config.osd.overlay_fullscreen {
+                return Some(preferred);
+            }
+            return self.fallback_non_fullscreen_screen(Some(preferred));
         }
         Some(preferred)
     }
@@ -5327,8 +5887,7 @@ impl App {
         }
         let open = self.screens.iter().any(|s| s.launcher.wanted);
         if open {
-            self.close_keyboard_drawers();
-            self.return_focus();
+            self.close_and_return_focus();
         } else if let Some(i) = self.panel_screen() {
             self.open_keyboard_drawer(i, true);
         } else {
@@ -5345,11 +5904,34 @@ impl App {
         }
     }
 
-    fn custom_super_opens_launcher(&self) -> bool {
+    fn custom_super_target(&self) -> CustomSuperTarget {
         let l = &self.config.launcher;
-        l.super_key_enabled
-            && (l.hotkey == "custom_super"
-                || l.hotkey.trim().eq_ignore_ascii_case(l.super_key.trim()))
+        if !l.super_key_enabled {
+            return CustomSuperTarget::None;
+        }
+        let matches = |val: &str| {
+            val == "custom_super" || val.trim().eq_ignore_ascii_case(l.super_key.trim())
+        };
+        if matches(&l.hotkey) {
+            CustomSuperTarget::Launcher
+        } else if l.shortcuts.get("dashboard").is_some_and(|v| matches(v)) {
+            CustomSuperTarget::Dashboard
+        } else if l.shortcuts.get("workspaces").is_some_and(|v| matches(v)) {
+            CustomSuperTarget::Workspaces
+        } else {
+            CustomSuperTarget::None
+        }
+    }
+
+    fn trigger_custom_super_target(&mut self, target: CustomSuperTarget) {
+        match target {
+            CustomSuperTarget::Launcher => self.toggle_launcher(),
+            CustomSuperTarget::Dashboard => self.toggle_dashboard_from_hotkey(),
+            CustomSuperTarget::Workspaces => {
+                self.open_dashboard_page_from_hotkey(crate::modules::dashboard::Page::Workspaces)
+            }
+            CustomSuperTarget::None => {}
+        }
     }
 
     /// Claims foreground ownership invisibly inside `WM_HOTKEY` while the
@@ -5360,7 +5942,11 @@ impl App {
         if self.keyboard.is_some() {
             return true;
         }
-        let Some(i) = self.pointer_screen() else {
+        #[cfg(feature = "game-safe")]
+        let target = self.panel_screen();
+        #[cfg(not(feature = "game-safe"))]
+        let target = self.pointer_screen();
+        let Some(i) = target else {
             return false;
         };
         let front = tracker::foreground_window();
@@ -5383,9 +5969,20 @@ impl App {
         if self.keyboard.is_none()
             && let Some(screen) = self.screens.get_mut(i)
         {
-            screen.set_activatable(false);
             if restore_focus && !screen.dashboard.wanted {
-                self.return_focus();
+                if Self::alt_held() && self.previous_front != 0 {
+                    let target = self.previous_front;
+                    self.pending_focus_return = Some((target, Instant::now()));
+                    // SAFETY: Polls until Alt is released so the previous app never sees Alt key-up.
+                    unsafe {
+                        SetTimer(Some(self.control), TIMER_RETURN_FOCUS, 25, None);
+                    }
+                } else {
+                    screen.set_activatable(false);
+                    self.return_focus();
+                }
+            } else {
+                screen.set_activatable(false);
             }
         }
     }
@@ -5393,7 +5990,7 @@ impl App {
     fn handle_custom_super_tap(&mut self) {
         self.super_armed = None;
         let now = Instant::now();
-        let action = self.config.launcher.super_double_tap.as_str();
+        let action = self.config.launcher.super_double_tap.clone();
         let grace = Duration::from_millis(u64::from(
             self.config.launcher.super_double_tap_ms.clamp(100, 600),
         ));
@@ -5402,8 +5999,11 @@ impl App {
                 .super_tap_at
                 .is_some_and(|prev| now.duration_since(prev) <= grace);
         if double {
+            self.cancel_pending_super_tap();
+            self.clear_super_leader();
             self.super_tap_at = None;
-            match action {
+            match action.as_str() {
+                "launcher" => self.toggle_launcher(),
                 "commands" => {
                     let prefix = self.config.launcher.action_prefix.clone();
                     if self.screens.iter().any(|s| s.launcher.wanted)
@@ -5414,15 +6014,97 @@ impl App {
                         self.open_launcher_at("");
                     }
                 }
-                "dashboard" => self.toggle_dashboard(),
+                "dashboard" => self.toggle_dashboard_from_hotkey(),
+                "workspaces" => {
+                    self.open_dashboard_page_from_hotkey(crate::modules::dashboard::Page::Workspaces)
+                }
                 _ => {}
             }
             return;
         }
         self.super_tap_at = (action != "none").then_some(now);
-        if self.custom_super_opens_launcher() {
-            self.toggle_launcher();
+        let target = self.custom_super_target();
+        let target_open = match target {
+            CustomSuperTarget::Launcher => self.screens.iter().any(|s| s.launcher.wanted),
+            CustomSuperTarget::Dashboard | CustomSuperTarget::Workspaces => {
+                self.screens.iter().any(|s| s.dashboard.wanted)
+            }
+            CustomSuperTarget::None => false,
+        };
+        let has_double = action != "none";
+        #[cfg(feature = "game-safe")]
+        let has_leader = self.config.launcher.super_numbers_enabled;
+        #[cfg(not(feature = "game-safe"))]
+        let has_leader = false;
+        let defer = self.config.launcher.super_defer_launcher
+            && target != CustomSuperTarget::None
+            && !target_open
+            && (has_double || has_leader);
+        if defer && self.arm_custom_super() {
+            let wait_ms = self.config.launcher.super_double_tap_ms.clamp(100, 600);
+            self.super_single_tap_pending = true;
+            // SAFETY: One-shot timer on our own window to open target if no
+            // second tap or leader digit arrives in time.
+            unsafe {
+                SetTimer(Some(self.control), TIMER_SUPER_SINGLE_TAP, wait_ms, None);
+            }
+            #[cfg(feature = "game-safe")]
+            if has_leader {
+                let leader_ms = self.config.launcher.super_leader_ms.clamp(250, 3000);
+                self.super_leader_until =
+                    Some(Instant::now() + Duration::from_millis(u64::from(leader_ms)));
+                if self.config.launcher.super_numbers != "desktops" {
+                    self.show_app_numbers(true);
+                }
+                // SAFETY: One-shot leader window timer on our own window.
+                unsafe {
+                    SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
+                }
+            }
+            return;
         }
+        #[cfg(feature = "game-safe")]
+        {
+            let leader_enabled = self.config.launcher.super_numbers_enabled;
+            let leader_ms = self.config.launcher.super_leader_ms.clamp(250, 3000);
+            let show_nums = self.config.launcher.super_numbers != "desktops";
+            if target != CustomSuperTarget::None {
+                self.trigger_custom_super_target(target);
+                let open = match target {
+                    CustomSuperTarget::Launcher => self.screens.iter().any(|s| s.launcher.wanted),
+                    CustomSuperTarget::Dashboard | CustomSuperTarget::Workspaces => {
+                        self.screens.iter().any(|s| s.dashboard.wanted)
+                    }
+                    CustomSuperTarget::None => false,
+                };
+                if open && leader_enabled {
+                    self.super_leader_until =
+                        Some(Instant::now() + Duration::from_millis(u64::from(leader_ms)));
+                    if show_nums {
+                        self.show_app_numbers(true);
+                    }
+                    // SAFETY: One-shot leader window timer on our own window.
+                    unsafe {
+                        SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
+                    }
+                } else {
+                    self.clear_super_leader();
+                }
+            } else if leader_enabled && self.arm_custom_super() {
+                self.super_leader_until =
+                    Some(Instant::now() + Duration::from_millis(u64::from(leader_ms)));
+                if show_nums {
+                    self.show_app_numbers(true);
+                }
+                // SAFETY: One-shot leader window timer on our own window.
+                unsafe {
+                    SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
+                }
+            }
+            return;
+        }
+        #[cfg(not(feature = "game-safe"))]
+        self.trigger_custom_super_target(target);
     }
 
     /// Share a recent scan between the control centre and the Wi-Fi drawer.
@@ -5485,13 +6167,71 @@ impl App {
             .iter()
             .any(|s| s.session.wanted && s.session_pinned);
         if pinned {
-            self.close_keyboard_drawers();
+            self.close_and_return_focus();
             for screen in &mut self.screens {
                 screen.session_dismissed = true;
             }
         } else if let Some(i) = self.panel_screen() {
             self.open_keyboard_drawer(i, false);
             self.refresh_wifi_if_stale(Duration::from_secs(30));
+        }
+    }
+
+    fn focus_dashboard_screen(&mut self, index: usize) {
+        self.cancel_pending_focus_return();
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) && front != self.control.0 as isize {
+            self.previous_front = front;
+        }
+        let screen = &mut self.screens[index];
+        screen.set_activatable(true);
+        screen.reveal();
+        let (hwnd, id) = (screen.hwnd, screen.id());
+        self.keyboard = Some(id);
+        take_focus(hwnd);
+    }
+
+    fn toggle_dashboard_from_hotkey(&mut self) {
+        if !self.config.dashboard.enabled {
+            return;
+        }
+        let Some(i) = self.panel_screen() else {
+            #[cfg(feature = "game-safe")]
+            unsafe {
+                let shell = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+                if !shell.is_invalid() {
+                    let _ = SetForegroundWindow(shell);
+                }
+            }
+            return;
+        };
+        self.toggle_dashboard();
+        if self.screens[i].dashboard.wanted {
+            self.focus_dashboard_screen(i);
+        } else {
+            self.close_and_return_focus();
+        }
+    }
+
+    fn open_dashboard_page_from_hotkey(&mut self, page: crate::modules::dashboard::Page) {
+        if !self.config.dashboard.enabled {
+            return;
+        }
+        let Some(i) = self.panel_screen() else {
+            #[cfg(feature = "game-safe")]
+            unsafe {
+                let shell = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+                if !shell.is_invalid() {
+                    let _ = SetForegroundWindow(shell);
+                }
+            }
+            return;
+        };
+        self.open_dashboard_page(page);
+        if self.screens[i].dashboard.wanted {
+            self.focus_dashboard_screen(i);
+        } else {
+            self.close_and_return_focus();
         }
     }
 
@@ -5756,13 +6496,43 @@ impl App {
     }
 
     fn show_osd_unless_bar_mixer(&mut self) {
-        if self
-            .pointer_screen()
-            .is_some_and(|i| self.screens[i].mixer_from_bar)
-        {
+        let target = {
+            #[cfg(feature = "game-safe")]
+            {
+                let pointer = self.pointer_screen();
+                if !self.game_paused
+                    && self.config.osd.overlay_fullscreen
+                    && pointer.is_some_and(|i| self.screens[i].is_fullscreen)
+                {
+                    pointer
+                } else {
+                    self.osd_target_screen(pointer)
+                }
+            }
+            #[cfg(not(feature = "game-safe"))]
+            {
+                self.pointer_screen()
+            }
+        };
+        if target.is_some_and(|i| self.screens[i].mixer_from_bar) {
             return;
         }
-        self.show_osd();
+        if let Some(i) = target {
+            self.show_osd_on(i);
+        }
+    }
+
+    #[cfg(feature = "game-safe")]
+    fn osd_target_screen(&self, preferred: Option<usize>) -> Option<usize> {
+        if self.game_paused {
+            return None;
+        }
+        let i = preferred?;
+        if self.screens[i].is_fullscreen {
+            self.fallback_non_fullscreen_screen(Some(i))
+        } else {
+            Some(i)
+        }
     }
 
     /// Asks for every screen's brightness, which arrives as work.
@@ -5774,8 +6544,8 @@ impl App {
         }
     }
 
-    /// Brings the sliders out on the pointer's screen, over a full-screen app
-    /// too.
+    /// Brings the sliders out on the pointer's screen (or, under `game-safe`,
+    /// the highest-numbered non-fullscreen monitor if the pointer is on a game).
     fn show_osd(&mut self) {
         if let Some(i) = self.pointer_screen() {
             self.show_osd_on(i);
@@ -5783,6 +6553,42 @@ impl App {
     }
 
     fn show_osd_on(&mut self, i: usize) {
+        #[cfg(feature = "game-safe")]
+        {
+            if !self.game_paused
+                && self.config.osd.enabled
+                && self.config.osd.overlay_fullscreen
+                && self.screens.get(i).is_some_and(|s| s.is_fullscreen)
+                && !self.screens.iter().any(|s| s.session.wanted)
+            {
+                let screen = &self.screens[i];
+                self.bounded_osd.show(
+                    &self.gpu,
+                    &self.config,
+                    &self.theme.palette,
+                    &self.state,
+                    screen.rect,
+                    screen.scale,
+                    screen.monitor,
+                    Instant::now(),
+                );
+                // SAFETY: One-shot timer on our window (re-armed on every change).
+                unsafe {
+                    SetTimer(
+                        Some(self.control),
+                        TIMER_OSD,
+                        self.config.osd.hide_delay + 20,
+                        None,
+                    );
+                }
+                return;
+            }
+            self.bounded_osd.hide();
+        }
+        #[cfg(feature = "game-safe")]
+        let Some(i) = self.osd_target_screen(Some(i)) else {
+            return;
+        };
         // The control centre has the same sliders.
         if !self.config.osd.enabled || self.screens.iter().any(|s| s.session.wanted) {
             return;
@@ -5832,12 +6638,23 @@ impl App {
     /// card shows) so Esc and Enter reach it even when the control centre was
     /// only hovered open; without a primary flag, the pointer's screen.
     fn focus_confirm(&mut self) {
-        let Some(i) = self
+        let primary = self
             .screens
             .iter()
             .position(|s| s.primary)
-            .or_else(|| self.pointer_screen())
-        else {
+            .or_else(|| self.pointer_screen());
+        #[cfg(feature = "game-safe")]
+        let Some(i) = primary.and_then(|i| {
+            if self.game_paused || self.screens[i].is_fullscreen {
+                self.fallback_non_fullscreen_screen(Some(i))
+            } else {
+                Some(i)
+            }
+        }) else {
+            return;
+        };
+        #[cfg(not(feature = "game-safe"))]
+        let Some(i) = primary else {
             return;
         };
         let front = tracker::foreground_window();
@@ -6793,6 +7610,11 @@ impl App {
                 self.close_keyboard_drawers();
             }
             Action::Quit => self.quit = true,
+            Action::ToggleGamePause => {
+                #[cfg(feature = "game-safe")]
+                self.set_game_paused(!self.game_paused);
+            }
+            Action::FocusMonitor(direction) => self.focus_monitor(direction),
             Action::ReturnToWindows => {
                 self.close_keyboard_drawers();
                 if confirm(
@@ -7070,6 +7892,12 @@ impl App {
                 }
             }
             ["quit"] => self.quit = true,
+            ["game-pause", "on"] => self.set_game_paused(true),
+            ["game-pause", "off"] => self.set_game_paused(false),
+            ["game-pause", "toggle"] => {
+                #[cfg(feature = "game-safe")]
+                self.set_game_paused(!self.game_paused);
+            }
             ["reload"] => self.reload_config(),
             ["apps", "reload"] => self.reload_apps(),
             ["osd", "show"] => self.show_osd(),
@@ -7569,7 +8397,19 @@ impl App {
                 }
             }
             Event::Deactivated { hwnd } => {
-                if self.keyboard == Some(hwnd) && self.start_replaced.is_none() {
+                if self.super_single_tap_pending
+                    && self.screens.iter().any(|s| s.id() == hwnd)
+                {
+                    self.cancel_pending_super_tap();
+                    self.clear_super_leader();
+                    self.disarm_custom_super(false);
+                }
+                if self.pending_focus_return.is_some()
+                    && self.screens.iter().any(|s| s.id() == hwnd)
+                {
+                    self.cancel_pending_focus_return();
+                    self.close_keyboard_drawers();
+                } else if self.keyboard == Some(hwnd) && self.start_replaced.is_none() {
                     self.close_keyboard_drawers();
                 }
             }
@@ -7775,6 +8615,20 @@ impl App {
             }
             Event::Timer(TIMER_SECOND) => {
                 self.second();
+                #[cfg(feature = "game-safe")]
+                if self.anti_cheat_checked.elapsed() >= ENGINE_CHECK {
+                    self.anti_cheat_checked = Instant::now();
+                    let active = tracker::detect_active_anti_cheat();
+                    if active != tracker::is_anti_cheat_active() {
+                        tracker::set_anti_cheat_active(active);
+                        norbanner_shell::log::line(if active {
+                            "game-safe: active anti-cheat detected; pausing cross-process queries and raw mouse input"
+                        } else {
+                            "game-safe: anti-cheat no longer active; resuming normal game-safe operation"
+                        });
+                    }
+                    self.sync_raw_mouse();
+                }
                 self.look_at_corners();
                 // Wallpaper Engine starting or closing, while Norbanner runs:
                 // a look at the process list every few seconds (cheap).
@@ -7877,6 +8731,10 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_OSD);
                 }
+                #[cfg(feature = "game-safe")]
+                if self.bounded_osd.expired(now) {
+                    self.bounded_osd.hide();
+                }
                 self.hover(now);
             }
             Event::Timer(TIMER_NUMBERS) => {
@@ -7891,6 +8749,54 @@ impl App {
                     && hotkeys::super_numbers_enabled()
                     && !hotkeys::super_number_desktops();
                 self.show_app_numbers(win || custom);
+            }
+            Event::Timer(TIMER_RETURN_FOCUS) => {
+                let Some((target, since)) = self.pending_focus_return else {
+                    // SAFETY: Stop stale timer.
+                    unsafe {
+                        let _ = KillTimer(Some(self.control), TIMER_RETURN_FOCUS);
+                    }
+                    return;
+                };
+                if !Self::alt_held() || since.elapsed() >= Duration::from_millis(600) {
+                    self.cancel_pending_focus_return();
+                    let front = tracker::foreground_window();
+                    self.close_keyboard_drawers();
+                    let app = HWND(target as *mut _);
+                    // SAFETY: Read-only query; a window that is gone reads as false.
+                    let minimized =
+                        unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(app) }.as_bool();
+                    if !minimized
+                        && !app.is_invalid()
+                        && self.screens.iter().any(|s| s.id() == front)
+                    {
+                        shell_launcher::activate(&[target]);
+                    }
+                }
+            }
+            Event::Timer(TIMER_SUPER_LEADER) => {
+                self.clear_super_leader();
+                let open = self
+                    .screens
+                    .iter()
+                    .any(|s| s.launcher.wanted || s.session.wanted);
+                if self.super_armed.is_some() && !open && !self.super_single_tap_pending {
+                    self.disarm_custom_super(true);
+                }
+            }
+            Event::Timer(TIMER_SUPER_SINGLE_TAP) => {
+                self.cancel_pending_super_tap();
+                let target = self.custom_super_target();
+                let open = match target {
+                    CustomSuperTarget::Launcher => self.screens.iter().any(|s| s.launcher.wanted),
+                    CustomSuperTarget::Dashboard | CustomSuperTarget::Workspaces => {
+                        self.screens.iter().any(|s| s.dashboard.wanted)
+                    }
+                    CustomSuperTarget::None => true,
+                };
+                if !open {
+                    self.trigger_custom_super_target(target);
+                }
             }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
@@ -7946,6 +8852,24 @@ impl App {
                 }
             }
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
+            Event::Hotkey(hotkeys::HOTKEY_VOLUME_UP) => self.perform(Action::VolumeStep(1)),
+            Event::Hotkey(hotkeys::HOTKEY_VOLUME_DOWN) => self.perform(Action::VolumeStep(-1)),
+            Event::Hotkey(hotkeys::HOTKEY_VOLUME_MUTE) => {
+                self.perform(Action::ToggleMute);
+                self.show_osd();
+            }
+            Event::Hotkey(id)
+                if (hotkeys::HOTKEY_WORKSPACE_BASE..hotkeys::HOTKEY_WORKSPACE_BASE + 9)
+                    .contains(&id) =>
+            {
+                self.disarm_custom_super(false);
+                self.request_desktop(
+                    (id - hotkeys::HOTKEY_WORKSPACE_BASE) as usize,
+                    true,
+                    Vec::new(),
+                    None,
+                );
+            }
             Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
@@ -8092,6 +9016,58 @@ impl App {
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
 
+        if let Some(deadline) = self.super_leader_until {
+            if Instant::now() <= deadline {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
+                    VK_RSHIFT, VK_RWIN, VK_SHIFT,
+                };
+                let bare_mod = matches!(
+                    VIRTUAL_KEY(vk),
+                    VK_MENU
+                        | VK_LMENU
+                        | VK_RMENU
+                        | VK_CONTROL
+                        | VK_LCONTROL
+                        | VK_RCONTROL
+                        | VK_SHIFT
+                        | VK_LSHIFT
+                        | VK_RSHIFT
+                        | VK_LWIN
+                        | VK_RWIN
+                );
+                if bare_mod {
+                    return;
+                }
+                if (0x31..=0x39).contains(&vk)
+                    && !ctrl
+                    && !win
+                    && (!launcher_open || self.launcher.query.is_empty())
+                {
+                    let index = (vk - 0x31) as usize;
+                    self.cancel_pending_super_tap();
+                    self.clear_super_leader();
+                    if launcher_open {
+                        self.close_keyboard_drawers();
+                    }
+                    self.disarm_custom_super(false);
+                    if self.config.launcher.super_numbers == "desktops" {
+                        self.request_desktop(index, true, Vec::new(), None);
+                    } else {
+                        self.app_key(index, shift);
+                    }
+                    return;
+                }
+                if vk == VK_ESCAPE.0 && self.super_armed.is_some() && !launcher_open {
+                    self.cancel_pending_super_tap();
+                    self.clear_super_leader();
+                    self.disarm_custom_super(true);
+                    return;
+                }
+            }
+            self.clear_super_leader();
+        }
+
         let vk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk);
         if self
             .screens
@@ -8168,6 +9144,31 @@ impl App {
             && self.screens.iter().any(|s| s.dashboard.wanted)
         {
             self.perform(Action::CloseDrawers);
+            return;
+        }
+        if !launcher_open
+            && !session_open
+            && vk == VK_ESCAPE
+            && self
+                .screens
+                .iter()
+                .any(|s| s.dashboard_pinned && s.dashboard.wanted)
+        {
+            let now = Instant::now();
+            let scale = self.config.appearance.anim();
+            for screen in &mut self.screens {
+                if screen.dashboard.wanted {
+                    screen.dashboard.set(false, scale, now);
+                    screen.dashboard_pinned = false;
+                    screen.dash_state.select(
+                        crate::modules::dashboard::Page::Dashboard,
+                        scale,
+                        now,
+                    );
+                    screen.dirty = true;
+                }
+            }
+            self.close_and_return_focus();
             return;
         }
         if launcher_open {
@@ -9080,7 +10081,7 @@ impl App {
             } else {
                 on_bar
             };
-            if screen.is_fullscreen {
+            if screen.is_fullscreen && !screen.has_overlay_panel() {
                 screen.dashboard_dwell = None;
                 screen.osd_dwell = None;
                 screen.status_dwell = None;
@@ -9165,28 +10166,75 @@ impl App {
                     delay,
                     &mut next_dwell,
                 );
+                // When dashboard surfaces over a fullscreen game alongside the
+                // bar, moving onto the bar (or across the gap toward it) keeps
+                // both open instead of vanishing mid-travel. Never let the
+                // leave grace unpin a hotkey-opened dashboard before the
+                // pointer has actually reached the dashboard or bar.
+                let over_surfaced_bar = screen.is_fullscreen
+                    && screen.dashboard.wanted
+                    && (screen.windows.wanted
+                        || screen.folder.wanted
+                        || screen.tray.wanted
+                        || screen.status_preview.is_some()
+                        || pointer.is_some_and(|(x, y)| {
+                            let (bw, (sw, sh)) = (p.bar_width, p.size);
+                            let in_bar = bw > 1.0
+                                && match bar_edge {
+                                    Edge::Left => x <= bw + 8.0,
+                                    Edge::Right => x >= sw - bw - 8.0,
+                                    Edge::Top => y <= bw + 8.0,
+                                    Edge::Bottom => y >= sh - bw - 8.0,
+                                };
+                            let in_dock = p.dock_rect.is_some_and(|r| r.contains(x, y));
+                            in_bar || in_dock
+                        }));
+                let real_inside = inside || over_surfaced_bar;
                 if screen.dashboard_pinned {
-                    if inside {
+                    screen.dashboard_leave_at = None;
+                    if real_inside {
                         screen.dashboard_pinned = false;
                     }
-                } else if inside != screen.dashboard.wanted
-                    && screen.dash_state.workspace_drag.is_none()
-                {
-                    screen.dashboard.set(inside, scale, now);
-                    if inside {
-                        if screen.dash_state.page == crate::modules::dashboard::Page::Notifications
-                        {
-                            self.state.view_notifications();
+                } else {
+                    let mut keep_open = real_inside;
+                    if screen.is_fullscreen && screen.dashboard.wanted {
+                        if real_inside {
+                            screen.dashboard_leave_at = None;
+                        } else {
+                            let left_at = *screen.dashboard_leave_at.get_or_insert(now);
+                            let grace = Duration::from_millis(450);
+                            let elapsed = now.duration_since(left_at);
+                            if elapsed < grace {
+                                keep_open = true;
+                                let rem = grace - elapsed;
+                                if next_dwell.is_none_or(|d| rem < d) {
+                                    next_dwell = Some(rem);
+                                }
+                            }
                         }
                     } else {
-                        dashboard_closed = true;
-                        screen.dash_state.select(
-                            crate::modules::dashboard::Page::Dashboard,
-                            scale,
-                            now,
-                        );
+                        screen.dashboard_leave_at = None;
                     }
-                    screen.dirty = true;
+                    if keep_open != screen.dashboard.wanted
+                        && screen.dash_state.workspace_drag.is_none()
+                    {
+                        screen.dashboard.set(keep_open, scale, now);
+                        if keep_open {
+                            if screen.dash_state.page
+                                == crate::modules::dashboard::Page::Notifications
+                            {
+                                self.state.view_notifications();
+                            }
+                        } else {
+                            dashboard_closed = true;
+                            screen.dash_state.select(
+                                crate::modules::dashboard::Page::Dashboard,
+                                scale,
+                                now,
+                            );
+                        }
+                        screen.dirty = true;
+                    }
                 }
             } else {
                 screen.dashboard_dwell = None;
@@ -9584,7 +10632,7 @@ impl App {
                     && bubble_reached(pointer, reach, anchor, dock_edge);
                 let tile = hover_target(
                     tile.map(|(_, k)| k)
-                        .filter(|_| !panel_open && !screen.launcher.wanted),
+                        .filter(|&k| !panel_open && (!screen.launcher.wanted || k == bar::MORE)),
                     screen.folder.wanted || carrying,
                     &mut screen.folder_dwell,
                     now,
@@ -9598,11 +10646,13 @@ impl App {
                     screen.dirty = true;
                 }
                 // The second bar gives way to any panel it would be over.
+                let is_more = tile == Some(bar::MORE)
+                    || screen.bar_state.folder_open == Some(bar::MORE);
                 let blocked =
                     screen.bar_state.folder_open == Some(bar::MORE) && screen.strip_blocked();
                 let want = (tile.is_some() || over_bubble)
                     && !panel_open
-                    && !screen.launcher.wanted
+                    && (!screen.launcher.wanted || is_more)
                     && !blocked;
                 if want != screen.folder.wanted {
                     screen.folder.set(want, scale, now);
@@ -9907,6 +10957,8 @@ impl App {
             animating |= moving || screen.animating(now);
         }
         self.desktop_frame_drawn(now);
+        #[cfg(feature = "game-safe")]
+        self.sync_dwm_previews(now);
         if self.focus_pending && !self.screens.iter().any(|s| s.switching_windows(now)) {
             self.focus_pending = false;
             if !self.defer_window_scan() {
@@ -10020,6 +11072,36 @@ impl App {
         animating
     }
 
+    #[cfg(feature = "game-safe")]
+    fn sync_dwm_previews(&mut self, now: Instant) {
+        if self.game_paused {
+            self.dwm_previews.hide();
+            return;
+        }
+        let target = self
+            .screens
+            .iter()
+            .find(|s| {
+                !s.is_fullscreen
+                    && s.windows.progress(now) > 0.02
+                    && !s.window_thumb_slots.is_empty()
+            })
+            .map(|s| {
+                (
+                    s.rect,
+                    s.scale,
+                    s.windows.progress(now).clamp(0.0, 1.0),
+                    s.window_thumb_slots.clone(),
+                )
+            });
+        match target {
+            Some((rect, scale, alpha, slots)) => {
+                self.dwm_previews.sync(rect, scale, alpha, &slots);
+            }
+            None => self.dwm_previews.hide(),
+        }
+    }
+
     /// Runs the quick timer only while something needs it, so an idle shell
     /// sleeps in its message loop until something happens: the pointer poll
     /// while the mouse has just moved or something on the screens moves on
@@ -10027,7 +11109,11 @@ impl App {
     pub fn keep_polling(&mut self) {
         let now = Instant::now();
         let launcher = self.screens.iter().any(|s| s.launcher.wanted);
-        let poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
+        #[cfg_attr(
+            not(feature = "game-safe"),
+            expect(unused_mut, reason = "mutated only in game-safe builds")
+        )]
+        let mut poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
             || now.duration_since(self.pointer_seen) < POINTER_LINGER
             || self.state.notifications.has_banners()
             || self.state.workspace_notice.is_some()
@@ -10057,6 +11143,21 @@ impl App {
                 .iter()
                 .any(|s| s.drag.is_some() || s.pressed.is_some())
             || self.desks.iter().any(|d| d.drag.is_some());
+        #[cfg(feature = "game-safe")]
+        let all_hidden = self.game_paused || self.screens.iter().all(|s| s.is_fullscreen);
+        #[cfg(feature = "game-safe")]
+        let poll_interval = if !self.raw_mouse_active && !all_hidden {
+            poll = true;
+            100
+        } else {
+            33
+        };
+        #[cfg(feature = "game-safe")]
+        if all_hidden {
+            poll = false;
+        }
+        #[cfg(not(feature = "game-safe"))]
+        let poll_interval = 33;
         let border = self.config.frame_depth();
         let logo = self
             .state
@@ -10065,13 +11166,17 @@ impl App {
             .is_some_and(|(_, logo)| logo.frames.len() > 1)
             && self.screens.iter().any(|s| shows_logo(s, border));
         for (timer, want, running, every) in [
-            (TIMER_POLL, poll, &mut self.poll_running, 33),
+            (TIMER_POLL, poll, &mut self.poll_running, poll_interval),
             (TIMER_LOGO, logo, &mut self.logo_running, LOGO_EVERY),
         ] {
-            if want == *running {
+            let interval_changed = timer == TIMER_POLL && want && every != self.poll_interval_ms;
+            if want == *running && !interval_changed {
                 continue;
             }
             *running = want;
+            if timer == TIMER_POLL {
+                self.poll_interval_ms = if want { every } else { 0 };
+            }
             // SAFETY: Starts or stops a timer on our own window.
             unsafe {
                 if want {
@@ -10227,6 +11332,20 @@ fn listen_to_mouse(control: HWND) {
         norbanner_shell::log::line(&format!("raw mouse input: {error}"));
         NO_RAW_MOUSE.store(true, Ordering::Relaxed);
     }
+}
+
+/// Unregisters raw mouse input while a fullscreen game or anti-cheat is active.
+#[cfg(feature = "game-safe")]
+fn unlisten_to_mouse() {
+    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
+    let device = RAWINPUTDEVICE {
+        usUsagePage: 0x01,
+        usUsage: 0x02,
+        dwFlags: RIDEV_REMOVE,
+        hwndTarget: HWND::default(),
+    };
+    // SAFETY: Valid device descriptor removing our own process's raw mouse sink.
+    let _ = unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
 fn wake(control: isize) {
@@ -10612,5 +11731,112 @@ mod tests {
         assert!(check.due(last + UPDATE_EVERY));
         // A clock set back does not hold the next look off.
         assert!(check.due(last - Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn picks_lowest_numbered_non_fullscreen_screen() {
+        let screens = [(10, true), (20, false), (30, false), (40, true)];
+        let monitors = [(10, 1), (20, 2), (30, 3), (40, 4)];
+        // Monitor 1 is fullscreen -> lowest free is monitor 2 (index 1).
+        assert_eq!(pick_lowest_non_fullscreen(&screens, &monitors), Some(1));
+        // Monitor numbering independent of Vec order.
+        let monitors_reordered = [(10, 4), (20, 3), (30, 1), (40, 2)];
+        assert_eq!(
+            pick_lowest_non_fullscreen(&screens, &monitors_reordered),
+            Some(2)
+        );
+        // All fullscreen -> None.
+        let all_full = [(10, true), (20, true)];
+        assert_eq!(pick_lowest_non_fullscreen(&all_full, &monitors), None);
+    }
+
+    #[test]
+    fn picks_configured_fallback_screen_when_not_fullscreen() {
+        let screens = [
+            (10, "mon-1", true),
+            (20, "mon-2", false),
+            (30, "mon-3", false),
+        ];
+        let monitors = [(10, 1), (20, 2), (30, 3)];
+        let mut fallbacks = std::collections::BTreeMap::new();
+        fallbacks.insert("mon-1".into(), "mon-3".into());
+        // Configured fallback mon-3 is available -> pick it over lowest free (mon-2).
+        assert_eq!(
+            pick_fallback_screen(Some(0), &screens, &monitors, &fallbacks),
+            Some(2)
+        );
+        // When configured fallback is also fullscreen -> fall back to lowest non-fullscreen.
+        let screens_fb_full = [
+            (10, "mon-1", true),
+            (20, "mon-2", false),
+            (30, "mon-3", true),
+        ];
+        assert_eq!(
+            pick_fallback_screen(Some(0), &screens_fb_full, &monitors, &fallbacks),
+            Some(1)
+        );
+        // Without a configured fallback -> lowest non-fullscreen (mon-2).
+        assert_eq!(
+            pick_fallback_screen(Some(0), &screens, &monitors, &std::collections::BTreeMap::new()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn matches_bare_exe_to_cached_apps_and_pins() {
+        let mut known = HashMap::new();
+        known.insert(
+            "code.exe".into(),
+            r"c:\users\dev\appdata\local\programs\microsoft vs code\code.exe".into(),
+        );
+        let pins = [r"c:\program files\google\chrome\application\chrome.exe"];
+        let apps = vec![
+            norbanner_shell::apps::App {
+                id: r"shell:AppsFolder\HoYoPlay.ZenlessZoneZero".into(),
+                name: "Zenless Zone Zero".into(),
+                search: "zenless zone zero".into(),
+            },
+            norbanner_shell::apps::App {
+                id: r"shell:AppsFolder\{1AC14E77}\notepad.exe".into(),
+                name: "Notepad".into(),
+                search: "notepad".into(),
+            },
+        ];
+        // Known path cache hit.
+        assert_eq!(
+            match_exe_to_app_id("Code.exe", &known, pins, &apps).as_deref(),
+            Some(r"c:\users\dev\appdata\local\programs\microsoft vs code\code.exe")
+        );
+        // Pinned exe leaf match.
+        assert_eq!(
+            match_exe_to_app_id("chrome.exe", &known, pins, &apps).as_deref(),
+            Some(r"c:\program files\google\chrome\application\chrome.exe")
+        );
+        // Start Menu exact exe leaf match.
+        assert_eq!(
+            match_exe_to_app_id("notepad.exe", &known, pins, &apps).as_deref(),
+            Some(r"shell:AppsFolder\{1AC14E77}\notepad.exe")
+        );
+        // Start Menu normalized stem match (`zenlesszonezero` == `Zenless Zone Zero`).
+        assert_eq!(
+            match_exe_to_app_id("ZenlessZoneZero.exe", &known, pins, &apps).as_deref(),
+            Some(r"shell:AppsFolder\HoYoPlay.ZenlessZoneZero")
+        );
+        // Unmatched returns None.
+        assert_eq!(match_exe_to_app_id("unknown_tool.exe", &known, pins, &apps), None);
+    }
+
+    #[test]
+    fn picks_adjacent_monitor_spatially() {
+        // Screen 0 is main (0,0), Screen 1 is left (-1920,0), Screen 2 is right (1920,0).
+        let origins = [(0, 0), (-1920, 0), (1920, 0)];
+        // From main (0): left -> 1, right -> 2.
+        assert_eq!(pick_adjacent_monitor(0, &origins, -1), Some(1));
+        assert_eq!(pick_adjacent_monitor(0, &origins, 1), Some(2));
+        // From left (1): right -> 0, left wraps -> 2.
+        assert_eq!(pick_adjacent_monitor(1, &origins, 1), Some(0));
+        assert_eq!(pick_adjacent_monitor(1, &origins, -1), Some(2));
+        // Single monitor -> None.
+        assert_eq!(pick_adjacent_monitor(0, &[(0, 0)], -1), None);
     }
 }

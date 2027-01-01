@@ -972,6 +972,22 @@ fn catalogue(config: &Config) -> Vec<Item> {
     );
     add(
         TOOLS,
+        "monitor_left",
+        word("action_monitor_left"),
+        word("action_monitor_focus_desc"),
+        icons::CHEVRON_LEFT,
+        Kind::Run(Action::FocusMonitor(-1)),
+    );
+    add(
+        TOOLS,
+        "monitor_right",
+        word("action_monitor_right"),
+        word("action_monitor_focus_desc"),
+        icons::CHEVRON_RIGHT,
+        Kind::Run(Action::FocusMonitor(1)),
+    );
+    add(
+        TOOLS,
         "tasks",
         s.task_manager,
         word("cmd_tasks_desc"),
@@ -1033,6 +1049,15 @@ fn catalogue(config: &Config) -> Vec<Item> {
         word("return_windows_desc"),
         icons::LOGOUT,
         Kind::Run(Action::ReturnToWindows),
+    );
+    #[cfg(feature = "game-safe")]
+    add(
+        TOOLS,
+        "gamepause",
+        word("action_game_pause"),
+        word("action_game_pause_desc"),
+        icons::PAUSE,
+        Kind::Run(Action::ToggleGamePause),
     );
     add(
         ENDING,
@@ -2351,8 +2376,11 @@ fn tools() -> [(char, Action); TOOL_COUNT] {
 }
 
 fn tools_width(config: &Config, side: f32, gap: f32, d: f32) -> f32 {
+    let hide_clipboard = cfg!(feature = "game-safe");
+    let hide_emoji = !config.launcher.show_emoji || cfg!(feature = "game-safe");
     let count = TOOL_COUNT
-        - usize::from(!config.launcher.show_emoji)
+        - usize::from(hide_clipboard)
+        - usize::from(hide_emoji)
         - usize::from(!config.launcher.show_return_to_windows);
     count as f32 * (side + gap) - gap + 10. * d
 }
@@ -2438,7 +2466,9 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
 fn draw_tools(ui: &mut Ui, mut x: f32, cy: f32, side: f32, gap: f32, m: &Metrics) {
     let pal = *ui.pal;
     for (k, (glyph, action)) in tools().into_iter().enumerate() {
-        if (glyph == icons::MOOD && !ui.config.launcher.show_emoji)
+        if (glyph == icons::CONTENT_PASTE && cfg!(feature = "game-safe"))
+            || (glyph == icons::MOOD
+                && (!ui.config.launcher.show_emoji || cfg!(feature = "game-safe")))
             || (glyph == icons::LOGOUT && !ui.config.launcher.show_return_to_windows)
         {
             continue;

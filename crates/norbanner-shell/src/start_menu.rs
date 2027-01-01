@@ -11,22 +11,29 @@
 
 use std::{sync::mpsc, thread, time::Duration};
 
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::{
+    Foundation::CloseHandle,
+    System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    },
+};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, CloseHandle, HWND},
-        System::Threading::{
-            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-            QueryFullProcessImageNameW,
-        },
+        Foundation::{COLORREF, HWND},
         UI::WindowsAndMessaging::{
             FindWindowExW, GWL_EXSTYLE, GetLayeredWindowAttributes, GetWindowLongPtrW,
             GetWindowThreadProcessId, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
             WS_EX_LAYERED, WS_EX_TRANSPARENT,
         },
     },
-    core::{PWSTR, w},
+    core::w,
 };
+#[cfg(not(feature = "game-safe"))]
+use windows::core::PWSTR;
 
+#[cfg(not(feature = "game-safe"))]
 const HOST: &str = "\\startmenuexperiencehost.exe";
 const HIDDEN: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 /// How long a shell that is closing waits for Start to be given back.
@@ -50,25 +57,39 @@ pub fn window() -> Option<HWND> {
 
 fn is_start(hwnd: HWND) -> bool {
     let mut pid = 0;
-    let mut path = [0u16; 1024];
-    let mut len = path.len() as u32;
-    // SAFETY: Read-only queries; the handle is closed before returning.
+    // SAFETY: Read-only window PID query.
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
-        let read = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &raw mut len,
-        );
-        let _ = CloseHandle(process);
-        read.is_ok()
-            && String::from_utf16_lossy(&path[..len as usize])
-                .to_lowercase()
-                .ends_with(HOST)
+    }
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(feature = "game-safe")]
+    {
+        crate::tracker::process_name_by_pid(pid)
+            .is_some_and(|name| name.eq_ignore_ascii_case("startmenuexperiencehost.exe"))
+    }
+    #[cfg(not(feature = "game-safe"))]
+    {
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        // SAFETY: Read-only queries; the handle is closed before returning.
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let read = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &raw mut len,
+            );
+            let _ = CloseHandle(process);
+            read.is_ok()
+                && String::from_utf16_lossy(&path[..len as usize])
+                    .to_lowercase()
+                    .ends_with(HOST)
+        }
     }
 }
 

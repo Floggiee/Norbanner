@@ -3,12 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getLauncherPins, pinStatus, installUpdate, isGameSafe, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
-  editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, getBarPins, getGamePause, getLauncherPins, pinStatus, installUpdate, isGameSafe, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart, setGamePause,
   BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type PinDesktop, type BarStyle, type Config, type DesktopIconSize, type DesktopsPlacement, type GnomeDockCorners, type GnomeDockShape, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type ScreenCorner, type UpdateInfo,
 } from "./config";
 import { BarPins, reorderGroup, usePins } from "./BarPins";
-import { BarMonitorList } from "./BarMonitors";
+import { BarMonitorList, FullscreenFallbackList } from "./BarMonitors";
 import { IconThemeControls } from "./IconThemeControls";
 import { Card, ListEditor, OrderedList, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -275,7 +275,6 @@ function lyricsSourceLabel(t: Texts, value: LyricsSource): string {
 const withCurrent = (options: readonly string[], current: string) =>
   options.includes(current) ? options : [current, ...options];
 
-const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
 const SUPER_CHORDS = [
   "alt+space",
   "alt+shift+space",
@@ -305,6 +304,7 @@ export function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
   const [gameSafe, setGameSafe] = useState(false);
+  const [gamePaused, setGamePaused] = useState(false);
   /** How many setups came from a file: the gallery looks again after each. */
   const [setups, setSetups] = useState(0);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
@@ -331,7 +331,10 @@ export function App() {
     getAutostart().then(setAutostartState).catch(() => setAutostartState(false));
     loadWallpaperPreview().then(setWallpaper);
     getVersion().then(setVersion).catch(() => {});
-    isGameSafe().then(setGameSafe).catch(() => {});
+    isGameSafe().then((safe) => {
+      setGameSafe(safe);
+      if (safe) getGamePause().then(setGamePaused).catch(() => {});
+    }).catch(() => {});
     claudeStatusCommand().then(setClaudeCommand).catch((e) => setError(String(e)));
   }, []);
 
@@ -605,6 +608,7 @@ export function App() {
     { section: "bar", label: t.hoverDelay, hint: t.hoverDelayHint, target: "bar-position", keywords: "hover delay preview audio volume slider timer windows" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size taskbar app icon size tamaño iconos barra pequeño mediano grande small large" },
     { section: "bar", label: t.barMonitors, hint: t.barMonitorsHint, target: "bar-position", keywords: "bar monitors monitor pantalla screen principal primary selected elegir" },
+    { section: "bar", label: t.fullscreenFallback, hint: t.fullscreenFallbackHint, target: "bar-position", keywords: "fullscreen fallback monitor screen game safe osd panel" },
     { section: "bar", label: t.barDefaultTitle, hint: t.barDefaultTitleHint, target: "bar-elements", keywords: "bar name nombre titulo título title default defecto ventana window escritorio activa" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
@@ -679,6 +683,7 @@ export function App() {
     { section: "sound", label: t.brightness, target: "osd", keywords: "brightness brillo" },
     { section: "sound", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
     { section: "sound", label: t.osdPosition, hint: t.osdPositionHint, target: "osd", keywords: "position posición borde edge arriba abajo top bottom" },
+    { section: "sound", label: t.osdOverlayFullscreen, hint: t.osdOverlayFullscreenHint, target: "osd", keywords: "osd overlay fullscreen game safe audio volume slider" },
     { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar control centre centro wifi bluetooth temporizador timer bloquear" },
     { section: "panels", label: t.confirmPower, hint: t.confirmPowerHint, target: "session", keywords: "confirm confirmation confirmar confirmacion apagar reiniciar shutdown restart reboot power encendido" },
     { section: "desktop", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
@@ -747,9 +752,12 @@ export function App() {
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
     { section: "shortcuts", label: t.session, target: "shortcut-main", keywords: "hotkey shortcut atajo sesion session" },
     { section: "shortcuts", label: t.winNumbers, target: "shortcut-main", keywords: "linux win windows number numero 1 2 3 4 desktop escritorio workspace app ventana atajo shortcut" },
+    { section: "shortcuts", label: t.workspaceNumbersModifier, hint: t.workspaceNumbersModifierHint, target: "shortcut-main", keywords: "workspace desktop number modifier ctrl win alt 1 2 3 4 game safe" },
     { section: "shortcuts", label: t.superKey, hint: t.superKeyHint, target: "shortcut-super", keywords: "super key chord alt space f13 f24 double tap grace period number workspace app tecla super" },
     { section: "shortcuts", label: t.superDoubleTap, hint: t.superDoubleTapHint, target: "shortcut-super", keywords: "double tap super dashboard commands launcher doble toque" },
+    { section: "shortcuts", label: t.superDeferLauncher, hint: t.superDeferLauncherHint, target: "shortcut-super", keywords: "wait defer delay launcher double tap chord flash super" },
     { section: "shortcuts", label: t.superNumbers, target: "shortcut-super", keywords: "super number linux desktop workspace app 1 2 3 4" },
+    { section: "shortcuts", label: t.superLeaderMs, hint: t.superLeaderMsHint, target: "shortcut-super", keywords: "super leader tap press timeout ms game safe" },
     ...Object.entries(t.commandNames as Record<string, string>).map(([id, label]) => ({
       section: "shortcuts" as Section, label, target: "shortcut-commands", keywords: `shortcut hotkey command atajo tecla comando ${id}`,
     })),
@@ -777,6 +785,20 @@ export function App() {
     return 1;
   };
   const searchResults = tokens.length === 0 ? [] : searchEntries
+    .filter((entry) => {
+      if (gameSafe && (
+        entry.label === t.desktopSampleScreen
+        || entry.label === t.showEmoji
+        || entry.label === t.winNumbers
+      )) return false;
+      if (!gameSafe && (
+        entry.label === t.workspaceNumbersModifier
+        || entry.label === t.superLeaderMs
+        || entry.label === t.fullscreenFallback
+        || entry.label === t.osdOverlayFullscreen
+      )) return false;
+      return true;
+    })
     .filter((entry) => tokens.every((token) => normalizeText(
       [entry.label, entry.hint ?? "", entry.keywords ?? "", sectionLabel(t, entry.section)].join(" "),
     ).includes(token)))
@@ -784,6 +806,31 @@ export function App() {
     .slice(0, 14);
 
   const claudeStatusLine = claudeCommand && `"statusLine": ${JSON.stringify({ type: "command", command: claudeCommand, padding: 0 })}`;
+
+  const commandNames = t.commandNames as Record<string, string>;
+  const superEnabled = !!config.launcher.superKeyEnabled;
+  const superChord = (config.launcher.superKey ?? "alt+space").trim().toLowerCase();
+  const launcherHotkey = config.launcher.hotkey || "none";
+  const dashboardHotkey = config.launcher.shortcuts?.dashboard || "none";
+  const workspacesHotkey = config.launcher.shortcuts?.workspaces || "none";
+  const mainShortcutOptions = (current: string, allowBareSuper: boolean, others: string[]) => {
+    const used = new Set(others.filter((v) => v && v !== "none"));
+    const list: string[] = [];
+    const add = (value: string) => {
+      if (!list.includes(value)) list.push(value);
+    };
+    if (superEnabled && (!used.has("custom_super") || current === "custom_super")) {
+      add("custom_super");
+    }
+    if (allowBareSuper && !gameSafe) add("super");
+    for (const chord of ["alt+space", "ctrl+space", ...SUPER_CHORDS]) {
+      if (superEnabled && chord === superChord) continue;
+      if (used.has(chord) && chord !== current) continue;
+      add(chord);
+    }
+    add("none");
+    return withCurrent(list, current).map((value) => ({ value, label: hotkeyLabel(value) }));
+  };
 
   const pages: Record<Section, ReactNode> = {
     wallpaper: <>
@@ -1098,10 +1145,12 @@ export function App() {
           <Toggle label={t.desktopWallpaper} checked={config.desktop?.wallpaper ?? true}
             onChange={(wallpaper) => change({ desktop: { wallpaper } })} />
         </SubRow>
-        <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSampleScreen}>
-          <Toggle label={t.desktopSampleScreen} checked={config.desktop?.sampleScreen ?? true}
-            onChange={(sampleScreen) => change({ desktop: { sampleScreen } })} />
-        </SubRow>
+        {!gameSafe ? (
+          <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSampleScreen}>
+            <Toggle label={t.desktopSampleScreen} checked={config.desktop?.sampleScreen ?? true}
+              onChange={(sampleScreen) => change({ desktop: { sampleScreen } })} />
+          </SubRow>
+        ) : null}
         <SubRow open={config.desktop?.enabled ?? true} label={t.hoverEffect}>
           <Select label={t.hoverEffect} value={config.desktop?.hoverEffect ?? "lift"}
             options={HOVER_EFFECTS.map((value) => ({ value, label: hoverLabel(t, value) }))}
@@ -1285,6 +1334,11 @@ export function App() {
           hint={t.barMonitorsChooseHint} stacked>
           <BarMonitorList t={t} config={config} change={change} />
         </SubRow>
+        {gameSafe ? (
+          <Row label={t.fullscreenFallback} hint={t.fullscreenFallbackHint} stacked>
+            <FullscreenFallbackList t={t} config={config} change={change} />
+          </Row>
+        ) : null}
         <Row label={t.replaceTaskbar} hint={t.replaceTaskbarHint}>
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}
             onChange={(replaceTaskbar) => change({ general: { replaceTaskbar } })} />
@@ -1717,10 +1771,12 @@ export function App() {
           <Stepper label={t.dashboardWidth} min={1} max={3} value={config.launcher.dashboardWidth ?? 1}
             onChange={(dashboardWidth) => change({ launcher: { dashboardWidth } })} />
         </SubRow>
-        <Row label={t.showEmoji}>
-          <Toggle label={t.showEmoji} checked={config.launcher.showEmoji ?? true}
-            onChange={(showEmoji) => change({ launcher: { showEmoji } })} />
-        </Row>
+        {!gameSafe ? (
+          <Row label={t.showEmoji}>
+            <Toggle label={t.showEmoji} checked={config.launcher.showEmoji ?? true}
+              onChange={(showEmoji) => change({ launcher: { showEmoji } })} />
+          </Row>
+        ) : null}
         <Row label={t.showReturnToWindows}>
           <Toggle label={t.showReturnToWindows} checked={config.launcher.showReturnToWindows ?? true}
             onChange={(showReturnToWindows) => change({ launcher: { showReturnToWindows } })} />
@@ -1841,6 +1897,12 @@ export function App() {
             ]}
             onChange={(position) => change({ osd: { position } })} />
         </Row>
+        {gameSafe ? (
+          <Row label={t.osdOverlayFullscreen} hint={t.osdOverlayFullscreenHint}>
+            <Toggle label={t.osdOverlayFullscreen} checked={!!config.osd.overlayFullscreen}
+              onChange={(overlayFullscreen) => change({ osd: { overlayFullscreen } })} />
+          </Row>
+        ) : null}
       </Card>
       <Card id="audio" title={t.audio}>
         <Row label={t.maxVolume}>
@@ -1860,25 +1922,46 @@ export function App() {
     shortcuts: <>
       <Card id="shortcut-main" title={t.navShortcuts}>
         <Row label={t.launcher}>
-          <Select label={t.launcher} value={config.launcher.hotkey}
-            options={withCurrent(
-              config.launcher.superKeyEnabled || config.launcher.hotkey === "custom_super"
-                ? ["custom_super", ...HOTKEYS]
-                : HOTKEYS,
-              config.launcher.hotkey,
-            ).map((value) => ({ value, label: hotkeyLabel(value) }))}
+          <Select label={t.launcher} value={launcherHotkey}
+            options={mainShortcutOptions(launcherHotkey, true, [dashboardHotkey, workspacesHotkey])}
             onChange={(hotkey) => change({ launcher: { hotkey } })} />
+        </Row>
+        <Row label={commandNames.dashboard}>
+          <Select label={commandNames.dashboard} value={dashboardHotkey}
+            options={mainShortcutOptions(dashboardHotkey, false, [launcherHotkey, workspacesHotkey])}
+            onChange={(hotkey) => change({ launcher: { shortcuts: { dashboard: hotkey === "none" ? "" : hotkey } } })} />
+        </Row>
+        <Row label={commandNames.workspaces}>
+          <Select label={commandNames.workspaces} value={workspacesHotkey}
+            options={mainShortcutOptions(workspacesHotkey, false, [launcherHotkey, dashboardHotkey])}
+            onChange={(hotkey) => change({ launcher: { shortcuts: { workspaces: hotkey === "none" ? "" : hotkey } } })} />
         </Row>
         <Row label={t.session}>
           <Select label={t.session} value={config.session.hotkey}
             options={withCurrent(["ctrl+alt+end", "ctrl+alt+home", "none"], config.session.hotkey).map((value) => ({ value, label: hotkeyLabel(value) }))}
             onChange={(hotkey) => change({ session: { hotkey } })} />
         </Row>
-        <Row label={t.winNumbers} hint={config.launcher.winNumbers === "desktops" ? t.winNumbersDesktopsHint : t.winNumbersAppsHint}>
-          <Segmented<"apps" | "desktops"> label={t.winNumbers} value={config.launcher.winNumbers ?? "apps"}
-            options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
-            onChange={(winNumbers) => change({ launcher: { winNumbers } })} />
-        </Row>
+        {gameSafe ? (
+          <Row label={t.workspaceNumbersModifier} hint={t.workspaceNumbersModifierHint}>
+            <Select label={t.workspaceNumbersModifier}
+              value={config.launcher.workspaceNumbersModifier ?? "ctrl+win"}
+              options={[
+                { value: "ctrl+win", label: "Ctrl + Win" },
+                { value: "ctrl+alt", label: "Ctrl + Alt" },
+                { value: "alt", label: "Alt" },
+                { value: "none", label: t.hotkeyNone },
+              ]}
+              onChange={(workspaceNumbersModifier) => change({
+                launcher: { workspaceNumbersModifier: workspaceNumbersModifier as "ctrl+win" | "ctrl+alt" | "alt" | "none" },
+              })} />
+          </Row>
+        ) : (
+          <Row label={t.winNumbers} hint={config.launcher.winNumbers === "desktops" ? t.winNumbersDesktopsHint : t.winNumbersAppsHint}>
+            <Segmented<"apps" | "desktops"> label={t.winNumbers} value={config.launcher.winNumbers ?? "apps"}
+              options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
+              onChange={(winNumbers) => change({ launcher: { winNumbers } })} />
+          </Row>
+        )}
       </Card>
       <Card id="shortcut-super" title={t.superKey} hint={t.superKeyHint}>
         <Row label={t.superKeyEnable} hint={t.superKeyEnableHint}>
@@ -1897,10 +1980,12 @@ export function App() {
             <Select label={t.superDoubleTap} value={config.launcher.superDoubleTap ?? "none"}
               options={[
                 { value: "none", label: t.hotkeyNone },
+                { value: "launcher", label: t.superDoubleTapLauncher },
                 { value: "commands", label: t.superDoubleTapCommands },
                 { value: "dashboard", label: t.superDoubleTapDashboard },
+                { value: "workspaces", label: t.superDoubleTapWorkspaces },
               ]}
-              onChange={(superDoubleTap) => change({ launcher: { superDoubleTap: superDoubleTap as "none" | "commands" | "dashboard" } })} />
+              onChange={(superDoubleTap) => change({ launcher: { superDoubleTap: superDoubleTap as "none" | "launcher" | "commands" | "dashboard" | "workspaces" } })} />
           </Row>
           {(config.launcher.superDoubleTap ?? "none") !== "none" ? (
             <Row label={t.superDoubleTapMs} hint={t.superDoubleTapMsHint}>
@@ -1910,21 +1995,35 @@ export function App() {
                 onChange={(superDoubleTapMs) => change({ launcher: { superDoubleTapMs } })} />
             </Row>
           ) : null}
-          <Row label={t.superNumbers} hint={t.superNumbersHint}>
+          {((config.launcher.superDoubleTap ?? "none") !== "none" || (gameSafe && !!config.launcher.superNumbersEnabled)) ? (
+            <Row label={t.superDeferLauncher} hint={t.superDeferLauncherHint}>
+              <Toggle label={t.superDeferLauncher} checked={!!config.launcher.superDeferLauncher}
+                onChange={(superDeferLauncher) => change({ launcher: { superDeferLauncher } })} />
+            </Row>
+          ) : null}
+          <Row label={t.superNumbers} hint={gameSafe ? t.superNumbersSafeHint : t.superNumbersHint}>
             <Toggle label={t.superNumbers} checked={!!config.launcher.superNumbersEnabled}
               onChange={(superNumbersEnabled) => change({ launcher: { superNumbersEnabled } })} />
           </Row>
-          {config.launcher.superNumbersEnabled ? (
+          {config.launcher.superNumbersEnabled ? <>
             <Row label={t.superNumbersMode}
               hint={config.launcher.superNumbers === "desktops" ? t.superNumbersDesktopsHint : t.superNumbersAppsHint}>
               <Segmented<"apps" | "desktops"> label={t.superNumbersMode} value={config.launcher.superNumbers ?? "apps"}
                 options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
                 onChange={(superNumbers) => change({ launcher: { superNumbers } })} />
             </Row>
-          ) : null}
+            {gameSafe ? (
+              <Row label={t.superLeaderMs} hint={t.superLeaderMsHint}>
+                <Stepper label={t.superLeaderMs} min={250} max={3000} step={50}
+                  value={config.launcher.superLeaderMs ?? 800}
+                  format={(v) => `${v} ms`}
+                  onChange={(superLeaderMs) => change({ launcher: { superLeaderMs } })} />
+              </Row>
+            ) : null}
+          </> : null}
         </> : null}
       </Card>
-      <CommandShortcuts t={t} config={config} change={change} />
+      <CommandShortcuts t={t} config={config} change={change} gameSafe={gameSafe} />
     </>,
     performance: <>
       <Card id="performance-profile" title={t.performance} hint={t.performanceIntro}>
@@ -2134,6 +2233,16 @@ export function App() {
               <p className="game-safe-title">{t.gameSafeBannerTitle}</p>
               <p className="game-safe-detail">{t.gameSafeBannerBody}</p>
             </div>
+            <button
+              type="button"
+              className={`game-safe-action${gamePaused ? " active" : ""}`}
+              onClick={() => {
+                const next = !gamePaused;
+                setGamePause(next).then(setGamePaused).catch(() => {});
+              }}
+            >
+              {gamePaused ? t.gameSafeResumeButton : t.gameSafePauseButton}
+            </button>
           </section>
         ) : null}
         {update && !updateHidden ? (

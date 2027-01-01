@@ -4,29 +4,239 @@
 //! and display name: the lowercase executable path or, for packaged (Store) apps
 //! and web apps that Windows lists on their own, `shell:AppsFolder\<AppUserModelID>`.
 
-use std::{
-    collections::HashMap,
-    sync::atomic::{AtomicU32, Ordering},
-};
+#[cfg(feature = "game-safe")]
+use std::sync::atomic::AtomicBool;
+use std::{collections::HashMap, sync::Mutex};
 
-static FULLSCREEN_PID: AtomicU32 = AtomicU32::new(0);
+static FULLSCREEN_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+#[cfg(feature = "game-safe")]
+static GAME_PAUSED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "game-safe")]
+static ANTI_CHEAT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Records the PID currently running fullscreen (or `0` when none), so
-/// `game-safe` builds skip `OpenProcess` calls against protected games.
+/// Records the single PID currently running fullscreen (or `0` when none).
 pub fn set_fullscreen_pid(pid: u32) {
-    FULLSCREEN_PID.store(pid, Ordering::Relaxed);
+    if let Ok(mut list) = FULLSCREEN_PIDS.lock() {
+        list.clear();
+        if pid != 0 {
+            list.push(pid);
+        }
+    }
 }
 
-/// Returns whether `pid` is the currently active fullscreen app PID.
+/// Records all PIDs currently running fullscreen across all monitors,
+/// so `game-safe` builds skip `OpenProcess` calls against protected games
+/// even when another monitor holds focus.
+pub fn set_fullscreen_pids(pids: &[u32]) {
+    if let Ok(mut list) = FULLSCREEN_PIDS.lock() {
+        list.clear();
+        for &pid in pids {
+            if pid != 0 && !list.contains(&pid) {
+                list.push(pid);
+            }
+        }
+    }
+}
+
+/// Returns whether `pid` is currently running fullscreen on any monitor.
 #[must_use]
 pub fn is_fullscreen_pid(pid: u32) -> bool {
-    pid != 0 && FULLSCREEN_PID.load(Ordering::Relaxed) == pid
+    pid != 0 && FULLSCREEN_PIDS.lock().is_ok_and(|list| list.contains(&pid))
 }
 
 /// Returns whether any monitor currently has an active fullscreen app.
 #[must_use]
 pub fn has_fullscreen_pid() -> bool {
-    FULLSCREEN_PID.load(Ordering::Relaxed) != 0
+    FULLSCREEN_PIDS.lock().is_ok_and(|list| !list.is_empty())
+}
+
+/// Sets whether manual pause-for-gaming mode is active.
+#[cfg(feature = "game-safe")]
+pub fn set_game_paused(paused: bool) {
+    GAME_PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns whether manual pause-for-gaming mode is active.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn is_game_paused() -> bool {
+    GAME_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Sets whether a session-active anti-cheat engine was detected.
+#[cfg(feature = "game-safe")]
+pub fn set_anti_cheat_active(active: bool) {
+    ANTI_CHEAT_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns whether a session-active anti-cheat engine is currently active.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn is_anti_cheat_active() -> bool {
+    ANTI_CHEAT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Returns whether `pid` must be protected from `OpenProcess` / cross-process
+/// inspection under `game-safe` builds (either running fullscreen on any
+/// monitor, manual game pause is on, or an active anti-cheat was detected).
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn is_protected_pid(pid: u32) -> bool {
+    pid != 0 && (is_game_paused() || is_anti_cheat_active() || is_fullscreen_pid(pid))
+}
+
+/// Detects session-active anti-cheat services or helper processes without
+/// calling `OpenProcess` on any process. Intentionally skips always-on boot
+/// drivers (such as `vgk`) so Norbanner does not stay locked while idle.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn detect_active_anti_cheat() -> bool {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+            Services::{
+                CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+                SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+            },
+        },
+    };
+
+    const SERVICES: &[windows::core::PCWSTR] = &[
+        w!("HoYoKProtect"),
+        w!("ACE-GAME"),
+        w!("EasyAntiCheat"),
+        w!("EasyAntiCheat_EOS"),
+        w!("BEService"),
+        w!("BEDaisy"),
+        w!("xhunter1"),
+    ];
+    const PROCESSES: &[&str] = &[
+        "sguard64.exe",
+        "sguardsvc64.exe",
+        "ace-tray.exe",
+        "easyanticheat.exe",
+        "easyanticheat_eos.exe",
+        "beservice.exe",
+        "gamemon.des",
+        "gamemon64.des",
+        "hoyokprotect.exe",
+    ];
+
+    // SAFETY: Read-only service status queries; all handles are closed before returning.
+    unsafe {
+        if let Ok(scm) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) {
+            let mut running = false;
+            for &name in SERVICES {
+                if let Ok(service) = OpenServiceW(scm, name, SERVICE_QUERY_STATUS) {
+                    let mut status = SERVICE_STATUS::default();
+                    if QueryServiceStatus(service, &mut status).is_ok()
+                        && status.dwCurrentState == SERVICE_RUNNING
+                    {
+                        running = true;
+                    }
+                    let _ = CloseServiceHandle(service);
+                    if running {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseServiceHandle(scm);
+            if running {
+                return true;
+            }
+        }
+
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
+        while more {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase();
+            if PROCESSES.iter().any(|&target| name == target) {
+                found = true;
+                break;
+            }
+            more = Process32NextW(snapshot, &raw mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+/// Scans top-level windows in front-to-back order to find the PID of a
+/// fullscreen window covering each monitor in `screens`, even when focus is on
+/// a different monitor.
+#[must_use]
+pub fn fullscreen_windows_per_monitor(screens: &[RECT]) -> Vec<Option<u32>> {
+    struct Search<'a> {
+        screens: &'a [RECT],
+        found: Vec<Option<u32>>,
+        own_pid: u32,
+    }
+    unsafe extern "system" fn proc_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` points to `Search` which outlives `EnumWindows`.
+        let search = unsafe { &mut *(lparam.0 as *mut Search<'_>) };
+        if search.found.iter().all(Option::is_some) {
+            return BOOL(0);
+        }
+        // SAFETY: Read-only window queries on a handle from EnumWindows.
+        unsafe {
+            if hwnd.is_invalid()
+                || !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || is_cloaked(hwnd)
+                || is_desktop(hwnd)
+                || is_task_switcher(hwnd)
+            {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == search.own_pid {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let overlay = ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0 != 0
+                || (ex & WS_EX_TOPMOST.0 != 0
+                    && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0);
+            if overlay {
+                return BOOL(1);
+            }
+            for (slot, &rect) in search.found.iter_mut().zip(search.screens) {
+                if slot.is_none() && fills_screen(hwnd, rect) {
+                    *slot = Some(pid);
+                }
+            }
+        }
+        BOOL(i32::from(!search.found.iter().all(Option::is_some)))
+    }
+    let mut search = Search {
+        screens,
+        found: vec![None; screens.len()],
+        // SAFETY: Plain query.
+        own_pid: unsafe { GetCurrentProcessId() },
+    };
+    if !screens.is_empty() {
+        // SAFETY: `search` outlives the synchronous enumeration.
+        unsafe {
+            let _ = EnumWindows(Some(proc_cb), LPARAM(&raw mut search as isize));
+        }
+    }
+    search.found
 }
 
 /// Returns the PID owning `window`, or `0` if unavailable.
@@ -548,6 +758,14 @@ pub fn caption_button_at(point: POINT, screen: RECT) -> bool {
         }
         // Apps that draw their own title bar (browsers, Office) answer with
         // the same hit-test codes, which Windows needs for Snap layouts.
+        #[cfg(feature = "game-safe")]
+        {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            if is_protected_pid(pid) {
+                return false;
+            }
+        }
         let position = ((point.y as u32 & 0xFFFF) << 16 | (point.x as u32 & 0xFFFF)) as isize;
         let mut hit = 0usize;
         let answered = SendMessageTimeoutW(
@@ -685,6 +903,68 @@ fn is_app_window(hwnd: HWND, show_other_workspaces: bool) -> bool {
     }
 }
 
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn process_name_by_pid(pid: u32) -> Option<String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: Read-only ToolHelp snapshot; no process handle is opened.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = None;
+        let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
+        while more {
+            if entry.th32ProcessID == pid {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+                if !name.is_empty() {
+                    found = Some(name.to_ascii_lowercase());
+                }
+                break;
+            }
+            more = Process32NextW(snapshot, &raw mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+#[cfg_attr(
+    not(feature = "game-safe"),
+    expect(dead_code, reason = "used by game-safe builds and unit tests")
+)]
+fn protected_app_id(
+    aumid: Option<String>,
+    exe_name: Option<String>,
+    class: &str,
+    pid: u32,
+) -> String {
+    if let Some(aumid) = aumid.filter(|s| !s.is_empty()) {
+        return format!("{APPS_FOLDER}{aumid}");
+    }
+    if let Some(name) = exe_name.filter(|s| !s.is_empty()) {
+        return name.to_ascii_lowercase();
+    }
+    if !class.is_empty() {
+        return format!("protected:{class}");
+    }
+    format!("protected:{pid}")
+}
+
 fn app_id(hwnd: HWND) -> Option<String> {
     if class_name(hwnd) == FRAME_HOST_CLASS {
         return window_aumid(hwnd).map(|aumid| format!("{APPS_FOLDER}{aumid}"));
@@ -696,8 +976,13 @@ fn app_id(hwnd: HWND) -> Option<String> {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         #[cfg(feature = "game-safe")]
-        if is_fullscreen_pid(pid) || window_fills_its_monitor(hwnd) {
-            return None;
+        if is_protected_pid(pid) || window_fills_its_monitor(hwnd) {
+            return Some(protected_app_id(
+                window_aumid(hwnd),
+                process_name_by_pid(pid),
+                &class_name(hwnd),
+                pid,
+            ));
         }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
 
@@ -1207,5 +1492,30 @@ mod tests {
     fn normalize_id_should_keep_packaged_app_ids_untouched() {
         let id = "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
         assert_eq!(normalize_id(id), id);
+    }
+
+    #[test]
+    fn protected_app_id_prefers_aumid_then_exe_then_class_then_pid() {
+        assert_eq!(
+            protected_app_id(
+                Some("App.Id".into()),
+                Some("ZenlessZoneZero.exe".into()),
+                "UnityWndClass",
+                42
+            ),
+            "shell:AppsFolder\\App.Id"
+        );
+        assert_eq!(
+            protected_app_id(None, Some("ZenlessZoneZero.exe".into()), "UnityWndClass", 42),
+            "zenlesszonezero.exe"
+        );
+        assert_eq!(
+            protected_app_id(None, Some(String::new()), "UnityWndClass", 42),
+            "protected:UnityWndClass"
+        );
+        assert_eq!(
+            protected_app_id(None, None, "", 42),
+            "protected:42"
+        );
     }
 }

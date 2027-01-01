@@ -485,6 +485,10 @@ section!(
         /// `\\?\DISPLAY#…`, or `\\.\DISPLAY1` when Windows has none) that
         /// show the bar in `selected` mode.
         selected: Vec<String> = Vec::new(),
+        /// Optional per-monitor fallback target when fullscreen is active on
+        /// the key monitor (maps source monitor id -> fallback monitor id).
+        fullscreen_fallbacks: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new(),
     }
 );
 
@@ -841,10 +845,18 @@ section!(
         super_double_tap: String = "none".into(),
         /// Maximum time between two Super taps to trigger the double-tap action, in ms.
         super_double_tap_ms: u32 = 250,
+        /// When enabled, wait for the double-tap / leader window before opening
+        /// the launcher on a single custom Super tap so it never flashes open.
+        super_defer_launcher: bool = false,
         /// Whether Super+1…9 and Ctrl+Super+1…9 switch apps/desktops.
         super_numbers_enabled: bool = false,
         /// What Super+1 … Super+9 do: `apps` (Standard) or `desktops` (Linux style).
         super_numbers: String = "apps".into(),
+        /// Modifier held with `1`…`9` to switch desktops in game-safe builds
+        /// via `RegisterHotKey`: `ctrl+win`, `ctrl+alt`, `alt`, or `none`.
+        workspace_numbers_modifier: String = "ctrl+win".into(),
+        /// How long the custom Super tap-then-press leader window stays open, in ms.
+        super_leader_ms: u32 = 800,
         /// Shortcuts that run a launcher command from anywhere: the
         /// command's id (`wallpaper`, `neon`…) and its keys
         /// (`ctrl+shift+w` or `super+d`).
@@ -885,6 +897,9 @@ section!(
         /// Where along the edge they come out, and so where resting the
         /// pointer opens them: `top`, `center` or `bottom`.
         position: String = "center".into(),
+        /// In `game-safe` builds, show a small dynamically-bounded OSD pill on
+        /// the fullscreen game monitor instead of routing it to a fallback screen.
+        overlay_fullscreen: bool = false,
     }
 );
 
@@ -1848,6 +1863,12 @@ impl Config {
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty() && seen.insert(id.clone()))
             .collect();
+        self.bar.monitors.fullscreen_fallbacks =
+            std::mem::take(&mut self.bar.monitors.fullscreen_fallbacks)
+                .into_iter()
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                .filter(|(k, v)| !k.is_empty() && !v.is_empty() && k != v)
+                .collect();
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1916,13 +1937,28 @@ impl Config {
         if self.launcher.super_key.is_empty() {
             self.launcher.super_key = "alt+space".into();
         }
-        if !matches!(self.launcher.super_double_tap.as_str(), "commands" | "dashboard") {
+        if !matches!(
+            self.launcher.super_double_tap.as_str(),
+            "launcher" | "commands" | "dashboard" | "workspaces"
+        ) {
             self.launcher.super_double_tap = "none".into();
         }
         self.launcher.super_double_tap_ms = self.launcher.super_double_tap_ms.clamp(100, 600);
         if self.launcher.super_numbers != "desktops" {
             self.launcher.super_numbers = "apps".into();
         }
+        self.launcher.workspace_numbers_modifier = self
+            .launcher
+            .workspace_numbers_modifier
+            .trim()
+            .to_ascii_lowercase();
+        if !matches!(
+            self.launcher.workspace_numbers_modifier.as_str(),
+            "ctrl+win" | "ctrl+alt" | "alt" | "none"
+        ) {
+            self.launcher.workspace_numbers_modifier = "ctrl+win".into();
+        }
+        self.launcher.super_leader_ms = self.launcher.super_leader_ms.clamp(250, 3000);
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
             .into_iter()
@@ -2284,6 +2320,64 @@ mod tests {
         assert_eq!(config.launcher.win_numbers, "desktops");
         config.launcher.win_numbers = "windows?".into();
         assert_eq!(config.sanitized().launcher.win_numbers, "apps");
+    }
+
+    #[test]
+    fn workspace_modifier_and_super_leader_ms_are_sanitized() {
+        let mut config = Config::default();
+        assert_eq!(config.launcher.workspace_numbers_modifier, "ctrl+win");
+        assert_eq!(config.launcher.super_leader_ms, 800);
+        assert!(!config.launcher.super_defer_launcher);
+
+        config.launcher.workspace_numbers_modifier = "  CTRL+ALT ".into();
+        config.launcher.super_leader_ms = 50;
+        let config = config.sanitized();
+        assert_eq!(config.launcher.workspace_numbers_modifier, "ctrl+alt");
+        assert_eq!(config.launcher.super_leader_ms, 250);
+
+        let mut config = Config::default();
+        config.launcher.workspace_numbers_modifier = "invalid".into();
+        config.launcher.super_leader_ms = 9999;
+        let config = config.sanitized();
+        assert_eq!(config.launcher.workspace_numbers_modifier, "ctrl+win");
+        assert_eq!(config.launcher.super_leader_ms, 3000);
+
+        let mut config = Config::default();
+        config.launcher.workspace_numbers_modifier = "none".into();
+        assert_eq!(config.sanitized().launcher.workspace_numbers_modifier, "none");
+        let mut config = Config::default();
+        config.launcher.workspace_numbers_modifier = "alt".into();
+        assert_eq!(config.sanitized().launcher.workspace_numbers_modifier, "alt");
+    }
+
+    #[test]
+    fn fullscreen_fallbacks_and_workspaces_double_tap_are_sanitized() {
+        let mut config = Config::default();
+        config
+            .bar
+            .monitors
+            .fullscreen_fallbacks
+            .insert(" mon-a ".into(), " mon-b ".into());
+        config
+            .bar
+            .monitors
+            .fullscreen_fallbacks
+            .insert("mon-c".into(), "mon-c".into());
+        config
+            .bar
+            .monitors
+            .fullscreen_fallbacks
+            .insert("mon-d".into(), "  ".into());
+        config
+            .bar
+            .monitors
+            .fullscreen_fallbacks
+            .insert("".into(), "mon-b".into());
+        config.launcher.super_double_tap = "workspaces".into();
+        let config = config.sanitized();
+        assert_eq!(config.bar.monitors.fullscreen_fallbacks.len(), 1);
+        assert_eq!(config.bar.monitors.fullscreen_fallbacks["mon-a"], "mon-b");
+        assert_eq!(config.launcher.super_double_tap, "workspaces");
     }
 
     #[test]
@@ -3055,6 +3149,7 @@ mod tests {
         let bar = BarMonitors {
             mode: BarMonitorsMode::Primary,
             selected: vec!["c".into()],
+            ..BarMonitors::default()
         };
         assert_eq!(bar.visible(&monitors), [false, true, false]);
         // No primary reported: the first monitor stands in.
@@ -3068,12 +3163,14 @@ mod tests {
         let bar = BarMonitors {
             mode: BarMonitorsMode::Selected,
             selected: vec!["B".into(), "c".into(), "gone".into()],
+            ..BarMonitors::default()
         };
         assert_eq!(bar.visible(&monitors), [false, true, true]);
         // The primary is not forced on when another chosen monitor is here.
         let only_secondary = BarMonitors {
             mode: BarMonitorsMode::Selected,
             selected: vec!["c".into()],
+            ..BarMonitors::default()
         };
         assert_eq!(only_secondary.visible(&monitors), [false, false, true]);
     }
@@ -3085,12 +3182,14 @@ mod tests {
         let empty = BarMonitors {
             mode: BarMonitorsMode::Selected,
             selected: Vec::new(),
+            ..BarMonitors::default()
         };
         assert_eq!(empty.visible(&monitors), [false, true, false]);
         // Chosen monitors are all disconnected.
         let disconnected = BarMonitors {
             mode: BarMonitorsMode::Selected,
             selected: vec!["gone".into(), "also-gone".into()],
+            ..BarMonitors::default()
         };
         assert_eq!(disconnected.visible(&monitors), [false, true, false]);
     }

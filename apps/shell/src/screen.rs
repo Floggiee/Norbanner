@@ -33,7 +33,8 @@ use windows::{
                 SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
                 WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE,
                 WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
                 WS_POPUP,
             },
@@ -284,6 +285,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             });
             LRESULT(0)
         }
+        // Absorb Alt key-up while our window holds focus so Windows doesn't
+        // translate it into a menu-bar activation cue.
+        WM_SYSKEYUP => LRESULT(0),
         WM_CHAR => {
             if let Some(c) = char::from_u32(wparam.0 as u32)
                 && !c.is_control()
@@ -534,6 +538,12 @@ pub struct Screen {
     pub bar_hovered: bool,
     /// When the pointer left a bar that hides, until it goes.
     pub bar_left: Option<Instant>,
+    /// Animated reveal (0..=1) of the borderless bar when launcher/dashboard
+    /// surfaces over a fullscreen monitor.
+    fs_bar_reveal: Anim,
+    /// Grace timestamp when leaving a dashboard surfaced over fullscreen, so
+    /// moving across to the surfaced bar does not close it mid-travel.
+    pub dashboard_leave_at: Option<Instant>,
     /// Bottom dock visibility (0..=1) for `gnome` style auto-hide.
     dock_reveal: Anim,
     pub dock_hovered: bool,
@@ -549,7 +559,12 @@ pub struct Screen {
     /// 1 while a full-screen app is in front: the frame folds away.
     fullscreen: Anim,
     pub is_fullscreen: bool,
+    /// Opt-in in `game-safe` builds: allows launcher/dashboard + borderless bar
+    /// to surface over a fullscreen monitor when explicitly opened.
+    pub allow_fullscreen_overlay: bool,
     pub hits: Vec<Hit>,
+    /// Thumbnail slot rectangles from the last `window_list::draw`, in logical pixels.
+    pub window_thumb_slots: Vec<(isize, Rect)>,
     /// The strips reserved along this monitor's edges.
     pub exclusive: crate::exclusive::Exclusive,
     /// Last frame's surface, in logical pixels, for hit testing.
@@ -758,6 +773,7 @@ impl Screen {
             windows: Drawer::default(),
             folder: Drawer::default(),
             window_app: None,
+            window_thumb_slots: Vec::new(),
             destination_scroll: Default::default(),
             dashboard_pinned: false,
             session_pinned: false,
@@ -787,6 +803,8 @@ impl Screen {
             bar_width: Anim::new(-1.0),
             bar_hovered: false,
             bar_left: None,
+            fs_bar_reveal: Anim::new(0.0),
+            dashboard_leave_at: None,
             dock_reveal: Anim::new(-1.0),
             dock_hovered: false,
             dock_left: None,
@@ -795,6 +813,7 @@ impl Screen {
             show_bar: true,
             fullscreen: Anim::new(0.0),
             is_fullscreen: false,
+            allow_fullscreen_overlay: false,
             hits: Vec::new(),
             exclusive: crate::exclusive::Exclusive::default(),
             scene: Scene::default(),
@@ -862,6 +881,13 @@ impl Screen {
             return;
         }
         self.is_fullscreen = fullscreen;
+        #[cfg(feature = "game-safe")]
+        if fullscreen {
+            self.fullscreen.snap(1.0);
+        } else {
+            self.fullscreen.set(0.0, Curve::Emphasized, anim_scale, now);
+        }
+        #[cfg(not(feature = "game-safe"))]
         self.fullscreen.set(
             if fullscreen { 1.0 } else { 0.0 },
             Curve::Emphasized,
@@ -897,6 +923,17 @@ impl Screen {
             self.keyboard_until = None;
             self.windows.set(false, anim_scale, now);
             self.folder.set(false, anim_scale, now);
+            self.fs_bar_reveal.snap(0.0);
+            self.dashboard_leave_at = None;
+            #[cfg(feature = "game-safe")]
+            if !self.hidden {
+                // SAFETY: Hides our own window immediately so no topmost
+                // transparent overlay lingers over a game while animating out.
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                }
+                self.hidden = true;
+            }
         } else if self.hidden {
             // SAFETY: Shows our own window again without focusing it.
             unsafe {
@@ -931,16 +968,15 @@ impl Screen {
 
     /// Whether a panel that can show directly over a full-screen app is open
     /// (or the custom Super key is held and awaiting a tap/chord).
-    /// Under `--features game-safe`, fullscreen game monitors stay strictly hidden.
     #[cfg(feature = "game-safe")]
-    fn has_overlay_panel(&self) -> bool {
-        false
+    pub fn has_overlay_panel(&self) -> bool {
+        self.allow_fullscreen_overlay && (self.launcher.wanted || self.dashboard.wanted)
     }
 
     /// Whether a panel that can show directly over a full-screen app is open
     /// (or the custom Super key is held and awaiting a tap/chord).
     #[cfg(not(feature = "game-safe"))]
-    fn has_overlay_panel(&self) -> bool {
+    pub fn has_overlay_panel(&self) -> bool {
         self.osd.wanted
             || self.launcher.wanted
             || self.dashboard.wanted
@@ -949,11 +985,22 @@ impl Screen {
             || crate::hotkeys::custom_super_held()
     }
 
+    /// Whether the launcher or dashboard is currently surfacing over a
+    /// fullscreen monitor (so the bar should appear borderless alongside it).
+    fn panel_over_fullscreen(&self) -> bool {
+        let allowed = if cfg!(feature = "game-safe") {
+            self.allow_fullscreen_overlay
+        } else {
+            true
+        };
+        allowed && self.is_fullscreen && (self.launcher.wanted || self.dashboard.wanted)
+    }
+
     /// Shows the shell window topmost if it was hidden for a full-screen app,
     /// so focus and panels appear immediately over it.
     pub fn reveal(&mut self) {
         #[cfg(feature = "game-safe")]
-        if self.is_fullscreen {
+        if self.is_fullscreen && !self.has_overlay_panel() {
             return;
         }
         if self.hidden {
@@ -976,6 +1023,14 @@ impl Screen {
 
     /// Whether the window is still up over a full-screen app with nothing left
     /// to show: one more draw hides it, and the app is presented directly.
+    #[cfg(feature = "game-safe")]
+    pub fn lingers(&self, _state: &SystemState, now: Instant) -> bool {
+        self.is_fullscreen && !self.hidden && !self.has_overlay_panel() && !self.animating(now)
+    }
+
+    /// Whether the window is still up over a full-screen app with nothing left
+    /// to show: one more draw hides it, and the app is presented directly.
+    #[cfg(not(feature = "game-safe"))]
     pub fn lingers(&self, state: &SystemState, now: Instant) -> bool {
         self.is_fullscreen
             && !self.hidden
@@ -1006,6 +1061,7 @@ impl Screen {
             || self.folder.animating(now)
             || self.dash_state.animating(now)
             || self.bar_width.animating(now)
+            || self.fs_bar_reveal.animating(now)
             || self.dock_reveal.animating(now)
     }
 
@@ -1078,6 +1134,19 @@ impl Screen {
         let t = ctx.t;
         let (w, h) = self.logical_size();
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
+        let panel_over_fs = self.panel_over_fullscreen();
+        let bar_reveal_target = if panel_over_fs { 1.0 } else { 0.0 };
+        if (self.fs_bar_reveal.target() - bar_reveal_target).abs() > 0.01 {
+            let curve = if panel_over_fs {
+                Curve::ExpressiveFastSpatial
+            } else {
+                Curve::Emphasized
+            };
+            self.fs_bar_reveal
+                .set(bar_reveal_target, curve, config.appearance.anim(), now);
+        }
+        let bar_reveal = self.fs_bar_reveal.value(now).clamp(0.0, 1.0);
+        let bar_fs = (fs * (1.0 - bar_reveal)).clamp(0.0, 1.0);
         let whole = |depth: f32| edge_px(depth, self.scale) as f32 / self.scale;
         // A bar with a look of its own goes without the frame: the panels stand
         // beside it instead of growing out of it.
@@ -1095,11 +1164,14 @@ impl Screen {
         let effective_side = if gnome { Side::Top } else { config.bar.side };
         let full_bar = if gnome {
             bar::gnome_top_bar_height(config, self.scale)
+        } else if bar_reveal > 0.01 && fs > 0.01 {
+            bar::width(t.bar_inner, border, t.padding.small)
         } else {
             bar::width_for(config, self.scale)
         };
         let bar_target = if self.show_bar
             && (config.bar.persistent
+                || panel_over_fs
                 || self.bar_hovered
                 || self.status_preview.is_some()
                 || self.notifications.wanted
@@ -1107,13 +1179,13 @@ impl Screen {
         {
             full_bar
         } else {
-            frame
+            border
         };
         let bar_w = whole(animated_bar_width(
             &mut self.bar_width,
             bar_target,
             self.show_bar,
-            fs,
+            bar_fs,
             config.appearance.anim(),
             now,
         ))
@@ -1126,6 +1198,7 @@ impl Screen {
         let dock_want = gnome
             && self.show_bar
             && (!config.bar.gnome_dock_auto_hide
+                || panel_over_fs
                 || self.dock_hovered
                 || self.windows.wanted
                 || self.folder.wanted
@@ -1139,7 +1212,7 @@ impl Screen {
                 self.dock_reveal
                     .set(target, Curve::ExpressiveDefaultSpatial, config.appearance.anim(), now);
             }
-            (self.dock_reveal.value(now) * (1.0 - fs)).clamp(0.0, 1.0)
+            (self.dock_reveal.value(now) * (1.0 - bar_fs)).clamp(0.0, 1.0)
         } else {
             self.dock_reveal.snap(0.0);
             0.0
@@ -1917,10 +1990,16 @@ impl Screen {
         );
 
         let fs = self.fullscreen.value(now);
+        let bar_reveal = self.fs_bar_reveal.value(now).clamp(0.0, 1.0);
+        let bar_fs = (fs * (1.0 - bar_reveal)).clamp(0.0, 1.0);
         let power_confirm = state.confirm_power.is_some();
         // What shows over a full-screen app too: the power confirmation,
         // sliders, and any explicitly opened launcher/dashboard/session panel.
-        let over = power_confirm || self.has_overlay_panel();
+        let over = if cfg!(feature = "game-safe") {
+            self.has_overlay_panel()
+        } else {
+            power_confirm || self.has_overlay_panel()
+        };
         if self.is_fullscreen && fs >= 0.999 && !self.animating(now) && !over {
             if !self.hidden {
                 // SAFETY: Hides our own window so the full-screen app can be
@@ -2069,10 +2148,11 @@ impl Screen {
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let bar_tokens = Tokens::for_bar(config, self.scale);
         let gnome_top_tokens = Tokens::for_gnome_top_bar(config, self.scale);
-        let dock_reveal = (self.dock_reveal.value(now) * (1.0 - fs)).clamp(0.0, 1.0);
+        let dock_reveal = (self.dock_reveal.value(now) * (1.0 - bar_fs)).clamp(0.0, 1.0);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
         let mut hits = Vec::new();
+        let mut window_thumb_slots = Vec::new();
         let mut drawn_dock: Option<Rect> = None;
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
@@ -2133,14 +2213,26 @@ impl Screen {
                     bar_state.app_tiles.clear();
                     bar_state.folder_tiles.clear();
                 }
-            } else if show_bar && placements.bar_width > config.frame_depth() + 1.0 {
+            } else if show_bar
+                && placements.bar_width
+                    > (if bar_reveal > 0.01 && fs > 0.01 {
+                        placements.border
+                    } else {
+                        config.frame_depth()
+                    }) + 1.0
+            {
+                let frame_depth = if bar_reveal > 0.01 && fs > 0.01 {
+                    placements.border
+                } else {
+                    config.frame_depth()
+                };
                 let full = bar::width(
                     bar_tokens.bar_inner,
-                    config.frame_depth(),
+                    frame_depth,
                     bar_tokens.padding.small,
                 );
-                let reveal = ((placements.bar_width - config.frame_depth())
-                    / (full - config.frame_depth()).max(1.0))
+                let reveal = ((placements.bar_width - frame_depth)
+                    / (full - frame_depth).max(1.0))
                 .clamp(0.0, 1.0);
                 ui.p.clip(bar_rect);
                 let full_rect = match config.bar.side {
@@ -2266,7 +2358,15 @@ impl Screen {
                 ui.block(card);
             }
             drawer(&mut ui, &placements.windows, |ui, r| {
-                window_list::draw(ui, r, window_app, monitor, destination_scroll);
+                window_list::draw(
+                    ui,
+                    r,
+                    window_app,
+                    monitor,
+                    destination_scroll,
+                    placements.windows.clip,
+                    &mut window_thumb_slots,
+                );
             });
             // Subtle grabber pills inside the hover notches.
             for notch in [placements.dashboard_notch, placements.osd_notch]
@@ -2353,6 +2453,7 @@ impl Screen {
             }
         })?;
         self.hits = hits;
+        self.window_thumb_slots = window_thumb_slots;
         self.placements.dock_rect = drawn_dock;
         // A slow present can run past the end of the slide. Draw its final
         // position even if there are no new input events to wake the shell.

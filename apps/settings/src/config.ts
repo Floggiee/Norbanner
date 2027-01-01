@@ -145,7 +145,11 @@ export interface Config {
     persistent: boolean;
     scale?: number;
     /** Which monitors show the bar, and the chosen ids in `selected` mode. */
-    monitors: { mode: BarMonitorMode; selected: string[] };
+    monitors: {
+      mode: BarMonitorMode;
+      selected: string[];
+      fullscreenFallbacks?: Record<string, string>;
+    };
     /** What the active-window item reads on the bare desktop; blank uses "Norbanner". */
     defaultTitle?: string;
     /** Image file for the logo; empty uses Norbanner's. */
@@ -230,10 +234,15 @@ export interface Config {
     /** Opt-in custom Super key chord (e.g. `alt+space`, `f13`). */
     superKeyEnabled?: boolean;
     superKey?: string;
-    superDoubleTap?: "none" | "commands" | "dashboard";
+    superDoubleTap?: "none" | "launcher" | "commands" | "dashboard" | "workspaces";
     superDoubleTapMs?: number;
+    superDeferLauncher?: boolean;
     superNumbersEnabled?: boolean;
     superNumbers?: "apps" | "desktops";
+    /** Direct modifier + 1..9 workspace shortcut in game-safe builds. */
+    workspaceNumbersModifier?: "ctrl+win" | "ctrl+alt" | "alt" | "none";
+    /** Tap-then-press leader window timeout in ms for game-safe builds. */
+    superLeaderMs?: number;
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -244,6 +253,8 @@ export interface Config {
     enableMixer?: boolean;
     /** Where along the edge the sliders come out. */
     position?: "top" | "center" | "bottom";
+    /** Show a small bounded OSD card directly over fullscreen games in game-safe builds. */
+    overlayFullscreen?: boolean;
   };
   session: {
     enabled: boolean; dragThreshold: number; hotkey: string;
@@ -379,6 +390,8 @@ export const logoPreview = (path: string, cover: boolean) => invoke<string | nul
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 export const isGameSafe = () => invoke<boolean>("is_game_safe");
+export const getGamePause = () => invoke<boolean>("get_game_pause");
+export const setGamePause = (paused: boolean) => invoke<boolean>("set_game_pause", { paused });
 
 export interface UpdateInfo {
   version: string;

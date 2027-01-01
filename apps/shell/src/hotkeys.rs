@@ -127,6 +127,10 @@ pub struct CustomSuper<'a> {
     pub chord: &'a str,
     pub numbers_enabled: bool,
     pub number_desktops: bool,
+    #[expect(dead_code, reason = "used by game-safe builds in hotkeys_safe.rs")]
+    pub workspace_numbers_modifier: &'a str,
+    #[expect(dead_code, reason = "used by game-safe builds in hotkeys_safe.rs")]
+    pub volume_keys: bool,
 }
 
 static CUSTOM_SUPER_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -239,6 +243,11 @@ fn super_mods_match(
 pub const HOTKEY_LAUNCHER: i32 = 1;
 pub const HOTKEY_SESSION: i32 = 2;
 pub const HOTKEY_SUPER: i32 = 3;
+pub const HOTKEY_VOLUME_UP: i32 = 10;
+pub const HOTKEY_VOLUME_DOWN: i32 = 11;
+pub const HOTKEY_VOLUME_MUTE: i32 = 12;
+/// Direct workspace hotkeys (`modifier + 1..9`) used in game-safe builds.
+pub const HOTKEY_WORKSPACE_BASE: i32 = 20;
 /// Shortcuts of launcher commands have ids from here on, in the order they
 /// were given to [`Hooks::configure`].
 pub const HOTKEY_COMMANDS: i32 = 100;

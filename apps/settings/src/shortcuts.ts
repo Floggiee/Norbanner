@@ -7,6 +7,7 @@ export const SHORTCUT_COMMANDS = [
   "widgets", "icons", "folder",
   "calc", "keyboard", "screenshot",
   "dashboard", "weather", "workspaces", "media", "notifications",
+  "monitor_left", "monitor_right",
   "tasks", "settings",
   "lock", "sleep",
 ] as const;

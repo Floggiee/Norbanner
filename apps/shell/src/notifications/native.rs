@@ -3,17 +3,22 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(feature = "game-safe"))]
 use windows::Win32::{
-    Foundation::{CloseHandle, HWND},
+    Foundation::CloseHandle,
     System::Threading::{
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
     },
+};
+use windows::Win32::{
+    Foundation::HWND,
     UI::WindowsAndMessaging::{
         GetClassNameW, GetWindowThreadProcessId, InternalGetWindowText, IsWindowVisible, SW_HIDE,
         ShowWindowAsync,
     },
 };
+#[cfg(not(feature = "game-safe"))]
 use windows::core::PWSTR;
 
 static REPLACING: AtomicBool = AtomicBool::new(false);
@@ -66,29 +71,30 @@ pub(crate) fn hide_if_toast(hwnd: HWND) -> bool {
             return false;
         }
         #[cfg(feature = "game-safe")]
-        if norbanner_shell::tracker::is_fullscreen_pid(pid) {
-            return false;
-        }
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
+        let shell = norbanner_shell::tracker::process_name_by_pid(pid)
+            .is_some_and(|name| name.eq_ignore_ascii_case("shellexperiencehost.exe"));
+        #[cfg(not(feature = "game-safe"))]
+        let shell = {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut path = [0u16; 1024];
+            let mut length = path.len() as u32;
+            let image = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut length,
+            );
+            let _ = CloseHandle(process);
+            if image.is_err() {
+                return false;
+            }
+            let path = String::from_utf16_lossy(&path[..length as usize]);
+            path.rsplit('\\')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("ShellExperienceHost.exe"))
         };
-        let mut path = [0u16; 1024];
-        let mut length = path.len() as u32;
-        let image = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &mut length,
-        );
-        let _ = CloseHandle(process);
-        if image.is_err() {
-            return false;
-        }
-        let path = String::from_utf16_lossy(&path[..length as usize]);
-        let shell = path
-            .rsplit('\\')
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("ShellExperienceHost.exe"));
         // Only hide this showing. Explorer remains free to show later toasts
         // after Norbanner exits or the replacement is turned off.
         shell && ShowWindowAsync(hwnd, SW_HIDE).as_bool()

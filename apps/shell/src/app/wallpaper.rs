@@ -131,7 +131,14 @@ impl App {
 
     /// Whether the colours and the glass come from a picture of the screen:
     /// a wallpaper program draws what no file has.
+    ///
+    /// Under `--features game-safe`, screen capture is compiled out, so palette
+    /// extraction always reads the wallpaper (or Wallpaper Engine preview) from
+    /// disk instead.
     pub(super) fn samples_screen(&self) -> bool {
+        if cfg!(feature = "game-safe") {
+            return false;
+        }
         self.config.desktop.sample_screen
             && !self.config.desktop.wallpaper
             && self.wall_setting.is_none()

@@ -666,6 +666,21 @@ page::before {
   color: var(--m3-tertiary);
   white-space: nowrap;
 }
+.game-safe-action {
+  flex: none; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: color-mix(in srgb, var(--m3-tertiary) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--m3-tertiary) 40%, transparent);
+  color: var(--m3-on-surface);
+}
+.game-safe-action:hover {
+  background: color-mix(in srgb, var(--m3-tertiary) 28%, transparent);
+}
+.game-safe-action.active {
+  background: var(--m3-tertiary);
+  border-color: var(--m3-tertiary);
+  color: var(--m3-on-primary);
+}
 
 /* ---- Update banner (shared component) -------------------------------- */
 .update {

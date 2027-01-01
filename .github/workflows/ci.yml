@@ -49,3 +49,5 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo clippy -p norbanner -p norbanner-shell -p norbanner-settings --all-targets --features game-safe -- -D warnings
+      - run: cargo test -p norbanner -p norbanner-shell -p norbanner-settings --features game-safe

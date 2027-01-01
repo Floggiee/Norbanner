@@ -21,8 +21,7 @@ use windows::{
         System::Threading::{
             CreateEventW, EVENT_MODIFY_STATE, GetExitCodeProcess, NORMAL_PRIORITY_CLASS,
             OpenEventW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            PROCESS_TERMINATE, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, TerminateProcess,
-            WaitForMultipleObjects, WaitForSingleObject,
+            SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
         },
         UI::WindowsAndMessaging::{
             FindWindowW, GetSystemMetrics, GetWindowThreadProcessId, PostMessageW, SM_SHUTTINGDOWN,
@@ -189,7 +188,12 @@ pub fn run(pid: u32, attempt: u32) -> Result<()> {
     power::run_as_background_process();
     // A fast startup failure can end the dock before this child opens it.
     // The taskbar still needs to be restored in that case.
-    let access = PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+    #[cfg(feature = "game-safe")]
+    let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+    #[cfg(not(feature = "game-safe"))]
+    let access = PROCESS_SYNCHRONIZE
+        | windows::Win32::System::Threading::PROCESS_TERMINATE
+        | PROCESS_QUERY_LIMITED_INFORMATION;
     let process = match unsafe { OpenProcess(access, false, pid) } {
         Ok(process) => unsafe { Owned::new(process) },
         Err(error) => {
@@ -340,15 +344,26 @@ fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
         match WaitForSingleObject(process, timeout) {
             WAIT_OBJECT_0 => Ok(true),
             WAIT_TIMEOUT => {
-                norbanner_shell::log::line(
-                    "cierre de recuperación agotó su plazo; se finaliza solo la instancia anterior de Norbanner",
-                );
-                if let Err(error) = TerminateProcess(process, 1)
-                    && WaitForSingleObject(process, 0) != WAIT_OBJECT_0
+                #[cfg(feature = "game-safe")]
                 {
-                    return Err(error.into());
+                    norbanner_shell::log::line(
+                        "cierre de recuperación agotó su plazo; en modo game-safe solo se restaura el escritorio",
+                    );
+                    Ok(false)
                 }
-                Ok(WaitForSingleObject(process, CLOSE_TIMEOUT_MS) == WAIT_OBJECT_0)
+                #[cfg(not(feature = "game-safe"))]
+                {
+                    norbanner_shell::log::line(
+                        "cierre de recuperación agotó su plazo; se finaliza solo la instancia anterior de Norbanner",
+                    );
+                    if let Err(error) =
+                        windows::Win32::System::Threading::TerminateProcess(process, 1)
+                        && WaitForSingleObject(process, 0) != WAIT_OBJECT_0
+                    {
+                        return Err(error.into());
+                    }
+                    Ok(WaitForSingleObject(process, CLOSE_TIMEOUT_MS) == WAIT_OBJECT_0)
+                }
             }
             other => anyhow::bail!("no se pudo esperar el cierre del dock: {other:?}"),
         }
@@ -491,6 +506,7 @@ mod tests {
         assert_eq!(next_attempt(attempt, SHORT_LIFE), Some(0));
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn blocked_process_is_stopped_with_a_deadline_before_replacement() -> Result<()> {
         let child = TestChild::spawn("blocked")?;
@@ -499,6 +515,14 @@ mod tests {
             unsafe { WaitForSingleObject(child.handle(), 0) },
             WAIT_OBJECT_0
         );
+        Ok(())
+    }
+
+    #[cfg(feature = "game-safe")]
+    #[test]
+    fn blocked_process_times_out_without_terminate_in_game_safe() -> Result<()> {
+        let child = TestChild::spawn("blocked")?;
+        assert!(!stop_dock(child.0.id(), child.handle(), 100)?);
         Ok(())
     }
 

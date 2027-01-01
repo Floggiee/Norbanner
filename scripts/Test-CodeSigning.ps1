@@ -94,13 +94,19 @@ try {
     if ($workflow -notmatch "- name: Sign the final production installer for the updater\r?\n        if: env.SIGNING_MODE == 'Production'") {
         throw 'Test lane must never generate an updater signature.'
     }
+    if ($workflow -notmatch "- name: Sign the final production game-safe installer for the updater\r?\n        if: env.SIGNING_MODE == 'Production'") {
+        throw 'Test lane must never generate a game-safe updater signature.'
+    }
     Write-Host 'PASS: tests cannot prepare release files, updater signatures or releases'
     # A native verification call can wait on Windows UI or certificate services.
     # Bound every step containing one, independently of SignPath approval waits.
     foreach ($entry in @(
         @{ Name = 'Verify both signed programs'; Minutes = 5 },
         @{ Name = 'Rebuild the installer around the signed programs'; Minutes = 10 },
-        @{ Name = 'Verify and use the signed installer'; Minutes = 5 }
+        @{ Name = 'Verify and use the signed installer'; Minutes = 5 },
+        @{ Name = 'Verify both signed game-safe programs'; Minutes = 5 },
+        @{ Name = 'Rebuild the game-safe installer around the signed programs'; Minutes = 10 },
+        @{ Name = 'Verify and use the signed game-safe installer'; Minutes = 5 }
     )) {
         $block = "- name: " + [regex]::Escape($entry.Name) + "\r?\n        if: env.SIGNING_MODE == 'Test' \|\| env.SIGNING_MODE == 'Production'\r?\n        timeout-minutes: " + $entry.Minutes + "\r?\n"
         if ($workflow -notmatch $block) { throw "$($entry.Name) must have a bounded timeout." }

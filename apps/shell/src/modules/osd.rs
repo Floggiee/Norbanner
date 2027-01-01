@@ -175,3 +175,247 @@ pub fn draw(ui: &mut Ui, rect: Rect, monitor: isize, mixer_open: bool) {
         );
     }
 }
+
+/// Small, dynamically-bounded click-through popup that shows the audio/brightness
+/// OSD directly on a fullscreen game monitor in `game-safe` builds (opt-in via
+/// `osd.overlay_fullscreen`) without unhiding a full-monitor transparent canvas.
+#[cfg(feature = "game-safe")]
+#[derive(Default)]
+pub struct BoundedOsd {
+    hwnd: Option<windows::Win32::Foundation::HWND>,
+    surface: Option<crate::render::Surface>,
+    size_px: (u32, u32),
+    visible: bool,
+    until: Option<Instant>,
+    monitor: Option<isize>,
+}
+
+#[cfg(feature = "game-safe")]
+impl BoundedOsd {
+    fn ensure_window(
+        &mut self,
+        gpu: &crate::render::Gpu,
+        w: u32,
+        h: u32,
+    ) -> Option<(windows::Win32::Foundation::HWND, &mut crate::render::Surface)> {
+        use std::sync::Once;
+        use windows::{
+            Win32::{
+                Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM},
+                System::LibraryLoader::GetModuleHandleW,
+                UI::WindowsAndMessaging::{
+                    CreateWindowExW, DefWindowProcW, HTTRANSPARENT, LWA_ALPHA, MA_NOACTIVATE,
+                    RegisterClassW, SetLayeredWindowAttributes, WM_MOUSEACTIVATE, WM_NCHITTEST,
+                    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+                    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                },
+            },
+            core::w,
+        };
+
+        if self.hwnd.is_none() {
+            unsafe extern "system" fn wndproc(
+                hwnd: HWND,
+                msg: u32,
+                wparam: WPARAM,
+                lparam: LPARAM,
+            ) -> LRESULT {
+                match msg {
+                    WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+                    WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+                    // SAFETY: Default window procedure for our own popup window.
+                    _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+                }
+            }
+            static REGISTER: Once = Once::new();
+            let class = w!("NorbannerBoundedOsd");
+            // SAFETY: Creates our own small click-through popup window.
+            let hwnd = unsafe {
+                let instance = GetModuleHandleW(None).ok()?;
+                REGISTER.call_once(|| {
+                    let wc = WNDCLASSW {
+                        lpfnWndProc: Some(wndproc),
+                        hInstance: instance.into(),
+                        lpszClassName: class,
+                        ..Default::default()
+                    };
+                    let _ = RegisterClassW(&wc);
+                });
+                let hwnd = CreateWindowExW(
+                    WS_EX_NOREDIRECTIONBITMAP
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_TOPMOST
+                        | WS_EX_NOACTIVATE
+                        | WS_EX_LAYERED
+                        | WS_EX_TRANSPARENT,
+                    class,
+                    w!("NorbannerOsd"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    w as i32,
+                    h as i32,
+                    None,
+                    None,
+                    Some(instance.into()),
+                    None,
+                )
+                .ok()?;
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                hwnd
+            };
+            let surface = gpu.surface(hwnd, w, h).ok()?;
+            self.hwnd = Some(hwnd);
+            self.surface = Some(surface);
+            self.size_px = (w, h);
+        } else if self.size_px != (w, h)
+            && let Some(surface) = self.surface.as_mut()
+        {
+            if surface.resize(gpu, w, h).is_ok() {
+                self.size_px = (w, h);
+            }
+        }
+        Some((self.hwnd?, self.surface.as_mut()?))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "renders the exact OSD card state")]
+    pub fn show(
+        &mut self,
+        gpu: &crate::render::Gpu,
+        config: &norbanner_config::Config,
+        palette: &norbanner_theme::Palette,
+        state: &crate::state::SystemState,
+        screen_rect: windows::Win32::Foundation::RECT,
+        scale: f32,
+        monitor: isize,
+        now: Instant,
+    ) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+        };
+
+        let tokens = Tokens::for_scale(config, scale);
+        let ctx = Ctx {
+            t: &tokens,
+            config,
+            state,
+        };
+        let (cw, ch) = size(&ctx, monitor);
+        let margin = 14.0;
+        let on_left =
+            crate::screen::indicator_edge(config.bar.side) == crate::modules::Edge::Left;
+        let left_pad = if on_left { 0.0 } else { margin };
+        let right_pad = if on_left { margin } else { 0.0 };
+        let win_w = cw + left_pad + right_pad;
+        let win_h = ch + margin * 2.0;
+        let pw = (win_w * scale).ceil().max(1.0) as u32;
+        let ph = (win_h * scale).ceil().max(1.0) as u32;
+
+        // Attach flush to the monitor's edge (flat on the screen side, rounded
+        // on the inner side) so it melts into the side of the screen.
+        let x = if on_left {
+            screen_rect.left
+        } else {
+            screen_rect.right - pw as i32
+        };
+        let sh = screen_rect.bottom - screen_rect.top;
+        let y = match config.osd.position.as_str() {
+            "top" => screen_rect.top + (sh as f32 * 0.14).round() as i32,
+            "bottom" => screen_rect.bottom - ph as i32 - (sh as f32 * 0.14).round() as i32,
+            _ => screen_rect.top + (sh - ph as i32) / 2,
+        };
+
+        let Some((hwnd, surface)) = self.ensure_window(gpu, pw, ph) else {
+            return;
+        };
+
+        let mut hits = Vec::new();
+        let card = Rect::new(left_pad, margin, cw, ch);
+        let radius = tokens.rounding.extra_large;
+        let bg_rect = if on_left {
+            Rect::new(-radius, margin, cw + radius, ch)
+        } else {
+            Rect::new(left_pad, margin, cw + radius, ch)
+        };
+        let surface_alpha = if config.appearance.transparency.enabled {
+            config.appearance.transparency.base
+        } else {
+            1.0
+        };
+        let _ = gpu.frame_clear(surface, 96.0 * scale, |p| {
+            p.glow(bg_rect, radius, palette.shadow.with_alpha(0.45), margin * 0.85);
+            p.rect(bg_rect, radius, palette.surface.with_alpha(surface_alpha));
+            if config.border.highlight {
+                p.outline(bg_rect.inset(0.75), radius, 1.25, palette.outline_variant);
+            }
+            let mut ui = Ui {
+                p,
+                pal: palette,
+                t: &tokens,
+                config,
+                state,
+                hits: &mut hits,
+                pointer: None,
+                pressed: false,
+                now,
+                layer: palette.surface.with_alpha(surface_alpha),
+            };
+            draw(&mut ui, card, monitor, false);
+        });
+
+        // SAFETY: Positions our own small click-through popup without taking focus.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                pw as i32,
+                ph as i32,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        self.visible = true;
+        self.monitor = Some(monitor);
+        self.until = Some(now + std::time::Duration::from_millis(u64::from(config.osd.hide_delay)));
+    }
+
+    pub fn active_monitor(&self) -> Option<isize> {
+        self.visible.then_some(self.monitor).flatten()
+    }
+
+    pub fn expired(&self, now: Instant) -> bool {
+        self.visible && self.until.is_some_and(|u| now >= u)
+    }
+
+    pub fn hide(&mut self) {
+        if self.visible {
+            if let Some(hwnd) = self.hwnd {
+                // SAFETY: Hides our own popup window.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                    );
+                }
+            }
+            self.visible = false;
+            self.until = None;
+            self.monitor = None;
+        }
+    }
+}
+
+#[cfg(feature = "game-safe")]
+impl Drop for BoundedOsd {
+    fn drop(&mut self) {
+        self.hide();
+        self.surface = None;
+        if let Some(hwnd) = self.hwnd.take() {
+            // SAFETY: Destroys our own popup window on shutdown.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+            }
+        }
+    }
+}

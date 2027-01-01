@@ -247,6 +247,14 @@ pub enum Action {
     ToggleNeon,
     /// Turns the liquid glass theme on or off.
     ToggleLiquidGlass,
+    /// Pauses or resumes all overlays for windowed protected games (`game-safe`).
+    #[cfg_attr(
+        not(feature = "game-safe"),
+        expect(dead_code, reason = "constructed only in game-safe builds")
+    )]
+    ToggleGamePause,
+    /// Focuses the topmost window on the adjacent monitor (-1 = left, 1 = right).
+    FocusMonitor(i8),
 }
 
 /// What can be done to the desktop's widgets.

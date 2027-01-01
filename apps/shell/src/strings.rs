@@ -472,6 +472,69 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Desktop", "Escritorio", "Bureau", "Área de trabalho"],
     ),
     (
+        "action_game_pause",
+        [
+            "Pause overlays for gaming",
+            "Pausar superposiciones para jugar",
+            "Suspendre les surcouches pour jouer",
+            "Pausar sobreposições para jogar",
+        ],
+    ),
+    (
+        "action_game_pause_desc",
+        [
+            "Hide all overlays and pause polling for windowed anti-cheat games",
+            "Ocultar superposiciones y pausar sondeo para juegos en ventana",
+            "Masquer les surcouches pour les jeux fenêtrés protégés",
+            "Ocultar sobreposições e pausar consultas para jogos em janela",
+        ],
+    ),
+    (
+        "game_pause_on",
+        [
+            "Overlays paused for gaming",
+            "Superposiciones pausadas para jugar",
+            "Surcouches suspendues pour le jeu",
+            "Sobreposições pausadas para jogos",
+        ],
+    ),
+    (
+        "game_pause_off",
+        [
+            "Overlays resumed",
+            "Superposiciones reanudadas",
+            "Surcouches réactivées",
+            "Sobreposições retomadas",
+        ],
+    ),
+    (
+        "action_monitor_left",
+        [
+            "Focus left monitor",
+            "Enfocar monitor izquierdo",
+            "Focus écran gauche",
+            "Focar monitor esquerdo",
+        ],
+    ),
+    (
+        "action_monitor_right",
+        [
+            "Focus right monitor",
+            "Enfocar monitor derecho",
+            "Focus écran droit",
+            "Focar monitor direito",
+        ],
+    ),
+    (
+        "action_monitor_focus_desc",
+        [
+            "Switch focus to the top window on the adjacent monitor",
+            "Cambiar el foco a la ventana superior del monitor adyacente",
+            "Basculer le focus vers la fenêtre au premier plan de l’écran voisin",
+            "Alternar foco para a janela principal do monitor adjacente",
+        ],
+    ),
+    (
         "notification_center",
         [
             "Notifications",

@@ -26,7 +26,7 @@ use windows::{
             SystemServices::MODIFIERKEYS_FLAGS,
         },
         UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
+            Input::KeyboardAndMouse::VK_ESCAPE,
             Shell::{
                 BHID_DataObject, CLSID_DragDropHelper, Common::ITEMIDLIST, DragQueryFileW, HDROP,
                 IDropTargetHelper, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
@@ -538,7 +538,16 @@ pub unsafe fn drag_files(paths: &[PathBuf], step: unsafe fn(*mut ()), with: *mut
             None::<&IDropSource>,
             DROPEFFECT_COPY | DROPEFFECT_LINK,
         );
-        let given_up = GetAsyncKeyState(i32::from(VK_ESCAPE.0)) < 0;
+        #[cfg(feature = "game-safe")]
+        let given_up = {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+            GetKeyState(i32::from(VK_ESCAPE.0)) < 0
+        };
+        #[cfg(not(feature = "game-safe"))]
+        let given_up = {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+            GetAsyncKeyState(i32::from(VK_ESCAPE.0)) < 0
+        };
         let _ = KillTimer(None, timer);
         match done {
             Ok(effect) => effect == DROPEFFECT_NONE && !given_up,

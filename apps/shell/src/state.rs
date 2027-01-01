@@ -590,6 +590,30 @@ impl Icons {
         }
     }
 
+    /// Whether an icon for `app_id` is already loaded.
+    #[cfg_attr(
+        not(feature = "game-safe"),
+        expect(dead_code, reason = "used by game-safe WM_GETICON fallback")
+    )]
+    pub fn has(&self, app_id: &str) -> bool {
+        self.loaded.borrow().contains_key(app_id)
+    }
+
+    /// Inserts an icon resolved without `OpenProcess` (e.g. via `WM_GETICON`)
+    /// if no icon is cached for `app_id` yet.
+    #[cfg_attr(
+        not(feature = "game-safe"),
+        expect(dead_code, reason = "used by game-safe WM_GETICON fallback")
+    )]
+    pub fn insert_fallback(&self, app_id: &str, icon: IconImage, name: String) {
+        if !self.loaded.borrow().contains_key(app_id) {
+            if !name.is_empty() {
+                self.names.borrow_mut().insert(app_id.to_string(), name);
+            }
+            self.loaded.borrow_mut().insert(app_id.to_string(), Arc::new(icon));
+        }
+    }
+
     /// The icon of `app_id`, asking the worker for it the first time.
     pub fn get(&self, app_id: &str) -> Option<Arc<IconImage>> {
         if let Some(icon) = self.loaded.borrow().get(app_id) {

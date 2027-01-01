@@ -55,18 +55,18 @@ impl Page {
 
     const ALL: [Self; 5] = [
         Self::Dashboard,
-        Self::Weather,
         Self::Workspaces,
         Self::Media,
+        Self::Weather,
         Self::Notifications,
     ];
 
     fn index(self) -> usize {
         match self {
             Self::Dashboard => 0,
-            Self::Weather => 1,
-            Self::Workspaces => 2,
-            Self::Media => 3,
+            Self::Workspaces => 1,
+            Self::Media => 2,
+            Self::Weather => 3,
             Self::Notifications => 4,
         }
     }
@@ -1745,6 +1745,6 @@ mod tests {
         dash.select(Page::Workspaces, 1.0, mid);
         assert_eq!(dash.tab_indicator.map(|tab| tab.value(mid)), position);
         dash.select(Page::Weather, 0.0, mid);
-        assert_eq!(dash.tab_indicator.map(|tab| tab.value(mid)), Some(1.0));
+        assert_eq!(dash.tab_indicator.map(|tab| tab.value(mid)), Some(3.0));
     }
 }
