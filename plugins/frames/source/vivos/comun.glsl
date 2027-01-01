@@ -47,3 +47,5 @@ float chispazo(vec2 p,vec2 a,vec2 b,float s,float amp){vec2 e=b-a;float L=length
  float d=abs(y-quiebro(x*1.7,S)*am);d=length(vec2(d,max(0.,max(-x,x-L))));float g=max(0.,.011/(d+.007)-.055);float d2=abs(y-quiebro(x*1.7,S+40.)*am*1.9);g+=max(0.,.004/(d2+.007)-.05)*step(0.,t)*step(t,1.)*.7;return g*(.7+.5*h1(k+s));}
 /* Un rayo que corre por el aro, del ángulo u hasta u+w. */
 float arcoR(vec2 p,float u,float w,float R,float s,float amp){float a=atan(p.x,p.y),t=mod(a-u,TAU)/w;if(t>1.)return 0.;float k=floor(T*14.);float y=length(p)-R;float m=sqrt(sin(PI*t));float d=abs(y-quiebro(t*w*2.2,s+mod(k,89.)*1.3)*amp*m);return max(0.,.010/(d+.006)-.06)*ss(0.,.05,t)*ss(1.,.95,t)*(.6+.6*h1(k+s*3.));}
+/* Humo suave: capas giradas para que no se vea la cuadrícula del ruido. */
+float humo(vec2 p,float t){mat2 m=mat2(.80,.60,-.60,.80);vec2 w=vec2(n3(vec3(p*.9,t)),n3(vec3(m*p*.9+5.,t+3.)))-.5;p=m*p+w*1.5;float s=0.,a=.5;for(int i=CERO;i<4;i++){s+=a*n3(vec3(p,t+float(i)*7.));p=m*p*2.07+3.1;a*=.5;}return s/.9375;}

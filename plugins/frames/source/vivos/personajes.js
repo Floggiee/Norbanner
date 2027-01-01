@@ -6,6 +6,35 @@ const PERSONAJES=[
   let o=.90+.05*Math.sin(this.t*1.5)+.05*n,r=.25+.35*n;if(v.m>=0){v.m+=d;const u=v.m;o=u<.35?mix(o,1,paso(0,.35,u)):u<.50?1-paso(.35,.50,u):u<1.05?0:paso(1.05,1.75,u)*o;r=1;if(u>1.9)v.m=-1}
   v.o=o;v.r=suave(v.r,r,7,d);const s=this.t;v.x=suave(v.x,n>.3?m[0]:.45*Math.sin(s*.7)*Math.sin(s*.31),6,d);v.y=suave(v.y,n>.3?m[1]:.2*Math.sin(s*.5),6,d);
   v.h=v.m>1.05?Math.max(0,1-(v.m-1.05)/.85):suave(v.h,0,3,d);const b=this.t%3.7;this.K.set([v.o,Math.max(-1,Math.min(1,v.x)),Math.max(-1,Math.min(1,v.y)),v.r,b<.16?Math.sin(b/.16*Math.PI):0,v.h])}},
+{id:'tibmec',name:'Tiburón mecánico',bg:'#0f2029',what:'Morro de acero y dos filas de dientes que giran como una sierra. De pronto, cierra la boca.',acerca:'Si acercas el ratón, la sierra acelera y te sigue con los ojos. Si lo tocas, muerde.',
+ nace(){return{o:.9,u:0,prox:3.2,m:-1,x:0,y:0,r:0,h:0,g:0}},
+ mueve(d,n,m,toque){const v=this.v;this.t+=d;v.u+=d;if(v.m<0&&(toque||v.u>v.prox&&n<.3)){v.m=0;v.u=0;v.prox=5+3*Math.abs(Math.sin(this.t*7.3))}
+  let o=.90+.05*Math.sin(this.t*1.5)+.05*n,r=.25+.35*n;if(v.m>=0){v.m+=d;const u=v.m;o=u<.35?mix(o,1,paso(0,.35,u)):u<.50?1-paso(.35,.50,u):u<1.05?0:paso(1.05,1.75,u)*o;r=1;if(u>1.9)v.m=-1}
+  v.o=o;v.r=suave(v.r,r,7,d);const s=this.t;v.x=suave(v.x,n>.3?m[0]:.45*Math.sin(s*.7)*Math.sin(s*.31),6,d);v.y=suave(v.y,n>.3?m[1]:.2*Math.sin(s*.5),6,d);
+  v.h=v.m>1.05?Math.max(0,1-(v.m-1.05)/.85):suave(v.h,0,3,d);const b=this.t%3.7;v.g+=d*(.28+1.3*v.r*v.r);this.K.set([v.o,Math.max(-1,Math.min(1,v.x)),Math.max(-1,Math.min(1,v.y)),v.r,b<.16?Math.sin(b/.16*Math.PI):0,v.h,v.g])}},
+{id:'garras',name:'Garras',bg:'#1e1210',what:'Una mano oxidada con cuchillas tamborilea sobre tu foto… y la rasga.',acerca:'Si acercas el ratón, la mano lo sigue. Si lo tocas, araña.',
+ nace(){return{x:0,y:0,m:-1,u:0,prox:3.4,e:9,a:[0,0],b:[0,0],k:0,t:0}},
+ mueve(d,n,m,toque){const v=this.v;this.t+=d;v.u+=d;v.t+=d;v.e+=d;let tx=.05*Math.sin(this.t*.6)+(n>.3?Math.max(-.35,Math.min(.35,m[0]*.45)):0),ty=.03*Math.sin(this.t*.9),ve=4;
+  if(v.m<0&&(toque||v.u>v.prox)){v.m=0;v.u=0;v.prox=5+3*Math.abs(Math.sin(this.t*3.3));v.l=Math.sin(this.t*8)>0?1:-1}
+  const q=[.0,.0,.0,.0];if(v.m>=0){v.m+=d;const w=v.m;if(w<.45){tx=.22*v.l;ty=.16;ve=9;q.fill(.8)}else if(w<.85){if(v.k===0){v.a=[v.x,v.y];v.b=[-.26*v.l,-.62];v.k=.001;v.e=0}const s=(w-.45)/.4;v.k=Math.max(.001,1-(1-s)**2.2);v.x=mix(v.a[0],v.b[0],v.k);v.y=mix(v.a[1],v.b[1],v.k);tx=v.x;ty=v.y;v.e=0}else{v.k=1;ve=3;q.fill(.9*(1-paso(1.5,1.9,w)));if(w>2.1){v.m=-1;v.k=0;v.fin=1}}}
+  else{const c=v.t%2.6;for(let i=0;i<4;i++){const z=c-.9-(3-i)*.12;q[i]=z>0&&z<.24?Math.sin(z/.24*Math.PI)*.75:0}}
+  v.x=suave(v.x,tx,ve,d);v.y=suave(v.y,ty,ve,d);v.q=(v.q||q).map((o,i)=>suave(o,q[i],26,d));this.K.set([v.x,v.y,...v.q,v.e,v.a[0],v.a[1],v.b[0],v.b[1],v.m<0?1:v.k])}},
+{id:'acecho',name:'El acechador',bg:'#12161a',what:'Alguien se asoma por detrás de tu foto, te mira y se esconde. Cada vez trae otra máscara.',acerca:'Si acercas el ratón, se desliza hacia él sin dejar de mirarte. Si lo tocas, clava el cuchillo.',
+ nace(){return{f:-.5,s:0,l:0,y:0,ma:0,modo:'fuera',u:0,e:9,k:0,kx:1.1,ky:-.5,ka:2.4,cx:0,cy:0,m:-1,n:0}},
+ mueve(d,n,m,toque){const v=this.v;this.t+=d;v.u+=d;v.e+=d;let s=0,ve=1.5,la=.10*Math.sin(this.t*.5),gi=.15*Math.sin(this.t*.8);
+  if(v.modo==='oculto'){ve=9;if(v.u>1.1&&v.s<.03||toque){v.modo='fuera';v.u=0;v.n++;v.ma=v.n%3;v.f=[-.5,.62,-1.15,.0,1.2,-.85][v.n%6]}}
+  else{s=1;ve=v.u<1.5?2.2:6;la+=.34*paso(2.2,3.1,v.u)*(1-paso(4.6,5.2,v.u))*(v.n%2?1:-1);if(n>.3){const q=Math.atan2(m[0],m[1]);let da=Math.atan2(Math.sin(q-v.f),Math.cos(q-v.f));v.f+=Math.max(-.7,Math.min(.7,da*1.6))*d;v.f=Math.max(-1.5,Math.min(1.5,v.f));gi=Math.max(-.5,Math.min(.5,(m[0]-Math.sin(v.f))*.5));v.u=Math.min(v.u,3)}else if(v.u>6.2&&v.m<0){v.modo='oculto';v.u=0}}
+  if(toque&&v.m<0){v.m=0;v.tx=Math.max(-.5,Math.min(.5,m[0]));v.ty=Math.max(-.5,Math.min(.5,m[1]))}if(v.m<0&&v.modo==='fuera'&&v.u>3.4&&v.u<3.45&&v.n%2===1){v.m=0;v.tx=.15*(v.f>0?-1:1);v.ty=-.1}
+  const la_=v.f>0?-1:1;let kx=la_*1.28,ky=-.62,ka=la_>0?2.2:.95,kv=5,k=s*paso(1.2,2,v.u);if(v.m>=0){v.m+=d;k=1;const A=la_>0?2.55:.6;if(v.m<.38){kx=la_*1.25;ky=.15;ka=A+la_*.55;kv=10}else if(v.m<1.25){kx=v.tx-Math.cos(A)*.70;ky=v.ty-Math.sin(A)*.70;ka=A;kv=34;if(v.m>.47&&!v.ya){v.ya=true;v.e=0;v.cx=v.tx;v.cy=v.ty}}else{v.m=-1;v.ya=false}}
+  v.s=suave(v.s,s,ve,d);v.l=suave(v.l,la-v.f*.35,3,d);v.y=suave(v.y,gi,3.5,d);v.k=suave(v.k,k,7,d);v.kx=suave(v.kx,kx*(1+.35*(1-v.k)),kv,d);v.ky=suave(v.ky,ky,kv,d);v.ka=suave(v.ka,ka,kv,d);
+  this.K.set([v.f,v.s,-v.l,v.y,v.ma,v.ka,v.kx,v.ky,v.e,v.cx,v.cy,v.k>.04?v.k:0])}},
+{id:'parca',name:'La Parca',bg:'#101614',what:'Abraza tu foto con dedos de hueso mientras suben las ánimas. Su guadaña da la vuelta al aro.',acerca:'Si acercas el ratón, te clava los ojos. Si lo tocas, un tajo.',
+ nace(){return{x:0,y:0,g:-.72,b:-.72,m:-1,u:0,prox:4,w:0,o:.7}},
+ mueve(d,n,m,toque){const v=this.v;this.t+=d;v.u+=d;const t=this.t;if(v.m<0&&(toque||v.u>v.prox)){v.m=0;v.u=0;v.prox=6+4*Math.abs(Math.sin(t*2.7))}
+  let g=v.b+.04*Math.sin(t*.8);if(v.m>=0){v.m+=d;const q=v.m;g=q<.45?v.b+.38*paso(0,.45,q):v.b+.38-(Math.PI*2+.38)*paso(.45,1.45,q);if(q>1.5){v.m=-1;g=v.b}}
+  let w=(g-v.g)/Math.max(d,.001);if(Math.abs(w)>40)w=0;v.w=suave(v.w,v.m>.45?Math.min(1,Math.abs(w)/6):0,14,d);v.g=g;
+  v.x=suave(v.x,n>.3?Math.max(-1,Math.min(1,m[0])):.7*Math.sin(t*.5)*Math.sin(t*.19),4,d);v.y=suave(v.y,n>.3?Math.max(-1,Math.min(1,m[1]-1.2)):0,4,d);v.o=suave(v.o,n>.3||v.m>=0?1.5:.75+.2*Math.sin(t*1.7),5,d);
+  const b=t%5.2;this.K.set([Math.sin(t*1.1),v.x,v.y,g,v.w,t,v.o,b<.22?Math.sin(b/.22*Math.PI):0])}},
 {id:'sables',name:'Duelo de sables',bg:'#15151f',what:'Dos espadas de luz giran alrededor de tu foto y chocan delante con destellos y chispas.',acerca:'Si acercas el ratón, se ponen en guardia. Si lo tocas, empieza el duelo.',
  nace(){return{f:0,p:[{x:-1.2,y:0,a:1.5,w:0},{x:1.2,y:0,a:-1.5,w:0}],m:-1,u:0,prox:3,c:0,cx:0,cy:0,g:-1,l:1.6}},
  mueve(d,n,m,toque){const v=this.v;this.t+=d;v.u+=d;v.f+=d*(.95+.5*n);if(v.m<0&&(toque||v.u>v.prox)){v.m=0;v.g=-1;v.lado=Math.sin(this.t*9)>0?1:-1;v.prox=5+2*Math.abs(Math.sin(this.t*4.1))}
