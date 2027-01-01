@@ -178,14 +178,18 @@ pub fn detect_active_anti_cheat() -> bool {
 }
 
 /// Scans top-level windows in front-to-back order to find the PID of a
-/// fullscreen window covering each monitor in `screens`, even when focus is on
-/// a different monitor.
+/// fullscreen application window covering each monitor in `screens` on the
+/// current virtual desktop, even when focus is on a different monitor.
 #[must_use]
-pub fn fullscreen_windows_per_monitor(screens: &[RECT]) -> Vec<Option<u32>> {
+pub fn fullscreen_windows_per_monitor(
+    screens: &[RECT],
+    is_on_current: impl Fn(isize) -> bool,
+) -> Vec<Option<u32>> {
     struct Search<'a> {
         screens: &'a [RECT],
         found: Vec<Option<u32>>,
         own_pid: u32,
+        is_on_current: &'a dyn Fn(isize) -> bool,
     }
     unsafe extern "system" fn proc_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         // SAFETY: `lparam` points to `Search` which outlives `EnumWindows`.
@@ -194,14 +198,25 @@ pub fn fullscreen_windows_per_monitor(screens: &[RECT]) -> Vec<Option<u32>> {
             return BOOL(0);
         }
         // SAFETY: Read-only window queries on a handle from EnumWindows.
+        // Reject non-covering windows via cheap local queries BEFORE touching
+        // DWM (`DwmGetWindowAttribute`), class names, or COM (`is_on_current`).
         unsafe {
             if hwnd.is_invalid()
                 || !IsWindowVisible(hwnd).as_bool()
                 || IsIconic(hwnd).as_bool()
-                || is_cloaked(hwnd)
-                || is_desktop(hwnd)
-                || is_task_switcher(hwnd)
             {
+                return BOOL(1);
+            }
+            let mut win_rect = RECT::default();
+            if GetWindowRect(hwnd, &mut win_rect).is_err() {
+                return BOOL(1);
+            }
+            let covers_any = search
+                .found
+                .iter()
+                .zip(search.screens)
+                .any(|(slot, &rect)| slot.is_none() && covers(win_rect, rect));
+            if !covers_any {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -210,15 +225,56 @@ pub fn fullscreen_windows_per_monitor(screens: &[RECT]) -> Vec<Option<u32>> {
                 return BOOL(1);
             }
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let overlay = ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0 != 0
-                || (ex & WS_EX_TOPMOST.0 != 0
-                    && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0);
-            if overlay {
+            let app_window = ex & WS_EX_APPWINDOW.0 != 0;
+            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
+            let non_app = ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0 != 0
+                || ex & WS_EX_TOOLWINDOW.0 != 0
+                || ((owned || ex & WS_EX_NOACTIVATE.0 != 0) && !app_window)
+                || (!app_window && GetWindowTextLengthW(hwnd) == 0);
+            if non_app {
                 return BOOL(1);
             }
+            if ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0 != 0 {
+                let mut alpha = 255u8;
+                let mut flags =
+                    windows::Win32::UI::WindowsAndMessaging::LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if windows::Win32::UI::WindowsAndMessaging::GetLayeredWindowAttributes(
+                    hwnd,
+                    None,
+                    Some(&raw mut alpha),
+                    Some(&raw mut flags),
+                )
+                .is_ok()
+                    && flags.0 & windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA.0 != 0
+                    && alpha == 0
+                {
+                    return BOOL(1);
+                }
+            }
+            let class = class_name(hwnd);
+            if matches!(
+                class.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "XamlExplorerHostIslandWindow"
+                    | "MultitaskingViewFrame"
+                    | "ForegroundStaging"
+            ) {
+                return BOOL(1);
+            }
+            if is_cloaked(hwnd) {
+                return BOOL(1);
+            }
+            let mut checked_desktop = None;
             for (slot, &rect) in search.found.iter_mut().zip(search.screens) {
-                if slot.is_none() && fills_screen(hwnd, rect) {
-                    *slot = Some(pid);
+                if slot.is_none() && fills_screen_with_rect(hwnd, win_rect, rect) {
+                    let on_current = *checked_desktop
+                        .get_or_insert_with(|| (search.is_on_current)(hwnd.0 as isize));
+                    if on_current {
+                        *slot = Some(pid);
+                    }
                 }
             }
         }
@@ -229,6 +285,7 @@ pub fn fullscreen_windows_per_monitor(screens: &[RECT]) -> Vec<Option<u32>> {
         found: vec![None; screens.len()],
         // SAFETY: Plain query.
         own_pid: unsafe { GetCurrentProcessId() },
+        is_on_current: &is_on_current,
     };
     if !screens.is_empty() {
         // SAFETY: `search` outlives the synchronous enumeration.
@@ -624,14 +681,11 @@ pub fn window_is_fullscreen(window: isize, screen: RECT) -> bool {
     let hwnd = HWND(window as *mut _);
     // SAFETY: Read-only queries on a window that may already have closed.
     unsafe {
-        if hwnd.is_invalid() || is_desktop(hwnd) || is_task_switcher(hwnd) {
-            return false;
-        }
-        // A window that is not on screen covers nothing. Right after signing
-        // in, the foreground is often a shell host (Start, Search, the text
-        // input host) whose screen-sized window is hidden or cloaked; taken
-        // for a full-screen app, it kept the dock and the bar hidden.
-        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
+        // Reject hidden/minimized/own windows before DWM or class-name queries.
+        if hwnd.is_invalid()
+            || !IsWindowVisible(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+        {
             return false;
         }
         let mut pid = 0u32;
@@ -639,7 +693,12 @@ pub fn window_is_fullscreen(window: isize, screen: RECT) -> bool {
         if pid == GetCurrentProcessId() {
             return false;
         }
-        fullscreen_owner_chain(hwnd, screen)
+        if !fullscreen_owner_chain(hwnd, screen) {
+            return false;
+        }
+        // Only classify & check cloaking on the rare windows that actually fill
+        // the monitor (a shell host or desktop can be screen-sized).
+        !is_cloaked(hwnd) && !is_desktop(hwnd) && !is_task_switcher(hwnd)
     }
 }
 
@@ -651,8 +710,8 @@ fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {
         for _ in 0..16 {
             if IsWindowVisible(hwnd).as_bool()
                 && !IsIconic(hwnd).as_bool()
-                && !is_cloaked(hwnd)
                 && fills_screen(hwnd, screen)
+                && !is_cloaked(hwnd)
             {
                 return true;
             }
@@ -669,11 +728,21 @@ fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {
 }
 
 fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
+    // SAFETY: Read-only query with stack output.
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return false;
+        }
+        fills_screen_with_rect(hwnd, rect, screen)
+    }
+}
+
+fn fills_screen_with_rect(hwnd: HWND, rect: RECT, screen: RECT) -> bool {
     // SAFETY: Read-only queries with stack outputs; none sends a synchronous
     // message to the app, so a hung player cannot block the dock here.
     unsafe {
-        let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect).is_err() || !covers(rect, screen) {
+        if !covers(rect, screen) {
             return false;
         }
         // Browsers can draw their title bar inside the client area. When
@@ -682,16 +751,17 @@ fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
         if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZE.0 != 0 && rect != screen {
             return false;
         }
-        if GetClientRect(hwnd, &mut rect).is_err() {
+        let mut client = RECT::default();
+        if GetClientRect(hwnd, &mut client).is_err() {
             return false;
         }
         let mut top_left = POINT {
-            x: rect.left,
-            y: rect.top,
+            x: client.left,
+            y: client.top,
         };
         let mut bottom_right = POINT {
-            x: rect.right,
-            y: rect.bottom,
+            x: client.right,
+            y: client.bottom,
         };
         ClientToScreen(hwnd, &mut top_left).as_bool()
             && ClientToScreen(hwnd, &mut bottom_right).as_bool()
@@ -862,7 +932,7 @@ pub fn is_empty_frame(hwnd: isize) -> bool {
 pub fn is_desktop(hwnd: HWND) -> bool {
     matches!(
         class_name(hwnd).as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd"
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
     )
 }
 

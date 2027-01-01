@@ -13,63 +13,9 @@
 //! sound card's control panel inside `rundll32.exe`) could not be opened
 //! at all: starting its program again does nothing.
 
-#[cfg(feature = "game-safe")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Click {
-    Open,
-    Menu,
-}
-
-#[cfg(feature = "game-safe")]
-pub struct TrayHost;
-
-#[cfg(feature = "game-safe")]
-impl TrayHost {
-    pub fn start() -> Option<Self> {
-        None
-    }
-
-    pub fn keep_first(&self) {}
-
-    pub fn announce(&self) {}
-
-    pub fn refresh(&self) {}
-}
-
-#[cfg(feature = "game-safe")]
-pub fn revision() -> u64 {
-    0
-}
-
-#[cfg(feature = "game-safe")]
-pub fn explorer_may_know_more(_periodic: bool) -> bool {
-    false
-}
-
-#[cfg(feature = "game-safe")]
-pub fn announced_recently() -> bool {
-    false
-}
-
-#[cfg(feature = "game-safe")]
-pub fn running() -> Vec<norbanner_shell::tray_apps::TrayApp> {
-    norbanner_shell::tray_apps::running()
-}
-
-#[cfg(feature = "game-safe")]
-pub fn has_icon(_path: &str) -> bool {
-    false
-}
-
-#[cfg(feature = "game-safe")]
-pub fn click(_path: &str, _click: Click) -> bool {
-    false
-}
-
 #[cfg(not(feature = "game-safe"))]
-mod inner {
+use std::ffi::c_void;
 use std::{
-    ffi::c_void,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -78,40 +24,51 @@ use std::{
 };
 
 use norbanner_shell::taskbar;
+#[cfg(not(feature = "game-safe"))]
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HANDLE, RECT},
         System::{
             Com::CoTaskMemFree,
-            DataExchange::COPYDATASTRUCT,
             Diagnostics::Debug::ReadProcessMemory,
-            LibraryLoader::GetModuleHandleW,
             Memory::{
                 MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
             },
-            Threading::{
-                IsWow64Process, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_VM_OPERATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
-            },
+            Threading::{IsWow64Process, PROCESS_VM_OPERATION, PROCESS_VM_READ},
         },
         UI::{
             Shell::{
                 KF_FLAG_DEFAULT, SHAllocShared, SHFreeShared, SHGetKnownFolderPath, SHLockShared,
                 SHUnlockShared,
             },
-            WindowsAndMessaging::{
-                AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
-                DefWindowProcW, DestroyIcon, DestroyWindow, FindWindowExW, FindWindowW,
-                GetCursorPos, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST,
-                IsWindow, MSGFLT_ALLOW, RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW,
-                SetWindowPos, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-            },
+            WindowsAndMessaging::FindWindowExW,
         },
     },
-    core::{BOOL, GUID, PWSTR, w},
+    core::BOOL,
+};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        System::{
+            DataExchange::COPYDATASTRUCT,
+            LibraryLoader::GetModuleHandleW,
+            Threading::{
+                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
+        },
+        UI::WindowsAndMessaging::{
+            AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
+            DefWindowProcW, DestroyIcon, DestroyWindow, FindWindowW, GetCursorPos,
+            GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSGFLT_ALLOW,
+            RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos, WM_COMMAND,
+            WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_POPUP,
+        },
+    },
+    core::{GUID, PWSTR, w},
 };
 
 /// `dwData` of an `SHAppBarMessage` `WM_COPYDATA` message.
@@ -132,12 +89,17 @@ const NIF_INFO: u32 = 0x10;
 const NIF_GUID: u32 = 0x20;
 const NIS_HIDDEN: u32 = 0x01;
 /// Toolbar messages used to inspect Windows 10 Explorer's notification area.
+#[cfg(not(feature = "game-safe"))]
 const TB_GETBUTTON: u32 = 0x0417;
+#[cfg(not(feature = "game-safe"))]
 const TB_BUTTONCOUNT: u32 = 0x0418;
+#[cfg(not(feature = "game-safe"))]
 const TBSTATE_HIDDEN: u8 = 0x08;
 /// Defensive upper bound on Explorer toolbar buttons read in a single pass.
+#[cfg(not(feature = "game-safe"))]
 const MAX_TOOLBAR_BUTTONS: usize = 256;
 /// Fixed header size of Explorer's 64-bit `TRAYDATA` struct before `szExePath`.
+#[cfg(not(feature = "game-safe"))]
 const EXPLORER_TRAYDATA_HEADER: usize = 48;
 /// Windows 2000 `NOTIFYICON_VERSION`: context menu uses `WM_CONTEXTMENU`.
 const VERSION_3: u32 = 3;
@@ -227,6 +189,7 @@ struct OwnedIcon(isize);
 
 impl OwnedIcon {
     /// Transfers ownership of the raw `HICON` handle out without destroying it.
+    #[cfg(not(feature = "game-safe"))]
     fn into_raw(mut self) -> isize {
         let raw = self.0;
         self.0 = 0;
@@ -324,6 +287,12 @@ fn guid_of(data: &IconData) -> Option<GUID> {
 }
 
 fn program_of(pid: u32) -> String {
+    #[cfg(feature = "game-safe")]
+    if norbanner_shell::tracker::is_protected_pid(pid)
+        || norbanner_shell::tracker::is_fullscreen_pid(pid)
+    {
+        return String::new();
+    }
     // SAFETY: Queries another process's image name with a limited handle,
     // closed before returning; the buffer has the size passed.
     unsafe {
@@ -530,6 +499,7 @@ fn modify(icon: &mut Icon, nid: &IconData) -> bool {
 }
 
 /// `APPBARDATA` as `SHAppBarMessage` packs it over `WM_COPYDATA` (`hWnd` is 32 bits).
+#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarData64 {
@@ -542,6 +512,7 @@ struct AppBarData64 {
 }
 
 /// `APPBARMSGDATAV3` sent by 64-bit `SHAppBarMessage` (`cbData == 64`).
+#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsgData64 {
@@ -554,6 +525,7 @@ struct AppBarMsgData64 {
 }
 
 /// `APPBARDATA` as a 32-bit caller packs it over `WM_COPYDATA`.
+#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarData32 {
@@ -566,6 +538,7 @@ struct AppBarData32 {
 }
 
 /// `APPBARMSGDATA` sent by 32-bit `SHAppBarMessage` (`cbData == 48`).
+#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsgData32 {
@@ -577,6 +550,7 @@ struct AppBarMsgData32 {
 
 /// Copies `size` bytes from `src` (in `src_pid`) into a fresh shared-memory
 /// block in `dst_pid`.
+#[cfg(not(feature = "game-safe"))]
 fn clone_shared_into(src: HANDLE, src_pid: u32, size: u32, dst_pid: u32) -> Option<HANDLE> {
     // SAFETY: `src` is a shared-memory handle valid in `src_pid`; unlocked before returning.
     unsafe {
@@ -591,6 +565,7 @@ fn clone_shared_into(src: HANDLE, src_pid: u32, size: u32, dst_pid: u32) -> Opti
 }
 
 /// Copies `size` bytes back from `src` (in `src_pid`) to `dst` (in `dst_pid`).
+#[cfg(not(feature = "game-safe"))]
 fn copy_shared_back(src: HANDLE, src_pid: u32, dst: HANDLE, dst_pid: u32, size: u32) {
     // SAFETY: Both handles belong to their stated processes and hold at least `size` bytes.
     unsafe {
@@ -645,6 +620,7 @@ fn forward(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 /// `Shell_TrayWnd` it found first (this host), whereas Explorer expects the
 /// handle to live in its own process (`dwSourceProcessId`); forwarding the raw
 /// handle caused `ABM_QUERYPOS`/`ABM_SETPOS` to fail silently.
+#[cfg(not(feature = "game-safe"))]
 fn forward_appbar_shared(
     explorer: HWND,
     explorer_pid: u32,
@@ -680,6 +656,18 @@ fn forward_appbar_shared(
     answer
 }
 
+#[cfg(feature = "game-safe")]
+fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
+    let explorer = taskbar::explorer_tray()?;
+    forward_raw(
+        explorer,
+        WM_COPYDATA,
+        wparam,
+        LPARAM(std::ptr::from_ref(copy) as isize),
+    )
+}
+
+#[cfg(not(feature = "game-safe"))]
 fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
     let explorer = taskbar::explorer_tray()?;
     let mut explorer_pid = 0u32;
@@ -903,9 +891,13 @@ impl Drop for TrayHost {
 
 /// 64-bit `TBBUTTON` layout read from Windows 10 `explorer.exe`'s
 /// `ToolbarWindow32` notification controls.
+#[cfg(not(feature = "game-safe"))]
+mod explorer_scrape {
+use super::*;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct TbButton64 {
+pub(super) struct TbButton64 {
     bitmap: i32,
     command: i32,
     state: u8,
@@ -917,25 +909,25 @@ struct TbButton64 {
 
 /// Parsed fixed header (`+0..+48`) of Explorer's 64-bit `TRAYDATA` struct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExplorerTrayHeader {
-    hwnd: isize,
-    id: u32,
-    callback: u32,
-    version: u32,
-    hicon: isize,
-    guid: Option<GUID>,
+pub(super) struct ExplorerTrayHeader {
+    pub(super) hwnd: isize,
+    pub(super) id: u32,
+    pub(super) callback: u32,
+    pub(super) version: u32,
+    pub(super) hicon: isize,
+    pub(super) guid: Option<GUID>,
 }
 
 /// A live tray icon discovered directly from Windows 10 Explorer's toolbars.
-struct ExplorerIcon {
-    hwnd: isize,
-    id: u32,
-    guid: Option<GUID>,
-    callback: u32,
-    version: u32,
-    picture: OwnedIcon,
-    pid: u32,
-    path: String,
+pub(super) struct ExplorerIcon {
+    pub(super) hwnd: isize,
+    pub(super) id: u32,
+    pub(super) guid: Option<GUID>,
+    pub(super) callback: u32,
+    pub(super) version: u32,
+    pub(super) picture: OwnedIcon,
+    pub(super) pid: u32,
+    pub(super) path: String,
 }
 
 /// RAII wrapper ensuring an opened Explorer process handle is always closed.
@@ -976,7 +968,8 @@ impl Drop for RemoteBuffer {
 /// Decodes and filters a 48-byte Windows 10 Explorer `TRAYDATA` header.
 /// Returns `None` for hidden buttons (`TBSTATE_HIDDEN` / `NIS_HIDDEN`),
 /// invalid handles, or out-of-range callbacks.
-fn parse_explorer_tray_data(
+#[cfg(not(feature = "game-safe"))]
+pub(super) fn parse_explorer_tray_data(
     tb_state: u8,
     bytes: &[u8; EXPLORER_TRAYDATA_HEADER],
 ) -> Option<ExplorerTrayHeader> {
@@ -1022,7 +1015,8 @@ fn parse_explorer_tray_data(
 
 /// Parses a `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` Known Folder GUID prefix
 /// from an Explorer `szExePath` string, returning the GUID and trailing suffix.
-fn parse_braced_guid(text: &str) -> Option<(GUID, &str)> {
+#[cfg(not(feature = "game-safe"))]
+pub(super) fn parse_braced_guid(text: &str) -> Option<(GUID, &str)> {
     let rest = text.strip_prefix('{')?;
     let (guid_str, suffix) = rest.split_once('}')?;
     let mut parts = guid_str.split('-');
@@ -1324,7 +1318,8 @@ fn read_explorer_icons() -> Vec<ExplorerIcon> {
 /// Non-destructively merges icons discovered from Explorer's toolbars into
 /// `icons`: fills missing entries, upgrades `version == 0` when Explorer knows
 /// `uVersion` (e.g. Qt 6 `VERSION_4`), and backfills missing `picture`/`path`.
-fn merge_explorer_icons(icons: &mut Vec<Icon>, discovered: Vec<ExplorerIcon>) -> bool {
+#[cfg(not(feature = "game-safe"))]
+pub(super) fn merge_explorer_icons(icons: &mut Vec<Icon>, discovered: Vec<ExplorerIcon>) -> bool {
     let mut changed = false;
     for entry in discovered {
         let existing_idx = if let Some(guid) = entry.guid {
@@ -1378,10 +1373,7 @@ fn merge_explorer_icons(icons: &mut Vec<Icon>, discovered: Vec<ExplorerIcon>) ->
     changed
 }
 
-/// Adds the icons Windows 10's Explorer has and the shell was never given.
-/// It waits for Explorer: call it off the UI thread. `ICONS` is free while
-/// it reads.
-fn sync_from_explorer() {
+pub(super) fn sync_from_explorer() {
     NEEDS_EXPLORER_SYNC.store(false, Ordering::Release);
     let discovered = read_explorer_icons();
     if !discovered.is_empty()
@@ -1391,12 +1383,34 @@ fn sync_from_explorer() {
     }
 }
 
+pub(super) fn explorer_has_toolbars() -> bool {
+    explorer_toolbars().iter().any(Option::is_some)
+}
+}
+
+/// Adds the icons Windows 10's Explorer has and the shell was never given.
+/// In `game-safe` builds, remote-memory Explorer toolbar scraping is omitted.
+fn sync_from_explorer() {
+    #[cfg(not(feature = "game-safe"))]
+    explorer_scrape::sync_from_explorer();
+    #[cfg(feature = "game-safe")]
+    NEEDS_EXPLORER_SYNC.store(false, Ordering::Release);
+}
+
 /// Whether Explorer may have icons the shell lacks: always worth a look now
 /// and then (`periodic`), and at once after one may have been missed. Never
-/// on Windows 11, whose taskbar cannot be read.
+/// on Windows 11 (whose taskbar cannot be read) or in `game-safe` builds.
 pub fn explorer_may_know_more(periodic: bool) -> bool {
-    (periodic || NEEDS_EXPLORER_SYNC.load(Ordering::Acquire))
-        && explorer_toolbars().iter().any(Option::is_some)
+    #[cfg(feature = "game-safe")]
+    {
+        let _ = periodic;
+        false
+    }
+    #[cfg(not(feature = "game-safe"))]
+    {
+        (periodic || NEEDS_EXPLORER_SYNC.load(Ordering::Acquire))
+            && explorer_scrape::explorer_has_toolbars()
+    }
 }
 
 /// Whether a `TaskbarCreated` now is the shell's own (see [`TrayHost::announce`]).
@@ -1635,6 +1649,12 @@ pub fn click(path: &str, click: Click) -> bool {
 
 /// Sends one icon's app the mouse messages of `click`.
 fn press(click: Click, target: TargetIcon) {
+    #[cfg(feature = "game-safe")]
+    if norbanner_shell::tracker::is_protected_pid(target.pid)
+        || norbanner_shell::tracker::is_fullscreen_pid(target.pid)
+    {
+        return;
+    }
     let mut point = POINT::default();
     // SAFETY: Out-pointer is a valid local; lets the app take the foreground
     // for the window or menu it opens.
@@ -1723,6 +1743,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn appbar_msg_layouts_match_shell32_wire_format() {
         assert_eq!(size_of::<AppBarData32>(), 36);
@@ -1731,6 +1752,7 @@ mod tests {
         assert_eq!(size_of::<AppBarMsgData64>(), 64);
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn appbar_shared_memory_round_trips_updated_rect() -> anyhow::Result<()> {
         let pid = std::process::id();
@@ -1854,9 +1876,10 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn tb_button_layout_matches_win64_abi() {
-        assert_eq!(size_of::<TbButton64>(), 32);
+        assert_eq!(size_of::<explorer_scrape::TbButton64>(), 32);
     }
 
     #[test]
@@ -1922,8 +1945,10 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn parse_explorer_tray_data_filters_hidden_and_keeps_version_and_guid() {
+        use explorer_scrape::{ExplorerTrayHeader, parse_explorer_tray_data};
         let build = |hwnd: u64, id: u32, cb: u32, dw_state: u32, ver: u32, hicon: u64| {
             let mut raw = [0u8; EXPLORER_TRAYDATA_HEADER];
             raw[0..8].copy_from_slice(&hwnd.to_le_bytes());
@@ -1967,8 +1992,10 @@ mod tests {
         assert!(parse_explorer_tray_data(0x24, &no_hwnd).is_none());
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn merge_explorer_icons_adds_missing_and_upgrades_version_without_duplicating() {
+        use explorer_scrape::{ExplorerIcon, merge_explorer_icons};
         let mut icons = vec![Icon {
             hwnd: 0x5033A,
             id: 0,
@@ -2026,8 +2053,10 @@ mod tests {
         assert_eq!(icons.len(), 2);
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn merge_explorer_icons_unhides_initially_hidden_startup_apps() {
+        use explorer_scrape::{ExplorerIcon, merge_explorer_icons};
         let mut icons = vec![Icon {
             hwnd: 0x9001,
             id: 0,
@@ -2111,8 +2140,10 @@ mod tests {
         assert_eq!((active[0].hwnd, active[1].hwnd), (0x1001, 0x1002));
     }
 
+    #[cfg(not(feature = "game-safe"))]
     #[test]
     fn parse_braced_guid_extracts_known_folder_prefix() {
+        use explorer_scrape::parse_braced_guid;
         let parsed = parse_braced_guid(r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Steam\steam.exe");
         assert_eq!(
             parsed,
@@ -2130,9 +2161,3 @@ mod tests {
         assert!(parse_braced_guid("{not-a-guid}\\app.exe").is_none());
     }
 }
-}
-
-#[cfg(not(feature = "game-safe"))]
-pub use inner::{
-    Click, TrayHost, announced_recently, click, explorer_may_know_more, has_icon, revision, running,
-};

@@ -921,9 +921,10 @@ section!(
         /// Where along the edge they come out, and so where resting the
         /// pointer opens them: `top`, `center` or `bottom`.
         position: String = "center".into(),
-        /// In `game-safe` builds, show a small dynamically-bounded OSD pill on
-        /// the fullscreen game monitor instead of routing it to a fallback screen.
-        overlay_fullscreen: bool = false,
+        /// In `game-safe` builds, allow the bounded audio OSD and on-demand
+        /// launcher/dashboard/bar to surface directly over a fullscreen game
+        /// monitor (opt-out; when off, routes panels to a fallback screen).
+        overlay_fullscreen: bool = true,
     }
 );
 

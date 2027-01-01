@@ -1996,7 +1996,7 @@ export function App() {
         </Row>
         {gameSafe ? (
           <Row label={t.osdOverlayFullscreen} hint={t.osdOverlayFullscreenHint}>
-            <Toggle label={t.osdOverlayFullscreen} checked={!!config.osd.overlayFullscreen}
+            <Toggle label={t.osdOverlayFullscreen} checked={config.osd.overlayFullscreen ?? true}
               onChange={(overlayFullscreen) => change({ osd: { overlayFullscreen } })} />
           </Row>
         ) : null}

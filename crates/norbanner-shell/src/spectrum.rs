@@ -14,13 +14,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use windows::Win32::{
-    Media::Audio::{
-        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
-        eConsole, eRender,
+use windows::{
+    Win32::{
+        Media::Audio::{
+            AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE, AUDCLNT_SESSIONFLAGS_EXPIREWHENUNOWNED,
+            AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient,
+            IAudioClient, eConsole, eRender,
+        },
+        System::Com::{CLSCTX_ALL, CoTaskMemFree},
     },
-    System::Com::{CLSCTX_ALL, CoTaskMemFree},
+    core::GUID,
 };
+
+/// Dedicated session GUID for loopback visualization so `DISPLAY_HIDE` applies
+/// cleanly without merging into the process's default audio session.
+const SPECTRUM_SESSION: GUID = GUID::from_u128(0x9d7b_5c4e_2e1a_4f8b_a63d_1c9e_7b4a_8f20);
 
 /// Bands in [`Frame::bands`].
 pub const BANDS: usize = 96;
@@ -502,11 +510,13 @@ fn listen(looks: &Mutex<Looks>, stop: &AtomicBool) -> Option<()> {
         let rate = (*format).nSamplesPerSec as f32;
         let initialized = client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK,
+            AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE
+                | AUDCLNT_SESSIONFLAGS_EXPIREWHENUNOWNED,
             1_000_000, // 100 ms, in 100 ns units.
             0,
             format,
-            None,
+            Some(&SPECTRUM_SESSION),
         );
         CoTaskMemFree(Some(format as *const std::ffi::c_void));
         initialized.ok()?;

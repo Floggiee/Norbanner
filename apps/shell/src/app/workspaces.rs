@@ -214,6 +214,9 @@ impl App {
         let target = list
             .get(index)
             .map_or(Destination::Create(index), |d| Destination::Existing(d.id));
+        if index != self.state.desktops.current {
+            self.hold_fullscreen_bar(started);
+        }
         let request = Request {
             started,
             target,
@@ -390,6 +393,13 @@ impl App {
         // Guard the gap before the first draw starts the pill animation.
         // Foreground events in this gap used to scan windows synchronously.
         self.refresh_active();
+        // When leaving a fullscreen desktop, reconcile fullscreen immediately
+        // even if `refresh_active` skipped a stale foreground from the old
+        // desktop; skip the EnumWindows scan when no monitor is fullscreen so
+        // the pill animation starts on the very first frame.
+        if self.screens.iter().any(|s| s.is_fullscreen) {
+            self.refresh_fullscreen(tracker::foreground_window(), confirmed);
+        }
         self.request_bar_frame();
     }
 

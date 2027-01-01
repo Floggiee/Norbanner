@@ -63,6 +63,8 @@ pub struct LauncherState {
     /// Visible rows on the Windows-style home grid. Lists use the measured fit.
     grid_rows: Option<usize>,
     list_columns: usize,
+    /// Whether the home view uses the Typebar/Spotlight list scrolling (`first`).
+    list_home: bool,
     /// What the home view shows below the pinned apps.
     pub view: View,
     /// The apps by category, the categories in display order, empty ones
@@ -345,6 +347,10 @@ impl LauncherState {
         }
     }
 
+    fn uses_first_scroll(&self) -> bool {
+        !self.home || self.grid_rows.is_some() || self.list_home
+    }
+
     /// Moves the selection, and the rows shown after it.
     pub fn move_selection(&mut self, delta: i32) {
         if self.items.is_empty() {
@@ -352,10 +358,10 @@ impl LauncherState {
         }
         let last = self.items.len() as i32 - 1;
         self.selected = (self.selected as i32 + delta).clamp(0, last) as usize;
-        if self.home {
-            self.follow_home();
-        } else {
+        if self.uses_first_scroll() {
             self.follow_selection();
+        } else {
+            self.follow_home();
         }
     }
 
@@ -371,20 +377,16 @@ impl LauncherState {
 
     /// A page up (−1) or down (1).
     pub fn page(&mut self, delta: i32) {
-        let page = if self.in_gallery() {
-            gallery::COLUMNS * gallery::ROWS
-        } else if let Some(rows) = self.grid_rows {
-            self.look.columns() * rows
-        } else if self.home && self.list_columns <= 1 {
+        let page = if self.uses_first_scroll() {
+            let (columns, rows) = self.dimensions();
+            columns * rows
+        } else {
             let columns = if self.list_from().is_some() {
                 1
             } else {
                 self.look.columns()
             };
             self.home_fit.get().max(1) * columns
-        } else {
-            let (columns, rows) = self.dimensions();
-            columns * rows
         };
         self.move_selection(delta * page as i32);
     }
@@ -715,7 +717,7 @@ impl LauncherState {
         if self.items.is_empty() {
             return;
         }
-        if !self.home || self.grid_rows.is_some() {
+        if self.uses_first_scroll() {
             self.move_selection(dx + dy * self.dimensions().0 as i32);
             return;
         }
@@ -739,6 +741,7 @@ impl LauncherState {
         let query = self.query.clone();
         self.home = query.trim().is_empty();
         self.look = Look::of(config);
+        self.list_home = self.home && config.launcher.design.is_list();
         self.list_columns = if config.launcher.design.is_list()
             && (self.home || !config.launcher.columns_pinned_only)
         {

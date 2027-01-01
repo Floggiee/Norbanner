@@ -31,7 +31,8 @@ use windows::{
                 LoadCursorW, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
                 SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP,
+                WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
                 WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_LAYERED,
                 WS_EX_NOACTIVATE,
@@ -286,8 +287,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         // Absorb Alt key-up while our window holds focus so Windows doesn't
-        // translate it into a menu-bar activation cue.
-        WM_SYSKEYUP => LRESULT(0),
+        // translate it into a menu-bar activation cue, and notify App so
+        // focused-window Super hold-chords detect key release without a hook.
+        WM_KEYUP | WM_SYSKEYUP => {
+            events::push(Event::KeyUp {
+                vk: wparam.0 as u16,
+            });
+            LRESULT(0)
+        }
         WM_CHAR => {
             if let Some(c) = char::from_u32(wparam.0 as u32)
                 && !c.is_control()
@@ -518,6 +525,10 @@ pub struct Screen {
     /// The bar's picture and what can be clicked in it, while only the
     /// frame's light changes (`Painter::begin_keep`).
     bar_kept: Option<(u64, Vec<Hit>)>,
+    /// Set when the bar's content changed since the last frame so Frame 1 draws
+    /// directly instead of building an offscreen `bar_kept` bitmap only to drop
+    /// it on Frame 2 once the selector/pill animation starts.
+    bar_dirty: bool,
     pub dash_state: DashState,
     pub osd_state: OsdState,
     /// Another monitor continues past this edge: the pointer crosses it on
@@ -544,6 +555,10 @@ pub struct Screen {
     /// Animated reveal (0..=1) of the borderless bar when launcher/dashboard
     /// surfaces over a fullscreen monitor.
     fs_bar_reveal: Anim,
+    /// Brief handoff hold while switching away from a fullscreen game to
+    /// another app or workspace so the surfaced bar does not dip closed before
+    /// `set_fullscreen(false)` arrives.
+    pub fs_bar_hold_until: Option<Instant>,
     /// Grace timestamp when leaving a dashboard surfaced over fullscreen, so
     /// moving across to the surfaced bar does not close it mid-travel.
     pub dashboard_leave_at: Option<Instant>,
@@ -565,6 +580,11 @@ pub struct Screen {
     /// Opt-in in `game-safe` builds: allows launcher/dashboard + borderless bar
     /// to surface over a fullscreen monitor when explicitly opened.
     pub allow_fullscreen_overlay: bool,
+    /// True while our window invisibly holds focus for a `game-safe` custom
+    /// Super key hold-chord, so `reveal()` works over fullscreen games without
+    /// drawing any bar or panel until a chord fires or the key is released.
+    #[cfg(feature = "game-safe")]
+    pub super_holding: bool,
     pub hits: Vec<Hit>,
     /// Thumbnail slot rectangles from the last `window_list::draw`, in logical pixels.
     pub window_thumb_slots: Vec<(isize, Rect)>,
@@ -793,6 +813,7 @@ impl Screen {
             covered: false,
             bar_state: BarState::default(),
             bar_kept: None,
+            bar_dirty: false,
             dash_state: DashState::default(),
             osd_state: OsdState::default(),
             right_shared: false,
@@ -810,6 +831,7 @@ impl Screen {
             bar_hovered: false,
             bar_left: None,
             fs_bar_reveal: Anim::new(0.0),
+            fs_bar_hold_until: None,
             dashboard_leave_at: None,
             dock_reveal: Anim::new(-1.0),
             dock_hovered: false,
@@ -820,6 +842,8 @@ impl Screen {
             fullscreen: Anim::new(0.0),
             is_fullscreen: false,
             allow_fullscreen_overlay: false,
+            #[cfg(feature = "game-safe")]
+            super_holding: false,
             hits: Vec::new(),
             exclusive: crate::exclusive::Exclusive::default(),
             scene: Scene::default(),
@@ -879,8 +903,21 @@ impl Screen {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
 
+    /// Drops the cached still-bar bitmap so the next edge-strip frame redraws
+    /// the bar (hover/press changes, workspace pill slides, active app shifts).
+    pub fn invalidate_bar(&mut self) {
+        self.bar_dirty = true;
+        if let Some((key, _)) = self.bar_kept.take() {
+            crate::render::paint::forget_kept(key);
+        }
+    }
+
     pub fn switching_windows(&self, now: Instant) -> bool {
         self.fullscreen.animating(now) || self.bar_state.animating(now)
+    }
+
+    pub fn fs_bar_reveal_active(&self, now: Instant) -> bool {
+        self.fs_bar_reveal.value(now) > 0.05
     }
 
     pub fn set_fullscreen(&mut self, fullscreen: bool, anim_scale: f32, now: Instant) {
@@ -888,19 +925,31 @@ impl Screen {
             return;
         }
         self.is_fullscreen = fullscreen;
+        self.fs_bar_hold_until = None;
         #[cfg(feature = "game-safe")]
         if fullscreen {
             self.fullscreen.snap(1.0);
         } else {
+            // If the bar was already surfaced over the fullscreen game (e.g.
+            // clicking another app from Launcher/Dashboard), keep it revealed
+            // while the screen border animates in so it never bounces closed.
+            if self.fs_bar_reveal.value(now) > 0.05 {
+                self.fs_bar_reveal.snap(1.0);
+            }
             self.fullscreen.set(0.0, Curve::Emphasized, anim_scale, now);
         }
         #[cfg(not(feature = "game-safe"))]
-        self.fullscreen.set(
-            if fullscreen { 1.0 } else { 0.0 },
-            Curve::Emphasized,
-            anim_scale,
-            now,
-        );
+        {
+            if !fullscreen && self.fs_bar_reveal.value(now) > 0.05 {
+                self.fs_bar_reveal.snap(1.0);
+            }
+            self.fullscreen.set(
+                if fullscreen { 1.0 } else { 0.0 },
+                Curve::Emphasized,
+                anim_scale,
+                now,
+            );
+        }
         if fullscreen {
             // The pointer is the game's from now on, not once the frame has
             // folded away: over a window of ours it would keep our arrow,
@@ -932,6 +981,10 @@ impl Screen {
             self.folder.set(false, anim_scale, now);
             self.fs_bar_reveal.snap(0.0);
             self.dashboard_leave_at = None;
+            #[cfg(feature = "game-safe")]
+            {
+                self.super_holding = false;
+            }
             #[cfg(feature = "game-safe")]
             if !self.hidden {
                 // SAFETY: Hides our own window immediately so no topmost
@@ -973,11 +1026,34 @@ impl Screen {
         .any(|drawer| drawer.wanted)
     }
 
+    /// Whether a bar popup/menu (audio mixer, control centre, Wi-Fi, etc.) is
+    /// currently open or being dragged.
+    pub fn bar_menu_open(&self) -> bool {
+        self.mixer.wanted
+            || self.session.wanted
+            || self.wifi.wanted
+            || self.bluetooth.wanted
+            || self.battery.wanted
+            || self.notifications.wanted
+            || self.keyboard.wanted
+            || self.tray.wanted
+            || self.windows.wanted
+            || self.folder.wanted
+            || self.update.wanted
+            || self.status_preview.is_some()
+            || self.drag.is_some()
+    }
+
     /// Whether a panel that can show directly over a full-screen app is open
     /// (or the custom Super key is held and awaiting a tap/chord).
     #[cfg(feature = "game-safe")]
     pub fn has_overlay_panel(&self) -> bool {
-        self.allow_fullscreen_overlay && (self.launcher.wanted || self.dashboard.wanted)
+        self.allow_fullscreen_overlay
+            && (self.launcher.wanted
+                || self.dashboard.wanted
+                || self.super_holding
+                || self.bar_menu_open()
+                || self.fs_bar_hold_until.is_some())
     }
 
     /// Whether a panel that can show directly over a full-screen app is open
@@ -989,18 +1065,25 @@ impl Screen {
             || self.dashboard.wanted
             || self.session.wanted
             || self.notifications.wanted
+            || self.bar_menu_open()
+            || self.fs_bar_hold_until.is_some()
             || crate::hotkeys::custom_super_held()
     }
 
-    /// Whether the launcher or dashboard is currently surfacing over a
-    /// fullscreen monitor (so the bar should appear borderless alongside it).
+    /// Whether the launcher, dashboard, or a bar menu is currently surfacing
+    /// over a fullscreen monitor (so the bar stays borderless alongside it).
     fn panel_over_fullscreen(&self) -> bool {
         let allowed = if cfg!(feature = "game-safe") {
             self.allow_fullscreen_overlay
         } else {
             true
         };
-        allowed && self.is_fullscreen && (self.launcher.wanted || self.dashboard.wanted)
+        allowed
+            && self.is_fullscreen
+            && (self.launcher.wanted
+                || self.dashboard.wanted
+                || self.bar_menu_open()
+                || self.fs_bar_hold_until.is_some())
     }
 
     /// Shows the shell window topmost if it was hidden for a full-screen app,
@@ -1140,17 +1223,24 @@ impl Screen {
         let config = ctx.config;
         let t = ctx.t;
         let (w, h) = self.logical_size();
+        if self.fs_bar_hold_until.is_some_and(|until| now >= until) {
+            self.fs_bar_hold_until = None;
+        }
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let panel_over_fs = self.panel_over_fullscreen();
-        let bar_reveal_target = if panel_over_fs { 1.0 } else { 0.0 };
-        if (self.fs_bar_reveal.target() - bar_reveal_target).abs() > 0.01 {
-            let curve = if panel_over_fs {
-                Curve::ExpressiveFastSpatial
-            } else {
-                Curve::Emphasized
-            };
-            self.fs_bar_reveal
-                .set(bar_reveal_target, curve, config.appearance.anim(), now);
+        if !self.is_fullscreen && fs <= 0.01 {
+            self.fs_bar_reveal.snap(0.0);
+        } else if self.is_fullscreen {
+            let bar_reveal_target = if panel_over_fs { 1.0 } else { 0.0 };
+            if (self.fs_bar_reveal.target() - bar_reveal_target).abs() > 0.01 {
+                let curve = if panel_over_fs {
+                    Curve::ExpressiveFastSpatial
+                } else {
+                    Curve::Emphasized
+                };
+                self.fs_bar_reveal
+                    .set(bar_reveal_target, curve, config.appearance.anim(), now);
+            }
         }
         let bar_reveal = self.fs_bar_reveal.value(now).clamp(0.0, 1.0);
         let bar_fs = (fs * (1.0 - bar_reveal)).clamp(0.0, 1.0);
@@ -2160,15 +2250,20 @@ impl Screen {
         let mut hits = Vec::new();
         let mut window_thumb_slots = Vec::new();
         let mut drawn_dock: Option<Rect> = None;
+        let bar_dirty = std::mem::take(&mut self.bar_dirty);
         // Between two of the light's steps the bar stays as it was: painting
         // it again was most of the work. Not with liquid glass, which bends
         // the light behind it, nor with the song's bars in it. An animated
         // logo is drawn over the picture.
         let bar_still = in_parts
+            && !bar_dirty
             && glass.is_none()
             && !config.bar.shows_music()
             && !config.bar.gnome()
-            && !(bar_reveal > 0.01 && fs > 0.01);
+            && !(bar_reveal > 0.01 && fs > 0.01)
+            && !self.bar_state.animating(now)
+            && !self.bar_width.animating(now)
+            && !self.fullscreen.animating(now);
         self.bar_state.logo_apart =
             bar_still && state.logo.as_ref().is_some_and(|(_, logo)| logo.animated());
         if !bar_still && let Some((key, _)) = self.bar_kept.take() {

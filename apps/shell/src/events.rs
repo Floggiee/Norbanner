@@ -50,6 +50,9 @@ pub enum Event {
         shift: bool,
         win: bool,
     },
+    KeyUp {
+        vk: u16,
+    },
     Char(char),
     Deactivated {
         hwnd: isize,

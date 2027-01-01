@@ -36,7 +36,10 @@ use crate::icons::{IconImage, load_icon};
 /// A program playing (or ready to play) on the default speakers.
 #[derive(Clone, Debug)]
 pub struct AppVolume {
-    /// The program's full path: what the mixer keys it by.
+    /// Process id of the audio session (0 when unavailable).
+    pub pid: u32,
+    /// The program's full path (or bare exe name for protected PIDs in `game-safe`):
+    /// what the mixer keys it by.
     pub path: String,
     /// Its name as Windows shows it (the file's description).
     pub name: String,
@@ -50,7 +53,10 @@ pub struct AppVolume {
 
 /// One session: its program, its volume control and whether it plays.
 struct Session {
+    pid: u32,
     path: String,
+    display_name: Option<String>,
+    icon_path: Option<String>,
     volume: ISimpleAudioVolume,
     active: bool,
 }
@@ -75,6 +81,49 @@ fn process_path(pid: u32) -> Option<String> {
         read.ok()?;
         Some(String::from_utf16_lossy(&buffer[..len as usize]))
     }
+}
+
+fn read_co_string(raw: windows::core::Result<PWSTR>) -> Option<String> {
+    let ptr = raw.ok()?;
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `ptr` was allocated by COM (`CoTaskMemAlloc`) and is NUL-terminated.
+    let text = unsafe {
+        let s = ptr.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(ptr.0.cast()));
+        s
+    }?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn clean_session_name(raw: Option<String>) -> Option<String> {
+    let name = raw?;
+    // Ignore indirect resource references like `@%SystemRoot%\System32\...,-101`.
+    (!name.starts_with('@')).then_some(name)
+}
+
+fn clean_icon_path(raw: Option<String>) -> Option<String> {
+    let path = raw?;
+    if path.starts_with('@') {
+        return None;
+    }
+    let file = path.split(',').next().unwrap_or(&path).trim();
+    (!file.is_empty() && std::path::Path::new(file).is_file()).then(|| file.to_string())
+}
+
+#[cfg(feature = "game-safe")]
+fn safe_session_key(pid: u32) -> Option<String> {
+    crate::tracker::process_name_by_pid(pid).or_else(|| Some(format!("pid:{pid}")))
+}
+
+fn fallback_name_for_key(key: &str) -> String {
+    let file = key.rsplit(['\\', '/']).next().unwrap_or(key);
+    file.strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file)
+        .to_string()
 }
 
 /// The default output's sessions, leaving out Windows' own sounds and the
@@ -119,14 +168,29 @@ fn sessions() -> Vec<Session> {
             if pid == 0 {
                 continue;
             }
-            let Some(path) = process_path(pid) else {
-                continue;
+            let path = match process_path(pid) {
+                Some(path) => path,
+                None => {
+                    #[cfg(feature = "game-safe")]
+                    let Some(key) = safe_session_key(pid) else {
+                        continue;
+                    };
+                    #[cfg(not(feature = "game-safe"))]
+                    continue;
+                    #[cfg(feature = "game-safe")]
+                    key
+                }
             };
+            let display_name = clean_session_name(read_co_string(control.GetDisplayName()));
+            let icon_path = clean_icon_path(read_co_string(control.GetIconPath()));
             let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
                 continue;
             };
             out.push(Session {
+                pid,
                 path,
+                display_name,
+                icon_path,
                 volume,
                 active: state == AudioSessionStateActive,
             });
@@ -139,14 +203,27 @@ fn sessions() -> Vec<Session> {
 type Looks = (String, Option<IconImage>);
 
 /// Names and icons already looked up, by path (they cost a file read).
-fn looks(path: &str) -> (String, Option<IconImage>) {
+fn looks(path: &str, display_name: Option<&str>, icon_path: Option<&str>) -> (String, Option<IconImage>) {
     static CACHE: OnceLock<Mutex<HashMap<String, Looks>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|c| c.get(path).cloned()) {
         return found;
     }
-    let found = (crate::names::display_name(path), load_icon(path, 64).ok());
-    if let Ok(mut c) = cache.lock() {
+    let is_disk_path = path.contains('\\') || path.contains('/');
+    let name = if is_disk_path {
+        crate::names::display_name(path)
+    } else if let Some(name) = display_name {
+        name.to_string()
+    } else {
+        fallback_name_for_key(path)
+    };
+    let icon = if is_disk_path {
+        load_icon(path, 64).ok()
+    } else {
+        icon_path.and_then(|p| load_icon(p, 64).ok())
+    };
+    let found = (name, icon);
+    if is_disk_path && let Ok(mut c) = cache.lock() {
         c.insert(path.to_string(), found.clone());
     }
     found
@@ -170,8 +247,13 @@ fn apps_of(sessions: &[Session]) -> Vec<AppVolume> {
             app.active |= session.active;
             continue;
         }
-        let (name, icon) = looks(&session.path);
+        let (name, icon) = looks(
+            &session.path,
+            session.display_name.as_deref(),
+            session.icon_path.as_deref(),
+        );
         apps.push(AppVolume {
+            pid: session.pid,
             path: session.path.clone(),
             name,
             level: level.clamp(0.0, 1.0),

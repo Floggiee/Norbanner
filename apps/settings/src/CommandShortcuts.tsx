@@ -87,7 +87,7 @@ function ShortcutKey({ t, label, value, superEnabled, superChord, owner, onChang
 export function CommandShortcuts({ t, config, change, gameSafe = false }: { t: Texts; config: Config; change: (patch: Patch<Config>) => void; gameSafe?: boolean }) {
   const names = t.commandNames as Record<string, string>;
   const shortcuts = config.launcher.shortcuts ?? {};
-  const superEnabled = !gameSafe && !!config.launcher.superKeyEnabled;
+  const superEnabled = !!config.launcher.superKeyEnabled;
   const superChord = config.launcher.superKey ?? "alt+space";
   const owner = (id: string) => (keys: string) => {
     if (sameShortcut(keys, config.launcher.hotkey)) return t.launcher;
@@ -96,7 +96,7 @@ export function CommandShortcuts({ t, config, change, gameSafe = false }: { t: T
     const other = Object.keys(shortcuts).find((k) => k !== id && sameShortcut(keys, shortcuts[k]));
     return other && (names[other] ?? other);
   };
-  return <Card id="shortcut-commands" title={t.shortcutsCommands} hint={gameSafe ? t.shortcutsHintSafe : (superEnabled ? t.shortcutsHintSuper : t.shortcutsHint)}>
+  return <Card id="shortcut-commands" title={t.shortcutsCommands} hint={superEnabled ? t.shortcutsHintSuper : (gameSafe ? t.shortcutsHintSafe : t.shortcutsHint)}>
     {SHORTCUT_COMMANDS.map((id) => <Row key={id} label={names[id]} hint={`${config.launcher.actionPrefix}${id}`}>
       <ShortcutKey t={t} label={names[id]} value={shortcuts[id] ?? ""}
         superEnabled={superEnabled} superChord={superChord} owner={owner(id)}

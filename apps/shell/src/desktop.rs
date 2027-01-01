@@ -545,18 +545,6 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if pid == search.pid {
             return BOOL(1);
         }
-        let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAKED,
-            (&raw mut cloaked).cast(),
-            size_of::<u32>() as u32,
-        )
-        .is_ok()
-            && cloaked != 0
-        {
-            return BOOL(1);
-        }
         let mut r = RECT::default();
         if GetWindowRect(hwnd, &mut r).is_err() {
             return BOOL(1);
@@ -572,6 +560,18 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
                 && r.bottom >= w.bottom - 8
         };
         if over {
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                return BOOL(1);
+            }
             // The desktop itself, or a wallpaper program's window (Wallpaper
             // Engine, Lively): those are the wallpaper, not an app on top.
             let class = class_of(hwnd);
