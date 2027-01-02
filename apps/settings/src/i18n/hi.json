@@ -750,7 +750,7 @@
   "shortcutSuperHint": "इस शॉर्टकट के उपसर्ग के रूप में अपनी कस्टम Super कुंजी उपयोग करें",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Game-Safe बिल्ड सक्रिय है",
-  "gameSafeBannerBody": "कीबोर्ड हुक, इनपुट इंजेक्शन, स्क्रीन कैप्चर, TrayHost और फुलस्क्रीन मॉनिटर पर ओवरले हटा दिए गए हैं।",
+  "gameSafeBannerBody": "कीबोर्ड हुक, इनपुट इंजेक्शन, स्क्रीन कैप्चर और TrayHost हटा दिए गए हैं।",
   "gameSafePauseButton": "ओवरले रोकें",
   "gameSafeResumeButton": "ओवरले चालू करें"
 }

@@ -30,7 +30,7 @@ pub(crate) enum View {
     Dashboard,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(crate) struct Key {
     arrival: i64,
     id: i64,
@@ -100,22 +100,44 @@ impl Center {
     }
 
     fn save(&self) {
+        use std::sync::{OnceLock, mpsc};
+        static WRITER: OnceLock<Option<mpsc::Sender<(PathBuf, Vec<u8>)>>> = OnceLock::new();
         if self.path.as_os_str().is_empty() {
             return;
         }
-        let write = || -> anyhow::Result<()> {
-            if let Some(parent) = self.path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let temporary = self.path.with_extension("tmp");
-            std::fs::write(&temporary, serde_json::to_vec(&self.preferences)?)?;
-            std::fs::rename(temporary, &self.path)?;
-            Ok(())
+        let Ok(bytes) = serde_json::to_vec(&self.preferences) else {
+            return;
         };
-        if let Err(error) = write() {
-            norbanner_shell::log::line(&format!(
-                "could not save notification preferences: {error}"
-            ));
+        let tx = WRITER.get_or_init(|| {
+            let (send, recv) = mpsc::channel::<(PathBuf, Vec<u8>)>();
+            std::thread::Builder::new()
+                .name("notifications-save".into())
+                .spawn(move || {
+                    crate::pace::in_background();
+                    while let Ok(first) = recv.recv() {
+                        // Coalesce burst saves to the latest snapshot.
+                        let (path, bytes) = recv.try_iter().last().unwrap_or(first);
+                        let write = || -> anyhow::Result<()> {
+                            if let Some(parent) = path.parent() {
+                                std::fs::create_dir_all(parent)?;
+                            }
+                            let temporary = path.with_extension("tmp");
+                            std::fs::write(&temporary, &bytes)?;
+                            std::fs::rename(&temporary, &path)?;
+                            Ok(())
+                        };
+                        if let Err(error) = write() {
+                            norbanner_shell::log::line(&format!(
+                                "could not save notification preferences: {error}"
+                            ));
+                        }
+                    }
+                })
+                .ok()
+                .map(|_| send)
+        });
+        if let Some(tx) = tx {
+            let _ = tx.send((self.path.clone(), bytes));
         }
     }
 

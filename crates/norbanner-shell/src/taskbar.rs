@@ -54,12 +54,20 @@ pub const HOST_TITLE: PCWSTR = w!("Norbanner notification area");
 pub fn explorer_tray() -> Option<HWND> {
     // SAFETY: Read-only window lookups with valid static strings.
     unsafe {
+        let own_pid = windows::Win32::System::Threading::GetCurrentProcessId();
         let mut previous = None;
         while let Ok(hwnd) = FindWindowExW(None, previous, PRIMARY, None) {
-            let mut title = [0u16; 64];
-            let len = GetWindowTextW(hwnd, &mut title) as usize;
-            if title[..len] != *HOST_TITLE.as_wide() {
-                return Some(hwnd);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+            // Skip our own Shell_TrayWnd before calling GetWindowTextW, which
+            // would synchronously send WM_GETTEXT to the UI thread and deadlock
+            // against REPAIR_LOCK.
+            if pid != own_pid {
+                let mut title = [0u16; 64];
+                let len = GetWindowTextW(hwnd, &mut title) as usize;
+                if title[..len] != *HOST_TITLE.as_wide() {
+                    return Some(hwnd);
+                }
             }
             previous = Some(hwnd);
         }
@@ -194,8 +202,12 @@ fn state_file() -> PathBuf {
 /// the taskbar.
 pub fn take_over() -> bool {
     let _guard = REPAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let taken = take_over_taskbars(&taskbars(), &state_file());
-    TAKEN.store(true, Ordering::Release);
+    let bars = taskbars();
+    let file = state_file();
+    let taken = take_over_taskbars(&bars, &file);
+    if !bars.is_empty() && file.exists() {
+        TAKEN.store(true, Ordering::Release);
+    }
     taken
 }
 
@@ -210,8 +222,9 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
     if bars.is_empty() {
         return false;
     }
+    let was_autohide = autohide_enabled_for(bars[0]);
     if !file.exists() {
-        let original = if autohide_enabled() { "1" } else { "0" };
+        let original = if was_autohide { "1" } else { "0" };
         let saved = file
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -225,8 +238,8 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
             return false;
         }
     }
-    if !autohide_enabled() {
-        set_autohide(true);
+    if !was_autohide {
+        set_autohide_for(bars[0], true);
     }
     let mut hidden = true;
     for &hwnd in bars {
@@ -299,26 +312,30 @@ fn taskbars() -> Vec<HWND> {
     found
 }
 
-fn appbar_data() -> APPBARDATA {
+fn appbar_data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
-        hWnd: taskbars().first().copied().unwrap_or_default(),
+        hWnd: hwnd,
         ..Default::default()
     }
 }
 
-fn autohide_enabled() -> bool {
-    let mut data = appbar_data();
+fn autohide_enabled_for(hwnd: HWND) -> bool {
+    let mut data = appbar_data(hwnd);
     // SAFETY: `data` is a valid APPBARDATA with its size initialized.
     let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) };
     state as u32 & ABS_AUTOHIDE != 0
 }
 
-fn set_autohide(enabled: bool) {
-    let mut data = appbar_data();
+fn set_autohide_for(hwnd: HWND, enabled: bool) {
+    let mut data = appbar_data(hwnd);
     data.lParam = LPARAM(if enabled { ABS_AUTOHIDE as isize } else { 0 });
     // SAFETY: Same as above.
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
+}
+
+fn set_autohide(enabled: bool) {
+    set_autohide_for(taskbars().first().copied().unwrap_or_default(), enabled);
 }
 
 fn set_ghost(hwnd: HWND, ghost: bool) -> bool {
@@ -328,6 +345,7 @@ fn set_ghost(hwnd: HWND, ghost: bool) -> bool {
         if ghost {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | GHOST_STYLES);
             if SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).is_err() {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
                 return false;
             }
         } else if style & GHOST_STYLES != 0 {

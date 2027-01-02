@@ -218,6 +218,7 @@ impl BarState {
         self.folder_tiles.clear();
         self.add_folder = None;
         self.folder_open = None;
+        self.logo = None;
         self.hidden.clear();
     }
 }
@@ -328,8 +329,7 @@ fn gnome_clock_text(ui: &Ui) -> String {
     }
 }
 
-fn gnome_clock_length(ui: &mut Ui) -> f32 {
-    let text = gnome_clock_text(ui);
+fn gnome_clock_length(ui: &mut Ui, text: &str) -> f32 {
     let widest: String = text
         .chars()
         .map(|c| if c.is_ascii_digit() { '0' } else { c })
@@ -338,7 +338,7 @@ fn gnome_clock_length(ui: &mut Ui) -> f32 {
     ui.p.measure(&widest, style).0 + ui.t.padding.medium * 2.0
 }
 
-fn gnome_clock(ui: &mut Ui, rect: Rect) {
+fn gnome_clock(ui: &mut Ui, rect: Rect, text: &str) {
     let pal = *ui.pal;
     ui.button(
         rect,
@@ -346,9 +346,8 @@ fn gnome_clock(ui: &mut Ui, rect: Rect) {
         pal.on_surface,
         Action::ToggleDashboard,
     );
-    let text = gnome_clock_text(ui);
     let style = TextStyle::new(ui.t.font.normal).weight(600.0).center();
-    ui.p.text(&text, rect, style, pal.on_surface);
+    ui.p.text(text, rect, style, pal.on_surface);
 }
 
 /// Draws the GNOME-inspired dual bar: a slimmer full-width top bar (left
@@ -404,7 +403,10 @@ pub fn draw_gnome(
         }
 
         let (left_entries, has_clock, right_entries) = gnome_top_zones(&entries, placement);
-        let sizes = Sizes::of(&mut top_ui, &entries, Along::Horizontal, monitor);
+        let mut top_entries = Vec::with_capacity(left_entries.len() + right_entries.len());
+        top_entries.extend_from_slice(&left_entries);
+        top_entries.extend_from_slice(&right_entries);
+        let sizes = Sizes::of(&mut top_ui, &top_entries, Along::Horizontal, monitor);
         let fit = Fit {
             max_tiles: top_ui.config.bar.workspaces.max_window_icons as usize,
             no_weekday: false,
@@ -412,11 +414,10 @@ pub fn draw_gnome(
 
         let start = bar_rect.x + pad_x;
         let available = (bar_rect.w - pad_x * 2.0).max(0.0);
-        let clock_w = if has_clock {
-            gnome_clock_length(&mut top_ui)
-        } else {
-            0.0
-        };
+        let clock_label = has_clock.then(|| gnome_clock_text(&top_ui));
+        let clock_w = clock_label
+            .as_deref()
+            .map_or(0.0, |text| gnome_clock_length(&mut top_ui, text));
 
         // Measure fixed items on left and right first so activeWindow only
         // takes the remaining room before the centered clock.
@@ -484,8 +485,8 @@ pub fn draw_gnome(
             }
         }
 
-        if has_clock {
-            gnome_clock(&mut top_ui, Rect::new(clock_x, cross, clock_w, inner));
+        if let Some(text) = clock_label.as_deref() {
+            gnome_clock(&mut top_ui, Rect::new(clock_x, cross, clock_w, inner), text);
         }
 
         let mut rx = start + available - right_len;
@@ -740,7 +741,7 @@ impl<'a> Sizes<'a> {
             .collect();
         let clock = if vertical || !has(Entry::Clock) {
             0.0
-        } else if ui.config.bar.frameless() {
+        } else if ui.config.bar.frameless() && !ui.config.bar.gnome() {
             two_line_clock_length(ui)
         } else {
             clock_length(ui)
@@ -750,19 +751,27 @@ impl<'a> Sizes<'a> {
             quota,
             quota_widths,
             clock,
-            keyboard: if vertical { 0.0 } else { keyboard_width(ui) },
+            keyboard: if vertical || !has(Entry::StatusIcons) {
+                0.0
+            } else {
+                keyboard_width(ui)
+            },
             music: if has(Entry::Music) {
                 music_length(ui, vertical)
             } else {
                 0.0
             },
-            apps: taskbar_sections_from(
-                &ui.state.bar_apps(ui.config, monitor),
-                &ui.state.bar_pins(ui.config, monitor),
-                ui.state.desktops.current,
-                ui.config.bar.workspaces.app_display,
-                ui.config.bar.workspaces.show_windows,
-            ),
+            apps: if has(Entry::Workspaces) {
+                taskbar_sections_from(
+                    &ui.state.bar_apps(ui.config, monitor),
+                    &ui.state.bar_pins(ui.config, monitor),
+                    ui.state.desktops.current,
+                    ui.config.bar.workspaces.app_display,
+                    ui.config.bar.workspaces.show_windows,
+                )
+            } else {
+                Vec::new()
+            },
         }
     }
 

@@ -1044,6 +1044,23 @@ impl Screen {
             || self.drag.is_some()
     }
 
+    /// Whether a dwell/leave timer or hover-managed panel requires `hover()`
+    /// to keep checking even when the cursor coordinates have not moved.
+    pub fn has_pending_hover(&self) -> bool {
+        self.dashboard_dwell.is_some()
+            || self.status_dwell.is_some()
+            || self.tray_dwell.is_some()
+            || self.session_dwell.is_some()
+            || self.folder_dwell.is_some()
+            || self.osd_dwell.is_some()
+            || self.preview_dwell.is_some()
+            || self.bar_left.is_some()
+            || self.dock_left.is_some()
+            || self.dashboard_leave_at.is_some()
+            || self.bar_menu_open()
+            || self.dashboard.wanted
+    }
+
     /// Whether a panel that can show directly over a full-screen app is open
     /// (or the custom Super key is held and awaiting a tap/chord).
     #[cfg(feature = "game-safe")]
@@ -1886,7 +1903,11 @@ impl Screen {
             folder: folder_place,
             osd: osd_place,
             mixer: mixer_place,
-            dashboard_open: match Edge::from(config.dashboard.side) {
+            dashboard_open: match if gnome {
+                Edge::Top
+            } else {
+                Edge::from(config.dashboard.side)
+            } {
                 Edge::Top => Rect::new(center_x - dw / 2.0, inner.y, dw, dh),
                 Edge::Bottom => Rect::new(center_x - dw / 2.0, inner.bottom() - dh, dw, dh),
                 Edge::Left => Rect::new(inner.x, center_y - dh / 2.0, dw, dh),
@@ -2337,8 +2358,7 @@ impl Screen {
                         monitor,
                     );
                 } else {
-                    bar_state.app_tiles.clear();
-                    bar_state.folder_tiles.clear();
+                    bar_state.clear();
                 }
             } else if bar_shows
                 && let Some((key, before)) = bar_kept.as_ref()
@@ -2663,7 +2683,11 @@ impl Screen {
         let inner = p.inner;
         let notch = if notches > 0 { NOTCH_DEPTH + 1.0 } else { 0.0 };
         let bar = p.bar_width.ceil();
-        let side = config.bar.side;
+        let side = if config.bar.gnome() {
+            Side::Top
+        } else {
+            config.bar.side
+        };
         // Each edge's strip, the round corners included.
         let deep = |outer: f32, edge: Side| {
             if folding {
@@ -2699,8 +2723,11 @@ impl Screen {
             })
             .max(island.map_or(0.0, |blob| blob.rect.bottom() + scene.shadow_size / s + 2.0));
         let right = deep(w - inner.right(), Side::Right);
-        let bottom = deep(h - inner.bottom(), Side::Bottom)
-            .max(if config.bar.gnome() { p.dock_height.ceil() } else { 0.0 });
+        let bottom = deep(h - inner.bottom(), Side::Bottom).max(if config.bar.gnome() {
+            p.dock_height.ceil() + scene.shadow_size / s + 2.0
+        } else {
+            0.0
+        });
         let px = |v: f32| (v * s).ceil() as i32;
         let (l, t) = (px(left).min(wide), px(top).min(tall));
         let r = (wide - px(right)).max(l);
@@ -3071,6 +3098,7 @@ fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        self.invalidate_bar();
         crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {

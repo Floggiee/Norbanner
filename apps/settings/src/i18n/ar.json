@@ -750,7 +750,7 @@
   "shortcutSuperHint": "استخدم مفتاح Super المخصص كبادئة لهذا الاختصار",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "إصدار Game-Safe نشط",
-  "gameSafeBannerBody": "تمت إزالة خطافات لوحة المفاتيح وحقن الإدخال والتقاط الشاشة وTrayHost والطبقات العلوية على شاشات ملء الشاشة.",
+  "gameSafeBannerBody": "تمت إزالة خطافات لوحة المفاتيح وحقن الإدخال والتقاط الشاشة وTrayHost.",
   "gameSafePauseButton": "إيقاف الطبقات",
   "gameSafeResumeButton": "استئناف الطبقات"
 }

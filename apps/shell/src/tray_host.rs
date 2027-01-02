@@ -27,7 +27,6 @@ use norbanner_shell::taskbar;
 #[cfg(not(feature = "game-safe"))]
 use windows::{
     Win32::{
-        Foundation::{HANDLE, RECT},
         System::{
             Com::CoTaskMemFree,
             Diagnostics::Debug::ReadProcessMemory,
@@ -37,10 +36,7 @@ use windows::{
             Threading::{IsWow64Process, PROCESS_VM_OPERATION, PROCESS_VM_READ},
         },
         UI::{
-            Shell::{
-                KF_FLAG_DEFAULT, SHAllocShared, SHFreeShared, SHGetKnownFolderPath, SHLockShared,
-                SHUnlockShared,
-            },
+            Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath},
             WindowsAndMessaging::FindWindowExW,
         },
     },
@@ -48,7 +44,10 @@ use windows::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Foundation::{
+            CloseHandle, ERROR_TIMEOUT, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT,
+            WPARAM,
+        },
         System::{
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
@@ -57,15 +56,18 @@ use windows::{
                 QueryFullProcessImageNameW,
             },
         },
-        UI::WindowsAndMessaging::{
-            AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
-            DefWindowProcW, DestroyIcon, DestroyWindow, FindWindowW, GetCursorPos,
-            GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSGFLT_ALLOW,
-            RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos, WM_COMMAND,
-            WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_POPUP,
+        UI::{
+            Shell::{SHAllocShared, SHFreeShared, SHLockShared, SHUnlockShared},
+            WindowsAndMessaging::{
+                AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
+                DefWindowProcW, DestroyIcon, DestroyWindow, FindWindowW, GetCursorPos,
+                GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow,
+                MSGFLT_ALLOW, RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW,
+                SetWindowPos, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            },
         },
     },
     core::{GUID, PWSTR, w},
@@ -354,18 +356,66 @@ fn parse(bytes: &[u8]) -> Option<TrayData> {
 }
 
 /// Applies one `Shell_NotifyIcon` message; returns whether it succeeded.
+///
+/// Resolves `pid`/`path` and clones `HICON` *before* taking `ICONS.lock()`,
+/// and releases any replaced `HICON` *after* dropping the lock, so UI-thread
+/// `host_proc` never holds `ICONS` across `OpenProcess`/`CopyIcon` syscalls.
 fn apply(data: &TrayData) -> bool {
     let nid = &data.icon;
+    // Pre-copy icon and resolve path outside the mutex when adding/modifying.
+    let copied_icon: Option<isize> = if matches!(data.message, NIM_ADD | NIM_MODIFY)
+        && nid.flags & NIF_ICON != 0
+    {
+        if nid.icon != 0 {
+            // SAFETY: Icons are shared between processes of a session; the copy is ours to destroy.
+            Some(
+                unsafe { CopyIcon(HICON(nid.icon as isize as *mut _)) }
+                    .map_or(0, |copy| copy.0 as isize),
+            )
+        } else {
+            Some(0)
+        }
+    } else {
+        None
+    };
+    let resolved_new = if data.message == NIM_ADD
+        || (data.message == NIM_MODIFY && nid.flags & NIF_MESSAGE != 0 && nid.hwnd != 0)
+    {
+        let mut pid = 0u32;
+        // SAFETY: Read-only query on the app's window.
+        unsafe {
+            GetWindowThreadProcessId(HWND(nid.hwnd as isize as *mut _), Some(&raw mut pid));
+        }
+        Some((pid, program_of(pid)))
+    } else {
+        None
+    };
+
+    let mut old_icons_to_destroy: Vec<isize> = Vec::new();
+    let mut unused_copy = copied_icon;
     let (ok, changed) = {
         let Ok(mut icons) = ICONS.lock() else {
+            if let Some(h) = unused_copy
+                && h != 0
+            {
+                // SAFETY: Owned copy from `CopyIcon` above.
+                unsafe { let _ = DestroyIcon(HICON(h as *mut _)); }
+            }
             return false;
         };
         match data.message {
             NIM_ADD => {
                 let prev_version = find_icon_index(&icons, nid, true)
-                    .map(|i| icons.remove(i).version)
+                    .map(|i| {
+                        let mut removed = icons.remove(i);
+                        if removed.picture != 0 {
+                            old_icons_to_destroy.push(std::mem::take(&mut removed.picture));
+                        }
+                        removed.version
+                    })
                     .unwrap_or(0);
-                let mut icon = new_icon(nid);
+                let (pid, path) = resolved_new.unwrap_or((0, String::new()));
+                let mut icon = new_icon_resolved(nid, pid, path, unused_copy.take());
                 if icon.version == 0 && prev_version >= VERSION_3 {
                     icon.version = prev_version;
                 }
@@ -376,12 +426,21 @@ fn apply(data: &TrayData) -> bool {
                 (true, true)
             }
             NIM_MODIFY => match find_icon_index(&icons, nid, false) {
-                Some(i) => (true, modify(&mut icons[i], nid)),
+                Some(i) => (
+                    true,
+                    modify_with_copy(
+                        &mut icons[i],
+                        nid,
+                        unused_copy.take(),
+                        &mut old_icons_to_destroy,
+                    ),
+                ),
                 // An icon added before the shell started: most apps update
                 // theirs now and then, and a change that names its callback
                 // tells all the shell needs.
                 None if nid.flags & NIF_MESSAGE != 0 && nid.hwnd != 0 => {
-                    let icon = new_icon(nid);
+                    let (pid, path) = resolved_new.unwrap_or((0, String::new()));
+                    let icon = new_icon_resolved(nid, pid, path, unused_copy.take());
                     if icon.path.is_empty() {
                         NEEDS_EXPLORER_SYNC.store(true, Ordering::Release);
                     }
@@ -398,7 +457,10 @@ fn apply(data: &TrayData) -> bool {
             },
             NIM_DELETE => match find_icon_index(&icons, nid, false) {
                 Some(i) => {
-                    icons.remove(i);
+                    let mut removed = icons.remove(i);
+                    if removed.picture != 0 {
+                        old_icons_to_destroy.push(std::mem::take(&mut removed.picture));
+                    }
                     (true, true)
                 }
                 None => (false, false),
@@ -415,6 +477,17 @@ fn apply(data: &TrayData) -> bool {
             _ => (true, false),
         }
     };
+    if let Some(h) = unused_copy
+        && h != 0
+    {
+        old_icons_to_destroy.push(h);
+    }
+    for h in old_icons_to_destroy {
+        // SAFETY: Owned HICON copies detached under the lock above.
+        unsafe {
+            let _ = DestroyIcon(HICON(h as *mut _));
+        }
+    }
     if changed {
         bump_revision();
     }
@@ -434,12 +507,7 @@ fn inferred_version(nid: &IconData) -> Option<u32> {
     (nid.version == VERSION_3 || nid.version == VERSION_4).then_some(nid.version)
 }
 
-fn new_icon(nid: &IconData) -> Icon {
-    let mut pid = 0;
-    // SAFETY: Read-only query on the app's window.
-    unsafe {
-        GetWindowThreadProcessId(HWND(nid.hwnd as isize as *mut _), Some(&raw mut pid));
-    }
+fn new_icon_resolved(nid: &IconData, pid: u32, path: String, copied_icon: Option<isize>) -> Icon {
     let mut icon = Icon {
         hwnd: nid.hwnd as isize,
         id: nid.id,
@@ -449,16 +517,22 @@ fn new_icon(nid: &IconData) -> Icon {
         hidden: false,
         picture: 0,
         pid,
-        path: program_of(pid),
+        path,
     };
-    let _ = modify(&mut icon, nid);
+    let mut discarded = Vec::new();
+    let _ = modify_with_copy(&mut icon, nid, copied_icon, &mut discarded);
     icon
 }
 
-/// Applies `nid` updates to `icon`. Returns whether any state that affects
-/// the tray bubble or callback dispatch changed (tooltip-only updates return
-/// false so noisy apps do not trigger needless bubble refreshes).
-fn modify(icon: &mut Icon, nid: &IconData) -> bool {
+/// Applies `nid` updates to `icon` using a pre-copied `HICON`, collecting any
+/// displaced `HICON` handles in `old_icons` so they can be destroyed outside
+/// `ICONS.lock()`.
+fn modify_with_copy(
+    icon: &mut Icon,
+    nid: &IconData,
+    copied_icon: Option<isize>,
+    old_icons: &mut Vec<isize>,
+) -> bool {
     let mut changed = false;
     if nid.flags & NIF_MESSAGE != 0 && icon.callback != nid.callback {
         icon.callback = nid.callback;
@@ -476,14 +550,11 @@ fn modify(icon: &mut Icon, nid: &IconData) -> bool {
         icon.guid = Some(guid);
         changed = true;
     }
-    if nid.flags & NIF_ICON != 0 {
-        icon.release();
-        if nid.icon != 0 {
-            // SAFETY: Icons are shared between processes of a session;
-            // the copy is ours to destroy.
-            icon.picture = unsafe { CopyIcon(HICON(nid.icon as isize as *mut _)) }
-                .map_or(0, |copy| copy.0 as isize);
+    if let Some(new_pic) = copied_icon {
+        if icon.picture != 0 {
+            old_icons.push(std::mem::take(&mut icon.picture));
         }
+        icon.picture = new_pic;
         changed = true;
     }
     if nid.flags & NIF_STATE != 0 && nid.state_mask & NIS_HIDDEN != 0 {
@@ -499,7 +570,6 @@ fn modify(icon: &mut Icon, nid: &IconData) -> bool {
 }
 
 /// `APPBARDATA` as `SHAppBarMessage` packs it over `WM_COPYDATA` (`hWnd` is 32 bits).
-#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarData64 {
@@ -512,7 +582,6 @@ struct AppBarData64 {
 }
 
 /// `APPBARMSGDATAV3` sent by 64-bit `SHAppBarMessage` (`cbData == 64`).
-#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsgData64 {
@@ -525,7 +594,6 @@ struct AppBarMsgData64 {
 }
 
 /// `APPBARDATA` as a 32-bit caller packs it over `WM_COPYDATA`.
-#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarData32 {
@@ -538,7 +606,6 @@ struct AppBarData32 {
 }
 
 /// `APPBARMSGDATA` sent by 32-bit `SHAppBarMessage` (`cbData == 48`).
-#[cfg(not(feature = "game-safe"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsgData32 {
@@ -549,8 +616,8 @@ struct AppBarMsgData32 {
 }
 
 /// Copies `size` bytes from `src` (in `src_pid`) into a fresh shared-memory
-/// block in `dst_pid`.
-#[cfg(not(feature = "game-safe"))]
+/// block in `dst_pid` using standard Shell32 shared-memory APIs (used only to
+/// forward `SHAppBarMessage` to `explorer.exe`).
 fn clone_shared_into(src: HANDLE, src_pid: u32, size: u32, dst_pid: u32) -> Option<HANDLE> {
     // SAFETY: `src` is a shared-memory handle valid in `src_pid`; unlocked before returning.
     unsafe {
@@ -565,7 +632,6 @@ fn clone_shared_into(src: HANDLE, src_pid: u32, size: u32, dst_pid: u32) -> Opti
 }
 
 /// Copies `size` bytes back from `src` (in `src_pid`) to `dst` (in `dst_pid`).
-#[cfg(not(feature = "game-safe"))]
 fn copy_shared_back(src: HANDLE, src_pid: u32, dst: HANDLE, dst_pid: u32, size: u32) {
     // SAFETY: Both handles belong to their stated processes and hold at least `size` bytes.
     unsafe {
@@ -587,7 +653,8 @@ fn copy_shared_back(src: HANDLE, src_pid: u32, dst: HANDLE, dst_pid: u32, size: 
     }
 }
 
-/// Sends `message` to `target` with a timeout so a hung taskbar never stalls the shell.
+/// Sends `message` to `target` with a bounded timeout so a hung/restarting
+/// Explorer cannot stall Norbanner's UI thread for seconds.
 fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let mut result = 0usize;
     // SAFETY: For WM_COPYDATA `lparam` points to the data being handled,
@@ -600,7 +667,7 @@ fn forward_raw(target: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
             wparam,
             lparam,
             SMTO_ABORTIFHUNG,
-            2000,
+            300,
             Some(&raw mut result),
         )
     };
@@ -613,6 +680,11 @@ fn forward(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     forward_raw(explorer, message, wparam, lparam)
 }
 
+enum SharedForward {
+    CloneFailed,
+    Forwarded(Option<LRESULT>),
+}
+
 /// Re-homes `SHAppBarMessage`'s shared memory from the host's process into
 /// Explorer's process before forwarding, then copies Explorer's reply back.
 ///
@@ -620,7 +692,6 @@ fn forward(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 /// `Shell_TrayWnd` it found first (this host), whereas Explorer expects the
 /// handle to live in its own process (`dwSourceProcessId`); forwarding the raw
 /// handle caused `ABM_QUERYPOS`/`ABM_SETPOS` to fail silently.
-#[cfg(not(feature = "game-safe"))]
 fn forward_appbar_shared(
     explorer: HWND,
     explorer_pid: u32,
@@ -629,18 +700,20 @@ fn forward_appbar_shared(
     orig_pid: u32,
     abd_size: u32,
     build_copy: impl FnOnce(usize) -> COPYDATASTRUCT,
-) -> Option<LRESULT> {
+) -> SharedForward {
     if orig_mem == 0 {
         let copy = build_copy(0);
-        return forward_raw(
+        return SharedForward::Forwarded(forward_raw(
             explorer,
             WM_COPYDATA,
             wparam,
             LPARAM(std::ptr::from_ref(&copy) as isize),
-        );
+        ));
     }
     let orig_handle = HANDLE(orig_mem as *mut _);
-    let new_handle = clone_shared_into(orig_handle, orig_pid, abd_size, explorer_pid)?;
+    let Some(new_handle) = clone_shared_into(orig_handle, orig_pid, abd_size, explorer_pid) else {
+        return SharedForward::CloneFailed;
+    };
     let copy = build_copy(new_handle.0 as usize);
     let answer = forward_raw(
         explorer,
@@ -648,26 +721,21 @@ fn forward_appbar_shared(
         wparam,
         LPARAM(std::ptr::from_ref(&copy) as isize),
     );
-    copy_shared_back(new_handle, explorer_pid, orig_handle, orig_pid, abd_size);
-    // SAFETY: `new_handle` was created in `explorer_pid` by `clone_shared_into`.
-    unsafe {
-        let _ = SHFreeShared(new_handle, explorer_pid);
+    let timed_out = answer.is_none() && unsafe { GetLastError() } == ERROR_TIMEOUT;
+    if answer.is_some() {
+        copy_shared_back(new_handle, explorer_pid, orig_handle, orig_pid, abd_size);
     }
-    answer
+    // Never free the handle while a timed-out Explorer message could still
+    // lock `new_handle` once Explorer resumes.
+    if !timed_out {
+        // SAFETY: `new_handle` was created in `explorer_pid` by `clone_shared_into`.
+        unsafe {
+            let _ = SHFreeShared(new_handle, explorer_pid);
+        }
+    }
+    SharedForward::Forwarded(answer)
 }
 
-#[cfg(feature = "game-safe")]
-fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
-    let explorer = taskbar::explorer_tray()?;
-    forward_raw(
-        explorer,
-        WM_COPYDATA,
-        wparam,
-        LPARAM(std::ptr::from_ref(copy) as isize),
-    )
-}
-
-#[cfg(not(feature = "game-safe"))]
 fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
     let explorer = taskbar::explorer_tray()?;
     let mut explorer_pid = 0u32;
@@ -690,7 +758,7 @@ fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
     if size == size_of::<AppBarMsgData64>() {
         // SAFETY: `copy.cbData` equals `size_of::<AppBarMsgData64>()`.
         let mut msg = unsafe { std::ptr::read_unaligned(copy.lpData.cast::<AppBarMsgData64>()) };
-        let answer = forward_appbar_shared(
+        return match forward_appbar_shared(
             explorer,
             explorer_pid,
             wparam,
@@ -706,13 +774,15 @@ fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
                     lpData: (&raw mut msg).cast(),
                 }
             },
-        );
-        return answer.or_else(fallback);
+        ) {
+            SharedForward::Forwarded(answer) => answer,
+            SharedForward::CloneFailed => fallback(),
+        };
     }
     if size == size_of::<AppBarMsgData32>() {
         // SAFETY: `copy.cbData` equals `size_of::<AppBarMsgData32>()`.
         let mut msg = unsafe { std::ptr::read_unaligned(copy.lpData.cast::<AppBarMsgData32>()) };
-        let answer = forward_appbar_shared(
+        return match forward_appbar_shared(
             explorer,
             explorer_pid,
             wparam,
@@ -728,8 +798,10 @@ fn forward_appbar(wparam: WPARAM, copy: &COPYDATASTRUCT) -> Option<LRESULT> {
                     lpData: (&raw mut msg).cast(),
                 }
             },
-        );
-        return answer.or_else(fallback);
+        ) {
+            SharedForward::Forwarded(answer) => answer,
+            SharedForward::CloneFailed => fallback(),
+        };
     }
     fallback()
 }
@@ -1193,7 +1265,16 @@ fn read_explorer_toolbar(toolbar: HWND, out: &mut Vec<ExplorerIcon>) {
             )
             .0 != 0
         };
-        if !sent || ok == 0 {
+        if !sent {
+            // Stop immediately if Explorer timed out or became unresponsive.
+            // Never VirtualFreeEx `remote.ptr` while an in-flight TB_GETBUTTON
+            // message referencing it may still be processed by Explorer.
+            if unsafe { GetLastError() } == ERROR_TIMEOUT {
+                std::mem::forget(remote);
+            }
+            break;
+        }
+        if ok == 0 {
             continue;
         }
         let mut button = TbButton64::default();

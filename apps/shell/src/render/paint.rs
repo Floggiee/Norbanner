@@ -335,6 +335,7 @@ pub struct Cache {
     /// each, and making them all again every frame filled its memory.
     ramps: HashMap<u64, (ID2D1GradientStopCollection1, u64)>,
     brush: Option<ID2D1SolidColorBrush>,
+    grain_brush: Option<ID2D1BitmapBrush1>,
     round: Option<ID2D1StrokeStyle>,
 }
 
@@ -355,6 +356,7 @@ impl Default for Cache {
             frame: 0,
             ramps: HashMap::new(),
             brush: None,
+            grain_brush: None,
             round: None,
         }
     }
@@ -378,6 +380,7 @@ impl Cache {
         self.tilt_pool.clear();
         self.glows.clear();
         self.lights = None;
+        self.grain_brush = None;
     }
 
     /// A new frame: what has not been drawn for a while goes.
@@ -744,18 +747,31 @@ impl<'a> Painter<'a> {
                 bgra,
             }
         });
-        let Some(bitmap) = self.bitmap(hashed("film_grain_tile_v3"), tile) else {
-            return;
-        };
         let scale = size.clamp(1.0, 3.0) / self.dpi_scale().max(0.5);
-        // SAFETY: Drawing between BeginDraw and EndDraw with a cached bitmap.
-        unsafe {
-            let Ok(brush) = self.gpu.dc.CreateBitmapBrush(&bitmap, None, None) else {
+        let brush = if let Some(cached) = with_cache(|cache| cache.grain_brush.clone()) {
+            cached
+        } else {
+            let Some(bitmap) = self.bitmap(hashed("film_grain_tile_v3"), tile) else {
                 return;
             };
-            brush.SetExtendModeX(D2D1_EXTEND_MODE_WRAP);
-            brush.SetExtendModeY(D2D1_EXTEND_MODE_WRAP);
-            brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_LINEAR);
+            // SAFETY: Creating a reusable bitmap brush from a cached device bitmap.
+            let Ok(created) = (unsafe { self.gpu.dc.CreateBitmapBrush(&bitmap, None, None) })
+            else {
+                return;
+            };
+            // SAFETY: Configure constant wrap and interpolation modes once on creation.
+            unsafe {
+                created.SetExtendModeX(D2D1_EXTEND_MODE_WRAP);
+                created.SetExtendModeY(D2D1_EXTEND_MODE_WRAP);
+                created.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_LINEAR);
+            }
+            with_cache(|cache| {
+                cache.grain_brush = Some(created.clone());
+            });
+            created
+        };
+        // SAFETY: Drawing between BeginDraw and EndDraw with a cached bitmap brush.
+        unsafe {
             brush.SetOpacity(self.opacity * strength);
             brush.SetTransform(&Matrix3x2::scale(scale, scale));
             if radius <= 0.0 {

@@ -82,7 +82,7 @@ use windows::{
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             WindowsAndMessaging::{
-                DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostThreadMessageW,
+                DispatchMessageW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW,
                 TranslateMessage, WM_QUIT, WaitMessage,
             },
         },
@@ -199,19 +199,42 @@ unsafe fn step(shell: *mut ()) {
     }
 }
 
+struct ComOleGuard {
+    ole: bool,
+}
+
+impl Drop for ComOleGuard {
+    fn drop(&mut self) {
+        // SAFETY: Balances OleInitialize / CoInitializeEx on this thread after
+        // all COM/Direct2D/Shell objects have been dropped.
+        unsafe {
+            if self.ole {
+                windows::Win32::System::Ole::OleUninitialize();
+            }
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
+
+struct ConsoleGuard {
+    registered: bool,
+}
+
+impl Drop for ConsoleGuard {
+    fn drop(&mut self) {
+        if self.registered {
+            // SAFETY: Removes the process handler registered in `run`.
+            let _ = unsafe { SetConsoleCtrlHandler(Some(console_control), false) };
+        }
+        SHELL_THREAD_ID.store(0, Ordering::Relaxed);
+    }
+}
+
 /// `recovered`: brought back by the guard, after this many short-lived shells
 /// in a row.
 fn run(recovered: Option<u32>) -> Result<()> {
-    // SAFETY: Process-wide setup before any window exists.
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        // Drag and drop with other programs.
-        if let Err(error) = windows::Win32::System::Ole::OleInitialize(None) {
-            norbanner_shell::log::line(&format!("drag and drop: {error}"));
-        }
-    }
-    // One shell per session.
+    // One shell per session — check before COM/OLE initialization so a second
+    // instance exits immediately with zero COM teardown cost.
     // SAFETY: The mutex lives until the process exits.
     let _mutex = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\Norbanner.Shell"))?) };
     // SAFETY: Reads the error of the call just made.
@@ -221,6 +244,20 @@ fn run(recovered: Option<u32>) -> Result<()> {
         shell_link::send("drawers toggle launcher");
         return Ok(());
     }
+    // SAFETY: Process-wide setup before any window exists.
+    let _com_guard = unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // Drag and drop with other programs.
+        let ole = match windows::Win32::System::Ole::OleInitialize(None) {
+            Ok(()) => true,
+            Err(error) => {
+                norbanner_shell::log::line(&format!("drag and drop: {error}"));
+                false
+            }
+        };
+        ComOleGuard { ole }
+    };
     let guard = guard::spawn(recovered.unwrap_or(0))
         .map_err(|error| norbanner_shell::log::line(&format!("no watchdog: {error:#}")))
         .ok();
@@ -237,7 +274,9 @@ fn run(recovered: Option<u32>) -> Result<()> {
     );
     // GUI launches without a console simply keep running if registration fails.
     let console_handler: PHANDLER_ROUTINE = Some(console_control);
-    let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
+    let _console_guard = ConsoleGuard {
+        registered: unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok(),
+    };
     let mut app = app::App::new(recovered.is_some())?;
     let mut last_stall = None;
     loop {
@@ -264,10 +303,14 @@ fn run(recovered: Option<u32>) -> Result<()> {
                 }
             }
         }
+        if app.quit {
+            break;
+        }
         let dispatched = Instant::now();
-        let batch = events::dispatch_for(BUDGET, |event| {
+        let batch = events::dispatch_until(BUDGET, |event| {
             let _timed = event.chore().map(pace::timed);
             app.handle(event);
+            !app.quit
         });
         if app.quit {
             break;
@@ -277,6 +320,9 @@ fn run(recovered: Option<u32>) -> Result<()> {
             // SAFETY: `app` is only used through `shell` until it returns.
             let nowhere = unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
             app.drag_ended(nowhere);
+            if app.quit {
+                break;
+            }
             continue;
         }
         app.keep_polling();
@@ -303,21 +349,23 @@ fn run(recovered: Option<u32>) -> Result<()> {
                 done - render
             ));
         }
-        if !drawing && !more && !batch.more {
-            // SAFETY: Blocks until a message arrives.
+        if !drawing && !more && !batch.more && !events::has_pending() {
+            // Re-check queue with PM_NOREMOVE before WaitMessage: STA COM
+            // calls inside handlers can clear QS_* wake flags for unread
+            // non-COM messages.
+            // SAFETY: Standard queue check + wait on this thread.
             unsafe {
-                let _ = WaitMessage();
+                if !PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE).as_bool() {
+                    let _ = WaitMessage();
+                }
             }
         }
     }
-    if handler_registered {
-        // SAFETY: Removes the process handler registered above.
-        let _ = unsafe { SetConsoleCtrlHandler(console_handler, false) };
-    }
-    SHELL_THREAD_ID.store(0, Ordering::Relaxed);
-    if !app.gpu_lost
-        && let Some(guard) = &guard
-    {
+    if app.gpu_lost {
+        if let Some(guard) = &guard {
+            guard.signal_restart();
+        }
+    } else if let Some(guard) = &guard {
         guard.say_farewell();
     }
     drop(app);

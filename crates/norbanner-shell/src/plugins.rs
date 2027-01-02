@@ -549,8 +549,18 @@ pub fn is_open(plugin: &Plugin) -> bool {
 /// The plugins with whether each is open.
 #[must_use]
 pub fn list_open() -> Vec<(Plugin, bool)> {
+    let plugins = list();
+    #[cfg(feature = "game-safe")]
+    let programs = {
+        let names: Vec<&str> = plugins
+            .iter()
+            .filter_map(|plugin| Path::new(&plugin.path).file_name()?.to_str())
+            .collect();
+        running::matching_names(&names)
+    };
+    #[cfg(not(feature = "game-safe"))]
     let programs = running::all();
-    list()
+    plugins
         .into_iter()
         .map(|plugin| {
             let open = !plugin.path.is_empty()

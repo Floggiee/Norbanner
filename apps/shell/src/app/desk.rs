@@ -727,9 +727,16 @@ impl App {
         if self.desks.is_empty() {
             return;
         }
-        // Explorer, restarted, shows its icons again.
-        crate::desktop::hide_windows_icons(self.config.desktop.icons);
-        self.look_for_cover();
+        let sec = self.state.clock.second;
+        // Explorer, restarted, shows its icons again (10 s safety net).
+        if sec.is_multiple_of(10) {
+            crate::desktop::hide_windows_icons(self.config.desktop.icons);
+        }
+        // Cover state updates immediately on Foreground / TIMER_WINDOWS /
+        // Reordered; run the multi-monitor fallback every 3 s instead of 1 Hz.
+        if sec.is_multiple_of(3) {
+            self.look_for_cover();
+        }
         // Covered, the fade had no frames to end in.
         if self
             .state
@@ -742,7 +749,10 @@ impl App {
         self.sync_live();
         self.sync_screen_walls();
         self.keep_subject();
-        if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
+        if sec.is_multiple_of(5)
+            && self.config.desktop.icons
+            && desktop_items::stamp() != self.desk_items_stamp
+        {
             self.request_desk_items();
         }
         // Claude Code's tokens: every half minute while a widget shows them.
@@ -1148,6 +1158,11 @@ impl App {
         if unsafe { GetCursorPos(&mut point) }.is_err() {
             return;
         }
+        let dragging = self.desk_icon_drag.is_some() || self.desk_band.is_some();
+        if !dragging && self.last_desk_poll_point == Some((point.x, point.y)) {
+            return;
+        }
+        self.last_desk_poll_point = Some((point.x, point.y));
         self.eye_target = (point.x as f32, point.y as f32);
         for desk in &mut self.desks {
             let r = desk.rect;

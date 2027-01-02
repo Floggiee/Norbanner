@@ -210,7 +210,6 @@ impl Gpu {
                 height: desc.Height,
                 steady: 0,
                 parts: Vec::new(),
-                steady_at: std::time::Instant::now(),
             };
             surface.create_views(self)?;
             Ok(surface)
@@ -474,16 +473,15 @@ pub struct Surface {
     /// parts that move over it, and when the last one was drawn.
     steady: u32,
     parts: Vec<RECT>,
-    steady_at: std::time::Instant,
 }
 
 impl Surface {
     /// Whether the next frame can draw only `parts`, the rest being what
     /// it was. `fresh`: something else changed too. There are two buffers,
-    /// used in turns: both must hold the still content first, drawn at
-    /// nearly the same moment.
+    /// used in turns: both must hold the still content first, then isolated
+    /// periodic ticks (such as 1 Hz `show_seconds` clock updates) can stay
+    /// in partial presentation without full-screen redraws.
     pub fn in_parts(&mut self, fresh: bool, parts: &[RECT]) -> bool {
-        let now = std::time::Instant::now();
         if fresh || parts.is_empty() || self.parts != parts {
             self.steady = 0;
             self.parts = parts.to_vec();
@@ -491,11 +489,7 @@ impl Surface {
         if self.steady >= 2 {
             return true;
         }
-        if now.duration_since(self.steady_at).as_millis() > 100 {
-            self.steady = 0;
-        }
         self.steady += 1;
-        self.steady_at = now;
         false
     }
 

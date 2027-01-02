@@ -112,6 +112,7 @@ impl Layout {
 }
 
 struct Manager {
+    provider: IServiceProvider,
     interface: IUnknown,
     layout: Layout,
 }
@@ -145,7 +146,11 @@ impl Manager {
                 layout.animated_switch = None;
                 query(&layout)
             })?;
-            Some(Self { interface, layout })
+            Some(Self {
+                provider,
+                interface,
+                layout,
+            })
         }
     }
 
@@ -260,10 +265,7 @@ pub fn move_windows(windows: &[isize], target: GUID) -> Result<()> {
     let manager = Manager::open().ok_or(E_NOINTERFACE)?;
     let desktops = manager.output::<IObjectArray>(7)?;
     let desktop = manager.find_by_id(&desktops, target)?;
-    // SAFETY: The calling thread has initialized COM.
-    let provider: IServiceProvider =
-        unsafe { CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)? };
-    let views = application_views(&provider)?;
+    let views = application_views(&manager.provider)?;
     let this = manager.interface.as_raw();
     // SAFETY: MoveViewToDesktop follows GetCount on every supported manager.
     let move_view: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT =
@@ -364,11 +366,24 @@ pub fn reorder(target: GUID, index: usize) -> Result<()> {
     let clamped = index.min(count - 1) as i32;
     let desktop = manager.find_by_id(&desktops, target)?;
     let this = manager.interface.as_raw();
-    // SAFETY: `MoveDesktop` takes `(IVirtualDesktop*, int nIndex)`.
+    // SAFETY: `MoveDesktop` takes `(IVirtualDesktop*, HMONITOR, int nIndex)` on
+    // monitor-aware layouts (Win11 21H2 build 22000) and `(IVirtualDesktop*, int)`
+    // on later builds.
     unsafe {
-        let move_desktop: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
-            transmute((*this.cast::<*const *const c_void>()).add(slot).read());
-        move_desktop(this, desktop.as_raw(), clamped).ok()
+        let method = (*this.cast::<*const *const c_void>()).add(slot).read();
+        if manager.layout.monitor_parameter {
+            let move_desktop: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                i32,
+            ) -> HRESULT = transmute(method);
+            move_desktop(this, desktop.as_raw(), ptr::null_mut(), clamped).ok()
+        } else {
+            let move_desktop: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
+                transmute(method);
+            move_desktop(this, desktop.as_raw(), clamped).ok()
+        }
     }
 }
 

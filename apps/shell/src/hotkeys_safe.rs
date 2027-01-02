@@ -173,9 +173,9 @@ fn find_super_chord(
         .iter()
         .find(|c| {
             c.vk == vk
-                && (c.ctrl == ctrl || (super_ctrl && !c.ctrl))
-                && (c.shift == shift || (super_shift && !c.shift))
-                && (c.alt == alt || (super_alt && !c.alt))
+                && (super_ctrl || c.ctrl == ctrl)
+                && (super_shift || c.shift == shift)
+                && (super_alt || c.alt == alt)
         })
         .map(|c| c.place)
 }

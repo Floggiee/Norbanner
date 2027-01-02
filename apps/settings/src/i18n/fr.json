@@ -750,7 +750,7 @@
   "shortcutSuperHint": "Utiliser votre touche Super personnalisée comme préfixe",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Version Game-Safe active",
-  "gameSafeBannerBody": "Les hooks clavier, l’injection d’entrée, la capture d’écran, TrayHost et les surcouches plein écran sont exclus.",
+  "gameSafeBannerBody": "Les hooks clavier, l’injection d’entrée, la capture d’écran et TrayHost sont exclus.",
   "gameSafePauseButton": "Suspendre les surcouches",
   "gameSafeResumeButton": "Réactiver les surcouches"
 }

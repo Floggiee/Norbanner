@@ -49,6 +49,8 @@ fn aspect_fit_rect(
 pub struct DwmPreviewHost {
     hwnd: Option<windows::Win32::Foundation::HWND>,
     thumbs: std::collections::HashMap<isize, isize>,
+    last_dests: std::collections::HashMap<isize, (windows::Win32::Foundation::RECT, u8)>,
+    last_bounds: Option<windows::Win32::Foundation::RECT>,
     visible: bool,
 }
 
@@ -59,7 +61,7 @@ impl DwmPreviewHost {
         use windows::{
             Win32::{
                 Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM},
-                Graphics::Gdi::CreateSolidBrush,
+                Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH},
                 System::LibraryLoader::GetModuleHandleW,
                 UI::WindowsAndMessaging::{
                     CreateWindowExW, DefWindowProcW, HTTRANSPARENT, LWA_COLORKEY, MA_NOACTIVATE,
@@ -99,7 +101,7 @@ impl DwmPreviewHost {
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wndproc),
                     hInstance: instance.into(),
-                    hbrBackground: CreateSolidBrush(COLORREF(0)),
+                    hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
                     lpszClassName: class,
                     ..Default::default()
                 };
@@ -174,6 +176,7 @@ impl DwmPreviewHost {
                     let mut pid = 0u32;
                     GetWindowThreadProcessId(src, Some(&raw mut pid));
                     norbanner_shell::tracker::is_protected_pid(pid)
+                        || norbanner_shell::tracker::is_fullscreen_pid(pid)
                 }
             };
             if skip {
@@ -213,19 +216,22 @@ impl DwmPreviewHost {
             bounds.bottom = bounds.bottom.max(r.bottom);
         }
 
-        // SAFETY: Repositions our own click-through host window without focus.
-        unsafe {
-            let _ = SetWindowPos(
-                host,
-                Some(HWND_TOPMOST),
-                bounds.left,
-                bounds.top,
-                (bounds.right - bounds.left).max(1),
-                (bounds.bottom - bounds.top).max(1),
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+        if !self.visible || self.last_bounds != Some(bounds) {
+            // SAFETY: Repositions our own click-through host window without focus.
+            unsafe {
+                let _ = SetWindowPos(
+                    host,
+                    Some(HWND_TOPMOST),
+                    bounds.left,
+                    bounds.top,
+                    (bounds.right - bounds.left).max(1),
+                    (bounds.bottom - bounds.top).max(1),
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            self.visible = true;
+            self.last_bounds = Some(bounds);
         }
-        self.visible = true;
 
         self.thumbs.retain(|&src, &mut thumb| {
             let keep = valid.iter().any(|&(s, _)| s == src);
@@ -234,12 +240,24 @@ impl DwmPreviewHost {
                 unsafe {
                     let _ = DwmUnregisterThumbnail(thumb);
                 }
+                self.last_dests.remove(&src);
             }
             keep
         });
 
         let opacity = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mut stale = Vec::new();
         for &(src_raw, phys) in &valid {
+            let local = RECT {
+                left: phys.left - bounds.left,
+                top: phys.top - bounds.top,
+                right: phys.right - bounds.left,
+                bottom: phys.bottom - bounds.top,
+            };
+            let existed = self.thumbs.contains_key(&src_raw);
+            if existed && self.last_dests.get(&src_raw) == Some(&(local, opacity)) {
+                continue;
+            }
             let thumb = match self.thumbs.get(&src_raw).copied() {
                 Some(existing) => existing,
                 None => {
@@ -253,14 +271,8 @@ impl DwmPreviewHost {
                     }
                 }
             };
-            let local = RECT {
-                left: phys.left - bounds.left,
-                top: phys.top - bounds.top,
-                right: phys.right - bounds.left,
-                bottom: phys.bottom - bounds.top,
-            };
             // SAFETY: Queries source size and updates destination rect/opacity.
-            unsafe {
+            let updated = unsafe {
                 let fitted = DwmQueryThumbnailSourceSize(thumb)
                     .map_or(local, |size| aspect_fit_rect(size.cx, size.cy, local));
                 let props = DWM_THUMBNAIL_PROPERTIES {
@@ -270,8 +282,22 @@ impl DwmPreviewHost {
                     fVisible: BOOL(1),
                     ..Default::default()
                 };
-                let _ = DwmUpdateThumbnailProperties(thumb, &raw const props);
+                DwmUpdateThumbnailProperties(thumb, &raw const props).is_ok()
+            };
+            if updated {
+                self.last_dests.insert(src_raw, (local, opacity));
+            } else {
+                stale.push(src_raw);
             }
+        }
+        for src_raw in stale {
+            if let Some(thumb) = self.thumbs.remove(&src_raw) {
+                // SAFETY: Unregisters a failed/stale DWM thumbnail owned by us.
+                unsafe {
+                    let _ = DwmUnregisterThumbnail(thumb);
+                }
+            }
+            self.last_dests.remove(&src_raw);
         }
     }
 
@@ -288,6 +314,8 @@ impl DwmPreviewHost {
                 }
             }
         }
+        self.last_dests.clear();
+        self.last_bounds = None;
         if self.visible {
             if let Some(host) = self.hwnd {
                 // SAFETY: Hides our own host window.
@@ -408,47 +436,58 @@ pub fn capture(hwnd: isize) -> Option<IconImage> {
         );
 
         let mut image = None;
-        if let Ok(small) = small
-            && !full.is_invalid()
-            && !bits.is_null()
-        {
-            let old_full = SelectObject(full_dc, HGDIOBJ(full.0));
-            let old_small = SelectObject(small_dc, HGDIOBJ(small.0));
-            if PrintWindow(window, full_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
-                SetStretchBltMode(small_dc, HALFTONE);
-                if StretchBlt(small_dc, 0, 0, tw, th, Some(full_dc), 0, 0, w, h, SRCCOPY).as_bool()
-                {
-                    let len = (tw * th * 4) as usize;
-                    let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
-                    // GDI leaves alpha undefined; a window is opaque.
-                    for px in bgra.as_chunks_mut::<4>().0 {
-                        px[3] = 255;
-                    }
-                    // A window that drew nothing comes back all black.
-                    if bgra
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .any(|px| px[0] | px[1] | px[2] != 0)
+        if let Ok(small) = small {
+            if !full.is_invalid()
+                && !bits.is_null()
+                && !screen.is_invalid()
+                && !full_dc.is_invalid()
+                && !small_dc.is_invalid()
+            {
+                let old_full = SelectObject(full_dc, HGDIOBJ(full.0));
+                let old_small = SelectObject(small_dc, HGDIOBJ(small.0));
+                if PrintWindow(window, full_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
+                    SetStretchBltMode(small_dc, HALFTONE);
+                    if StretchBlt(small_dc, 0, 0, tw, th, Some(full_dc), 0, 0, w, h, SRCCOPY)
+                        .as_bool()
                     {
-                        image = Some(IconImage {
-                            width: tw as u32,
-                            height: th as u32,
-                            bgra,
-                        });
+                        let len = (tw * th * 4) as usize;
+                        let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
+                        // GDI leaves alpha undefined; a window is opaque.
+                        for px in bgra.as_chunks_mut::<4>().0 {
+                            px[3] = 255;
+                        }
+                        // A window that drew nothing comes back all black.
+                        if bgra
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|px| px[0] | px[1] | px[2] != 0)
+                        {
+                            image = Some(IconImage {
+                                width: tw as u32,
+                                height: th as u32,
+                                bgra,
+                            });
+                        }
                     }
                 }
+                SelectObject(full_dc, old_full);
+                SelectObject(small_dc, old_small);
             }
-            SelectObject(full_dc, old_full);
-            SelectObject(small_dc, old_small);
             let _ = DeleteObject(HGDIOBJ(small.0));
         }
         if !full.is_invalid() {
             let _ = DeleteObject(HGDIOBJ(full.0));
         }
-        let _ = DeleteDC(small_dc);
-        let _ = DeleteDC(full_dc);
-        ReleaseDC(None, screen);
+        if !small_dc.is_invalid() {
+            let _ = DeleteDC(small_dc);
+        }
+        if !full_dc.is_invalid() {
+            let _ = DeleteDC(full_dc);
+        }
+        if !screen.is_invalid() {
+            ReleaseDC(None, screen);
+        }
         image
     }
 }

@@ -249,13 +249,35 @@ impl DashState {
                 .borrow()
                 .values()
                 .any(|anim| anim.animating(now));
-        let (progress, _) = self.calendar_transition(now);
-        let performance = self.performance_tween.get().animating(now);
-        page || workspaces || progress < 1.0 || performance
+        let dashboard_page = self.page == Page::Dashboard;
+        let calendar = dashboard_page
+            && (self.calendar_offset_seen.get() != self.month_offset
+                || self.calendar_changed.get().is_some_and(|changed| {
+                    now.saturating_duration_since(changed)
+                        < Duration::from_secs_f32(theme::CALENDAR_SLIDE_SECONDS)
+                }));
+        let performance = dashboard_page && self.performance_tween.get().animating(now);
+        page || workspaces || calendar || performance
     }
 
-    fn performance_values(&self, target: [Option<f32>; 3], now: Instant) -> [Option<f32>; 3] {
+    fn performance_values(
+        &self,
+        target: [Option<f32>; 3],
+        anim_scale: f32,
+        now: Instant,
+    ) -> [Option<f32>; 3] {
         let mut tween = self.performance_tween.get();
+        if anim_scale == 0.0 {
+            if tween.target != target || tween.started.is_some() {
+                tween = PerformanceTween {
+                    from: target,
+                    target,
+                    started: None,
+                };
+                self.performance_tween.set(tween);
+            }
+            return target;
+        }
         if tween.target != target {
             let current = tween.values(now);
             tween = PerformanceTween {
@@ -277,13 +299,18 @@ impl DashState {
         (slide.value(now), direction)
     }
 
-    fn calendar_transition(&self, now: Instant) -> (f32, f32) {
+    fn calendar_transition(&self, anim_scale: f32, now: Instant) -> (f32, f32) {
         let previous = self.calendar_offset_seen.get();
         if previous != self.month_offset {
             self.calendar_offset_seen.set(self.month_offset);
             self.calendar_direction
                 .set((self.month_offset - previous).signum() as f32);
-            self.calendar_changed.set(Some(now));
+            self.calendar_changed
+                .set((anim_scale > 0.0).then_some(now));
+        }
+        if anim_scale == 0.0 {
+            self.calendar_changed.set(None);
+            return (1.0, 0.0);
         }
         let Some(changed) = self.calendar_changed.get() else {
             return (1.0, 0.0);
@@ -932,12 +959,15 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     let name_h = t.font.large * 1.3;
     let line_font = t.font.smaller;
     let line_h = line_font * 1.45;
-    let system = norbanner_shell::system::windows_name().map(|name| {
-        let name = short_windows_name(&name);
-        match norbanner_shell::system::windows_build_number() {
-            Some(build) => format!("{name} · {} {build}", text().os_build),
-            None => name,
-        }
+    static OS_LABEL: OnceLock<Option<String>> = OnceLock::new();
+    let system = OS_LABEL.get_or_init(|| {
+        norbanner_shell::system::windows_name().map(|name| {
+            let name = short_windows_name(&name);
+            match norbanner_shell::system::windows_build_number() {
+                Some(build) => format!("{name} · {} {build}", text().os_build),
+                None => name,
+            }
+        })
     });
     let lines = if system.is_some() { 2.0 } else { 1.0 };
     let group_h = name_h + line_h * lines + t.spacing.extra_small;
@@ -951,8 +981,8 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     y += name_h + t.spacing.extra_small;
     let uptime = format!("{} {}", text().up_for, format_uptime(cached_uptime(ui.now)));
     let info = [
-        Some((icons::SCHEDULE, uptime, pal.tertiary)),
-        system.map(|s| (icons::SETTINGS, s, pal.primary)),
+        Some((icons::SCHEDULE, uptime.as_str(), pal.tertiary)),
+        system.as_deref().map(|s| (icons::SETTINGS, s, pal.primary)),
     ];
     for (glyph, label, ink) in info.into_iter().flatten() {
         ui.p.icon(
@@ -965,7 +995,7 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         );
         let tx = x + t.icon.small + t.spacing.small;
         ui.p.text(
-            &label,
+            label,
             Rect::new(tx, y, (x + w - tx).max(1.0), line_h),
             TextStyle::new(line_font),
             pal.on_surface_variant,
@@ -1074,7 +1104,8 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let (year, month) = calendar::add_months(today.year, today.month, dash.month_offset);
     let area = rect.inset(t.padding.large);
     ui.scroll(rect, Action::CalendarMonth(0));
-    let (month_progress, month_direction) = dash.calendar_transition(ui.now);
+    let (month_progress, month_direction) =
+        dash.calendar_transition(ui.config.appearance.anim(), ui.now);
 
     // Header: month name between previous/next buttons.
     let header_h = t.font.large * theme::CALENDAR_MONTH_HEADER_EM;
@@ -1187,7 +1218,16 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
             TextStyle::new(t.font.smaller)
                 .center()
                 .weight(if is_today { 600.0 } else { 400.0 });
-        ui.p.text(&day.day.to_string(), cell_rect, style, colour);
+        const DAY_STRINGS: [&str; 31] = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+            "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30",
+            "31",
+        ];
+        if let Some(day_str) = DAY_STRINGS.get(day.day.saturating_sub(1) as usize) {
+            ui.p.text(day_str, cell_rect, style, colour);
+        } else {
+            ui.p.text(&day.day.to_string(), cell_rect, style, colour);
+        }
     }
     ui.p.opacity = opacity;
     ui.p.unclip();
@@ -1202,12 +1242,15 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     ui.card(rect, t.rounding.extra_large);
 
     let usage = ui.state.usage;
+    // Quantize to whole-percent steps matching the displayed `{:.0}%` labels
+    // so sub-1% noise never restarts a 500 ms full-screen tween animation.
+    let quantize = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() / 100.0;
     let targets = [
-        usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
-        (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
-        (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
+        usage.cpu_available.then(|| quantize(usage.cpu)),
+        (usage.memory_total > 0).then(|| quantize(usage.memory())),
+        (usage.disk_total > 0).then(|| quantize(usage.disk())),
     ];
-    let values = dash.performance_values(targets, ui.now);
+    let values = dash.performance_values(targets, ui.config.appearance.anim(), ui.now);
     let accents = [
         pal.primary,
         if targets[1].is_some_and(|v| v >= theme::PERFORMANCE_MEMORY_WARNING) {
@@ -1228,6 +1271,17 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let area = rect.inset(t.padding.medium);
     let gap = t.spacing.small;
     let column_w = (area.w - gap * 2.0) / 3.0;
+    // Measure "100%" once for all three columns of identical width.
+    let room = column_w - t.padding.small * 2.0;
+    let mut pct_size = t.font.normal * 1.45;
+    let widest =
+        ui.p.measure("100%", TextStyle::new(pct_size).weight(800.0))
+            .0
+            .max(1.0);
+    if widest > room {
+        pct_size *= room / widest;
+    }
+    let pct_style = TextStyle::new(pct_size).weight(800.0).center();
     for index in 0..3 {
         let tile = Rect::new(
             area.x + index as f32 * (column_w + gap),
@@ -1257,21 +1311,10 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let percent = value.map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
         let pct_y = label_y + label_h + t.spacing.extra_small;
         let pct_h = t.font.normal * 1.75;
-        // The number in the text colour (the accent stays on the bar), as
-        // big as the column lets "100%" fit whole.
-        let room = tile.w - t.padding.small * 2.0;
-        let mut size = t.font.normal * 1.45;
-        let widest =
-            ui.p.measure("100%", TextStyle::new(size).weight(800.0))
-                .0
-                .max(1.0);
-        if widest > room {
-            size *= room / widest;
-        }
         ui.p.text(
             &percent,
             Rect::new(tile.x + 1.0, pct_y, tile.w - 2.0, pct_h),
-            TextStyle::new(size).weight(800.0).center(),
+            pct_style,
             pal.on_surface,
         );
         // How much, under the share: memory and disk in use, in GB.
@@ -1408,7 +1451,7 @@ fn media_card(ui: &mut Ui, rect: Rect) {
         let duration = timeline.duration.as_secs_f32();
         if duration > 0.0 {
             let progress =
-                (timeline.position_at(Instant::now()).as_secs_f32() / duration).clamp(0.0, 1.0);
+                (timeline.position_at(ui.now).as_secs_f32() / duration).clamp(0.0, 1.0);
             ui.p.arc(
                 cx,
                 cy,
@@ -1576,12 +1619,12 @@ mod tests {
         };
 
         assert!(dash.animating(now));
-        let (progress, direction) = dash.calendar_transition(now);
+        let (progress, direction) = dash.calendar_transition(1.0, now);
         assert_eq!(direction, 1.0);
         assert!(progress < 1.0);
 
         let later = now + Duration::from_millis(300);
-        let (progress, _) = dash.calendar_transition(later);
+        let (progress, _) = dash.calendar_transition(1.0, later);
         assert_eq!(progress, 1.0);
         assert!(!dash.animating(later));
     }

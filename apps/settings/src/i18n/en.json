@@ -750,7 +750,7 @@
   },
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Game-Safe build active",
-  "gameSafeBannerBody": "Keyboard hooks, input injection, screen capture, TrayHost, and overlays on fullscreen monitors are compiled out.",
+  "gameSafeBannerBody": "Keyboard hooks, input injection, screen capture, and TrayHost are compiled out.",
   "gameSafePauseButton": "Pause overlays",
   "gameSafeResumeButton": "Resume overlays"
 }

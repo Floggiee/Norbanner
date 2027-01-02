@@ -21,6 +21,11 @@ param(
 # each native step checks $LASTEXITCODE instead.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
+$origPath = $env:PATH
+$origToolchain = $env:RUSTUP_TOOLCHAIN
+$origSigningKey = $env:TAURI_SIGNING_PRIVATE_KEY
+$origSigningPassword = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+$unsigned = $null
 Push-Location $root
 try {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -47,7 +52,13 @@ try {
         Write-Host 'Building Norbanner with --features game-safe...'
     }
 
-    $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+    $metaRaw = cargo metadata --format-version 1 --no-deps
+    if ($LASTEXITCODE) { throw 'cargo metadata failed' }
+    $meta = $metaRaw | ConvertFrom-Json
+    $target = $meta.target_directory
+    $settingsPkg = $meta.packages | Where-Object { $_.name -eq 'norbanner-settings' } | Select-Object -First 1
+    if (-not $settingsPkg) { throw 'could not find norbanner-settings package in cargo metadata' }
+    $version = $settingsPkg.version
     cargo build --release -p norbanner @featureArgs @targetArgs
     if ($LASTEXITCODE) { throw 'cargo build norbanner failed' }
     # The animated window the installer shows (see installer/hooks.nsh).
@@ -83,25 +94,43 @@ try {
         $configs += @('--config', $unsigned)
     }
 
+    $nsisDir = Join-Path $target "$release/bundle/nsis"
+    $expectedName = "Norbanner_${version}_x64-setup.exe"
+    $expectedInstaller = Join-Path $nsisDir $expectedName
+    if ($GameSafe) {
+        # Clear any stale standard installer for this version before building so
+        # we only rename the freshly produced game-safe artifact.
+        Remove-Item -LiteralPath $expectedInstaller, "$expectedInstaller.sig" -Force -ErrorAction SilentlyContinue
+    }
+
     Push-Location (Join-Path $root 'apps/settings')
     try {
         pnpm tauri build @featureArgs @targetArgs @configs
         if ($LASTEXITCODE) { throw 'tauri build failed' }
     } finally { Pop-Location }
 
-    $nsisDir = Join-Path $target "$release/bundle/nsis"
     if ($GameSafe) {
-        Get-ChildItem $nsisDir -Filter 'Norbanner_*_x64-setup.exe' | ForEach-Object {
-            $gameSafeName = $_.Name -replace '_x64-setup\.exe$', '_x64-game-safe-setup.exe'
-            $gameSafePath = Join-Path $nsisDir $gameSafeName
-            Move-Item -LiteralPath $_.FullName -Destination $gameSafePath -Force -ErrorAction Stop
-            $sig = "$($_.FullName).sig"
-            if (Test-Path -LiteralPath $sig) {
-                Move-Item -LiteralPath $sig -Destination "$gameSafePath.sig" -Force -ErrorAction Stop
-            }
+        if (-not (Test-Path -LiteralPath $expectedInstaller -PathType Leaf)) {
+            throw "expected installer not found: $expectedInstaller"
+        }
+        $gameSafeName = "Norbanner_${version}_x64-game-safe-setup.exe"
+        $gameSafePath = Join-Path $nsisDir $gameSafeName
+        Move-Item -LiteralPath $expectedInstaller -Destination $gameSafePath -Force -ErrorAction Stop
+        $sig = "$expectedInstaller.sig"
+        if (Test-Path -LiteralPath $sig -PathType Leaf) {
+            Move-Item -LiteralPath $sig -Destination "$gameSafePath.sig" -Force -ErrorAction Stop
         }
     }
 
     Get-ChildItem (Join-Path $nsisDir '*-setup.exe*') |
         Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }
-} finally { Pop-Location }
+} finally {
+    if ($unsigned -and (Test-Path -LiteralPath $unsigned)) {
+        Remove-Item -LiteralPath $unsigned -Force -ErrorAction SilentlyContinue
+    }
+    $env:PATH = $origPath
+    $env:RUSTUP_TOOLCHAIN = $origToolchain
+    $env:TAURI_SIGNING_PRIVATE_KEY = $origSigningKey
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $origSigningPassword
+    Pop-Location
+}

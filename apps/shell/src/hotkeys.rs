@@ -363,6 +363,14 @@ fn send_mask() {
     }
 }
 
+static FG_ELEVATED: AtomicBool = AtomicBool::new(false);
+
+/// Caches whether the current foreground window belongs to an elevated process
+/// (updated off the low-level keyboard hook on `Event::Foreground`).
+pub fn set_foreground_elevated(elevated: bool) {
+    FG_ELEVATED.store(elevated, Ordering::Relaxed);
+}
+
 /// Ends a Windows key press without opening Start: the unassigned key, then
 /// the release (`vk`, `scan`) held back from Explorer, in that order.
 /// `false` when that cannot be done and the real release must go on: input
@@ -372,7 +380,7 @@ fn release_masked(vk: VIRTUAL_KEY, scan: u32) -> bool {
     static ELEVATED: OnceLock<bool> = OnceLock::new();
     let elevated = *ELEVATED
         .get_or_init(|| norbanner_shell::launcher::process_is_elevated(std::process::id()));
-    if !elevated && norbanner_shell::launcher::foreground_is_elevated() {
+    if !elevated && FG_ELEVATED.load(Ordering::Relaxed) {
         send_mask();
         return false;
     }
@@ -613,7 +621,11 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                     return (LRESULT(1), true);
                 }
                 if down && HANDLED_CHORDS.load(Ordering::Relaxed) & flag != 0 {
-                    return (LRESULT(1), true);
+                    if held(vk) {
+                        return (LRESULT(1), true);
+                    }
+                    // Stale flag from a missed key-up over an elevated window.
+                    HANDLED_CHORDS.fetch_and(!flag, Ordering::Relaxed);
                 }
             }
         }
@@ -698,8 +710,10 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                     && (super_mods & 4 == 0 || mod_shift)
                     && !win_down;
                 if mods_down {
-                    if !CUSTOM_SUPER_HELD.swap(true, Ordering::Relaxed) {
+                    // `!held(vk)` self-heals a missed key-up over an elevated window.
+                    if !CUSTOM_SUPER_HELD.swap(true, Ordering::Relaxed) || !held(vk) {
                         CUSTOM_SUPER_USED.store(false, Ordering::Relaxed);
+                        CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
                         events::push(Event::CustomSuperKey(true));
                         // Pass the first down to RegisterHotKey so Windows
                         // swallows it from the foreground app and grants
@@ -727,7 +741,10 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 return (LRESULT(1), true);
             } else if CUSTOM_SUPER_HELD.load(Ordering::Relaxed) && down && !is_modifier_vk(vk) {
                 if CUSTOM_SUPER_SWALLOWED.load(Ordering::Relaxed) == vk.0 {
-                    return (LRESULT(1), true);
+                    if held(vk) {
+                        return (LRESULT(1), true);
+                    }
+                    CUSTOM_SUPER_SWALLOWED.store(0, Ordering::Relaxed);
                 }
                 let matched_cmd = super_commands()
                     .read()
@@ -787,7 +804,10 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                     return (LRESULT(1), true);
                 }
                 if down && SPACE_HANDLED.load(Ordering::Relaxed) {
-                    return (LRESULT(1), true);
+                    if held(VK_SPACE) {
+                        return (LRESULT(1), true);
+                    }
+                    SPACE_HANDLED.store(false, Ordering::Relaxed);
                 }
                 let mode = space_modifier(alt, ctrl, shift, win_down);
                 if down && mode != 0 && mode == LAUNCHER_SPACE.load(Ordering::Relaxed) {
@@ -831,7 +851,8 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
             }
             let is_win = vk == VK_LWIN || vk == VK_RWIN;
             if is_win && down {
-                if !WIN_DOWN.swap(true, Ordering::Relaxed) {
+                // `!win_down` self-heals a missed Win key-up over an elevated window.
+                if !WIN_DOWN.swap(true, Ordering::Relaxed) || !win_down {
                     WIN_ALONE.store(true, Ordering::Relaxed);
                     events::push(Event::WinKey(true));
                 }
@@ -858,6 +879,11 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 }
             } else if down {
                 WIN_ALONE.store(false, Ordering::Relaxed);
+                if SWALLOWED.load(Ordering::Relaxed) == vk.0 && !held(vk) {
+                    // Self-heal a missed key-up over an elevated window so
+                    // normal typing is never silently eaten.
+                    SWALLOWED.store(0, Ordering::Relaxed);
+                }
                 if vk == VK_SPACE && LANGUAGE_KEY.load(Ordering::Relaxed) {
                     let repeat = SWALLOWED.load(Ordering::Relaxed) == vk.0;
                     // Held down it repeats: one step per press.

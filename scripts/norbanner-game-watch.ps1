@@ -14,6 +14,7 @@ $MutexName = 'Local\NorbannerGameWatch'
 $DataDir = Join-Path $env:LOCALAPPDATA 'Norbanner'
 $ConfigPath = Join-Path $DataDir 'game-watch.json'
 $LogPath = Join-Path $DataDir 'game-watch.log'
+$PidPath = Join-Path $DataDir 'game-watch.pid'
 $MaxLogBytes = 102400
 $ScriptPath = $MyInvocation.MyCommand.Path
 
@@ -87,17 +88,43 @@ function Ensure-Config {
     }
 }
 
+function Build-TriggerSets {
+    param([pscustomobject]$Config)
+
+    $procSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $Config.processes) {
+        $clean = $name -replace '\.exe$', ''
+        if (-not [string]::IsNullOrWhiteSpace($clean)) {
+            [void]$procSet.Add($clean)
+        }
+    }
+
+    $svcSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($svc in $Config.services) {
+        if (-not [string]::IsNullOrWhiteSpace($svc)) {
+            [void]$svcSet.Add($svc)
+        }
+    }
+
+    return [pscustomobject]@{
+        Processes = $procSet
+        Services  = $svcSet
+    }
+}
+
 function Read-Config {
     $defaults = Get-DefaultConfig
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
-        return [pscustomobject]$defaults
+        $cfg = [pscustomobject]$defaults
+        return [pscustomobject]@{ Ok = $true; Config = $cfg; Sets = (Build-TriggerSets -Config $cfg) }
     }
     try {
         $raw = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8
         $parsed = $raw | ConvertFrom-Json
     } catch {
-        Write-WatchLog "Failed to parse config, using defaults: $($_.Exception.Message)"
-        return [pscustomobject]$defaults
+        Write-WatchLog "Failed to parse config: $($_.Exception.Message)"
+        $cfg = [pscustomobject]$defaults
+        return [pscustomobject]@{ Ok = $false; Config = $cfg; Sets = (Build-TriggerSets -Config $cfg) }
     }
 
     $services = @($defaults.services)
@@ -127,12 +154,27 @@ function Read-Config {
         $exe = ([string]$parsed.norbannerExe).Trim()
     }
 
-    return [pscustomobject]@{
+    $cfg = [pscustomobject]@{
         services = $services
         processes = $processes
         pollSeconds = $pollSeconds
         restartDelaySeconds = $restartDelaySeconds
         norbannerExe = $exe
+    }
+    return [pscustomobject]@{ Ok = $true; Config = $cfg; Sets = (Build-TriggerSets -Config $cfg) }
+}
+
+function Get-NorbannerProcessCount {
+    $procs = $null
+    try {
+        $procs = [System.Diagnostics.Process]::GetProcessesByName('norbanner')
+        return $procs.Length
+    } catch {
+        return 0
+    } finally {
+        if ($null -ne $procs) {
+            foreach ($p in $procs) { $p.Dispose() }
+        }
     }
 }
 
@@ -149,14 +191,24 @@ function Resolve-NorbannerExe {
         return (Resolve-Path -LiteralPath $Config.norbannerExe).Path
     }
 
-    $running = @(Get-Process -Name 'norbanner' -ErrorAction SilentlyContinue)
-    foreach ($proc in $running) {
-        try {
-            if (-not [string]::IsNullOrWhiteSpace($proc.Path) -and (Test-Path -LiteralPath $proc.Path -PathType Leaf)) {
-                return $proc.Path
+    $running = $null
+    try {
+        $running = [System.Diagnostics.Process]::GetProcessesByName('norbanner')
+        foreach ($proc in $running) {
+            try {
+                $path = $proc.MainModule.FileName
+                if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                    return $path
+                }
+            } catch {
+                # Ignore inaccessible process metadata.
             }
-        } catch {
-            # Ignore inaccessible process metadata.
+        }
+    } catch {
+        # Ignore transient process enumeration errors.
+    } finally {
+        if ($null -ne $running) {
+            foreach ($proc in $running) { $proc.Dispose() }
         }
     }
 
@@ -178,28 +230,42 @@ function Resolve-NorbannerExe {
 }
 
 function Get-ActiveGameTrigger {
-    param([pscustomobject]$Config)
+    param([pscustomobject]$TriggerSets)
 
-    if ($Config.processes.Count -gt 0) {
-        $wanted = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($name in $Config.processes) {
-            $clean = $name -replace '\.exe$', ''
-            if (-not [string]::IsNullOrWhiteSpace($clean)) {
-                [void]$wanted.Add($clean)
+    if ($TriggerSets.Processes.Count -gt 0) {
+        $procs = $null
+        try {
+            $procs = [System.Diagnostics.Process]::GetProcesses()
+            foreach ($proc in $procs) {
+                $name = $proc.ProcessName
+                if ($TriggerSets.Processes.Contains($name)) {
+                    return "process:$name"
+                }
             }
-        }
-        $procs = Get-Process -ErrorAction SilentlyContinue
-        foreach ($proc in $procs) {
-            if ($wanted.Contains($proc.ProcessName)) {
-                return "process:$($proc.ProcessName)"
+        } catch {
+            # Ignore transient process snapshot errors.
+        } finally {
+            if ($null -ne $procs) {
+                foreach ($proc in $procs) { $proc.Dispose() }
             }
         }
     }
 
-    foreach ($svc in $Config.services) {
-        $serviceObj = Get-Service -Name $svc -ErrorAction SilentlyContinue
-        if ($null -ne $serviceObj -and $serviceObj.Status -eq 'Running') {
-            return "service:$svc"
+    if ($TriggerSets.Services.Count -gt 0) {
+        $services = $null
+        try {
+            $services = [System.ServiceProcess.ServiceController]::GetServices()
+            foreach ($svc in $services) {
+                if ($TriggerSets.Services.Contains($svc.ServiceName) -and $svc.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Running) {
+                    return "service:$($svc.ServiceName)"
+                }
+            }
+        } catch {
+            # Ignore transient SCM enumeration errors.
+        } finally {
+            if ($null -ne $services) {
+                foreach ($svc in $services) { $svc.Dispose() }
+            }
         }
     }
 
@@ -243,70 +309,121 @@ function Invoke-Watch {
         }
 
         Write-WatchLog 'Watcher started.'
-        $config = Read-Config
-        $configMtime = (Get-Item -LiteralPath $ConfigPath).LastWriteTimeUtc
+        try {
+            Write-Utf8NoBom -Path $PidPath -Content ([string]$PID)
+        } catch {
+            # Non-fatal; Invoke-Disarm still has a WMI fallback.
+        }
+        $loaded = Read-Config
+        $config = $loaded.Config
+        $triggerSets = $loaded.Sets
+        $configMtime = if ($loaded.Ok) { (Get-Item -LiteralPath $ConfigPath).LastWriteTimeUtc } else { [DateTime]::MinValue }
         $stoppedByWatcher = $false
         $cachedExe = Resolve-NorbannerExe -Config $config
         $clearSince = $null
+        $quitAttempts = 0
+        $nextQuitRetryUtc = [DateTime]::MinValue
+        $maxQuitAttempts = 3
 
         while ($true) {
             try {
                 if (Test-Path -LiteralPath $ConfigPath) {
                     $mtime = (Get-Item -LiteralPath $ConfigPath).LastWriteTimeUtc
                     if ($mtime -ne $configMtime) {
-                        $config = Read-Config
-                        $configMtime = $mtime
-                        Write-WatchLog "Reloaded config (poll=$($config.pollSeconds)s, restartDelay=$($config.restartDelaySeconds)s)."
+                        $reloaded = Read-Config
+                        if ($reloaded.Ok) {
+                            $config = $reloaded.Config
+                            $triggerSets = $reloaded.Sets
+                            $configMtime = $mtime
+                            Write-WatchLog "Reloaded config (poll=$($config.pollSeconds)s, restartDelay=$($config.restartDelaySeconds)s)."
+                        }
                     }
                 } else {
                     Ensure-Config
-                    $config = Read-Config
-                    $configMtime = (Get-Item -LiteralPath $ConfigPath).LastWriteTimeUtc
+                    $reloaded = Read-Config
+                    if ($reloaded.Ok) {
+                        $config = $reloaded.Config
+                        $triggerSets = $reloaded.Sets
+                        $configMtime = (Get-Item -LiteralPath $ConfigPath).LastWriteTimeUtc
+                    }
                 }
 
-                $trigger = Get-ActiveGameTrigger -Config $config
+                $trigger = Get-ActiveGameTrigger -TriggerSets $triggerSets
                 if ($null -ne $trigger) {
                     $clearSince = $null
-                    $running = @(Get-Process -Name 'norbanner' -ErrorAction SilentlyContinue)
-                    if ($running.Count -gt 0) {
+                    $runningCount = Get-NorbannerProcessCount
+                    if ($runningCount -eq 0) {
+                        $quitAttempts = 0
+                        $nextQuitRetryUtc = [DateTime]::MinValue
+                    } elseif ($quitAttempts -lt $maxQuitAttempts -and [DateTime]::UtcNow -ge $nextQuitRetryUtc) {
                         $exe = Resolve-NorbannerExe -Config $config -CachedPath $cachedExe
-                        if (-not [string]::IsNullOrWhiteSpace($exe)) {
-                            $cachedExe = $exe
-                            Write-WatchLog "Trigger active ($trigger); closing Norbanner via --quit."
-                            Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden | Out-Null
+                        if ([string]::IsNullOrWhiteSpace($exe)) {
+                            $quitAttempts++
+                            $nextQuitRetryUtc = [DateTime]::UtcNow.AddSeconds(15 * $quitAttempts)
+                            Write-WatchLog "Trigger active ($trigger); Norbanner is running but executable path could not be resolved (attempt $quitAttempts/$maxQuitAttempts)."
                         } else {
-                            Write-WatchLog "Trigger active ($trigger); Norbanner is running but executable path could not be resolved."
-                        }
+                            $cachedExe = $exe
+                            $quitAttempts++
+                            Write-WatchLog "Trigger active ($trigger); closing Norbanner via --quit (attempt $quitAttempts/$maxQuitAttempts)."
+                            $quitHelper = $null
+                            $started = $false
+                            try {
+                                $quitHelper = Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru
+                                $started = ($null -ne $quitHelper)
+                                if ($started) {
+                                    [void]$quitHelper.WaitForExit(3000)
+                                }
+                            } catch {
+                                Write-WatchLog "Failed to launch --quit helper: $($_.Exception.Message)"
+                            } finally {
+                                if ($null -ne $quitHelper) { $quitHelper.Dispose() }
+                            }
 
-                        $deadline = [DateTime]::UtcNow.AddSeconds(6)
-                        while ([DateTime]::UtcNow -lt $deadline) {
-                            $still = @(Get-Process -Name 'norbanner' -ErrorAction SilentlyContinue)
-                            if ($still.Count -eq 0) {
-                                break
-                            }
-                            Start-Sleep -Milliseconds 500
-                        }
-                        $stoppedByWatcher = $true
-                    }
-                } elseif ($stoppedByWatcher) {
-                    if ($null -eq $clearSince) {
-                        $clearSince = [DateTime]::UtcNow
-                    }
-                    $elapsed = ([DateTime]::UtcNow - $clearSince).TotalSeconds
-                    if ($elapsed -ge $config.restartDelaySeconds) {
-                        $running = @(Get-Process -Name 'norbanner' -ErrorAction SilentlyContinue)
-                        if ($running.Count -eq 0) {
-                            $exe = Resolve-NorbannerExe -Config $config -CachedPath $cachedExe
-                            if (-not [string]::IsNullOrWhiteSpace($exe)) {
-                                $cachedExe = $exe
-                                Start-Process -FilePath $exe -WindowStyle Hidden | Out-Null
-                                Write-WatchLog "Trigger cleared; restarted Norbanner ($exe)."
+                            if ($started) {
+                                $exited = $false
+                                $deadline = [DateTime]::UtcNow.AddSeconds(6)
+                                while ([DateTime]::UtcNow -lt $deadline) {
+                                    if ((Get-NorbannerProcessCount) -eq 0) {
+                                        $exited = $true
+                                        break
+                                    }
+                                    Start-Sleep -Milliseconds 500
+                                }
+                                if ($exited) {
+                                    $stoppedByWatcher = $true
+                                    $quitAttempts = 0
+                                    $nextQuitRetryUtc = [DateTime]::MinValue
+                                } else {
+                                    $nextQuitRetryUtc = [DateTime]::UtcNow.AddSeconds(15 * $quitAttempts)
+                                    Write-WatchLog "Norbanner did not exit within 6s after --quit (attempt $quitAttempts/$maxQuitAttempts)."
+                                }
                             } else {
-                                Write-WatchLog 'Trigger cleared, but Norbanner executable could not be found to restart.'
+                                $nextQuitRetryUtc = [DateTime]::UtcNow.AddSeconds(15 * $quitAttempts)
                             }
                         }
-                        $stoppedByWatcher = $false
-                        $clearSince = $null
+                    }
+                } else {
+                    $quitAttempts = 0
+                    $nextQuitRetryUtc = [DateTime]::MinValue
+                    if ($stoppedByWatcher) {
+                        if ($null -eq $clearSince) {
+                            $clearSince = [DateTime]::UtcNow
+                        }
+                        $elapsed = ([DateTime]::UtcNow - $clearSince).TotalSeconds
+                        if ($elapsed -ge $config.restartDelaySeconds) {
+                            if ((Get-NorbannerProcessCount) -eq 0) {
+                                $exe = Resolve-NorbannerExe -Config $config -CachedPath $cachedExe
+                                if (-not [string]::IsNullOrWhiteSpace($exe)) {
+                                    $cachedExe = $exe
+                                    Start-Process -FilePath $exe -WindowStyle Hidden | Out-Null
+                                    Write-WatchLog "Trigger cleared; restarted Norbanner ($exe)."
+                                } else {
+                                    Write-WatchLog 'Trigger cleared, but Norbanner executable could not be found to restart.'
+                                }
+                            }
+                            $stoppedByWatcher = $false
+                            $clearSince = $null
+                        }
                     }
                 }
             } catch {
@@ -317,6 +434,7 @@ function Invoke-Watch {
         }
     } finally {
         if ($acquired) {
+            try { Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue } catch {}
             $mutex.ReleaseMutex()
         }
         $mutex.Dispose()
@@ -371,6 +489,22 @@ function Invoke-Disarm {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
 
+    if (Test-Path -LiteralPath $PidPath) {
+        try {
+            $rawPid = (Get-Content -LiteralPath $PidPath -Raw -ErrorAction SilentlyContinue).Trim()
+            $savedPid = 0
+            if ([int]::TryParse($rawPid, [ref]$savedPid) -and $savedPid -gt 0 -and $savedPid -ne $PID) {
+                $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$savedPid" -ErrorAction SilentlyContinue
+                if ($null -ne $proc -and ([string]$proc.CommandLine -like '*norbanner-game-watch.ps1*')) {
+                    Stop-Process -Id $savedPid -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch {
+            # Fall through to full scan below.
+        }
+        Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue
+    }
+
     try {
         $watchers = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue
         foreach ($proc in $watchers) {
@@ -378,7 +512,7 @@ function Invoke-Disarm {
                 continue
             }
             $cmd = [string]$proc.CommandLine
-            if ($cmd -like '*norbanner-game-watch.ps1*' -and $cmd -match '-Action\s+watch') {
+            if ($cmd -like '*norbanner-game-watch.ps1*' -and $cmd -match '(-Action\s+[''"]?watch[''"]?|\bwatch\b)') {
                 Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
             }
         }
@@ -401,15 +535,16 @@ function Invoke-Toggle {
 function Invoke-Status {
     $armed = Test-TaskArmed
     $running = Test-WatcherMutexHeld
-    $config = Read-Config
-    $trigger = Get-ActiveGameTrigger -Config $config
-    $norbannerProcs = @(Get-Process -Name 'norbanner' -ErrorAction SilentlyContinue)
+    $loaded = Read-Config
+    $config = $loaded.Config
+    $trigger = Get-ActiveGameTrigger -TriggerSets $loaded.Sets
+    $nbCount = Get-NorbannerProcessCount
     $exe = Resolve-NorbannerExe -Config $config
 
     $armedText = if ($armed) { 'ARMED' } else { 'DISARMED' }
     $runningText = if ($running) { 'RUNNING' } else { 'STOPPED' }
     $triggerText = if ($null -ne $trigger) { $trigger } else { 'none' }
-    $nbText = if ($norbannerProcs.Count -gt 0) { "running ($($norbannerProcs.Count) process(es))" } else { 'not running' }
+    $nbText = if ($nbCount -gt 0) { "running ($nbCount process(es))" } else { 'not running' }
     $exeText = if (-not [string]::IsNullOrWhiteSpace($exe)) { $exe } else { '(not found)' }
 
     Write-Host "Task:       $armedText ($TaskName)"

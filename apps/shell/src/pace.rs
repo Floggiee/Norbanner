@@ -5,7 +5,7 @@
 
 use std::{
     mem::size_of,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -31,12 +31,20 @@ use windows::{
 /// As much as it should use, of a core or of the graphics card.
 const MOST: f32 = 0.5;
 /// How long between looks.
-const EVERY: Duration = Duration::from_secs(2);
+const EVERY: Duration = Duration::from_secs(5);
 /// The slowest it goes: a quarter of the frames.
 const SLOWEST: u32 = 400;
 
 /// How much longer a frame lasts than it would, in per cent.
 static SLOW: AtomicU32 = AtomicU32::new(100);
+/// Monotonic counter incremented whenever a frame is rendered, so the pace
+/// monitor skips expensive wildcard PDH `\GPU Engine` queries while idle.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Records that at least one surface rendered a frame.
+pub fn note_frame() {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+}
 
 /// The milliseconds between frames, `ms` when all is well.
 pub fn frame(ms: u32) -> u32 {
@@ -82,8 +90,10 @@ pub fn watch() {
         return;
     };
     let _ = std::thread::Builder::new().name("pace".into()).spawn(move || {
+        in_background();
         let mut gpu = Gpu::open();
         let (mut used, mut at) = (drawing.cpu_time(), Instant::now());
+        let mut last_frames = FRAMES.load(Ordering::Relaxed);
         let mut load = 0.0;
         loop {
             std::thread::sleep(EVERY);
@@ -91,10 +101,24 @@ pub fn watch() {
             let cpu =
                 now_used.saturating_sub(used).as_secs_f32() / now.duration_since(at).as_secs_f32();
             (used, at) = (now_used, now);
-            let gpu = gpu.as_mut().map_or(0.0, Gpu::load);
+            let now_frames = FRAMES.load(Ordering::Relaxed);
+            let drew = now_frames != last_frames;
+            last_frames = now_frames;
+            let slow = SLOW.load(Ordering::Relaxed);
+            // Skip wildcard `\GPU Engine` PDH enumeration when nothing rendered
+            // and we are already at full speed (100%): Windows PerfLib walks
+            // every GPU engine system-wide on each `PdhCollectQueryData`.
+            if !drew && slow == 100 && cpu < 0.02 {
+                load = 0.0;
+                continue;
+            }
+            let gpu = if drew || slow > 100 {
+                gpu.as_mut().map_or(0.0, Gpu::load)
+            } else {
+                0.0
+            };
             // A panel opening is not a habit: half of what it was counts.
             load = (load + cpu.max(gpu)) / 2.0;
-            let slow = SLOW.load(Ordering::Relaxed);
             let next = next(slow, load);
             if next != slow {
                 SLOW.store(next, Ordering::Relaxed);
@@ -191,6 +215,7 @@ impl Drawing {
 struct Gpu {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
+    items: Vec<PDH_FMT_COUNTERVALUE_ITEM_W>,
 }
 
 impl Gpu {
@@ -198,6 +223,7 @@ impl Gpu {
         let mut gpu = Self {
             query: PDH_HQUERY::default(),
             counter: PDH_HCOUNTER::default(),
+            items: Vec::new(),
         };
         // SAFETY: Out-pointers are valid; the query lives as long as the
         // program. Zero is success.
@@ -233,20 +259,26 @@ impl Gpu {
                 None,
             );
             let item = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-            let mut items =
-                vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (bytes as usize).div_ceil(item)];
-            if items.is_empty()
-                || PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut bytes,
-                    &mut count,
-                    Some(items.as_mut_ptr()),
-                ) != 0
+            let needed = (bytes as usize).div_ceil(item);
+            if needed == 0 {
+                return 0.0;
+            }
+            if self.items.len() < needed {
+                self.items
+                    .resize(needed, PDH_FMT_COUNTERVALUE_ITEM_W::default());
+            }
+            if PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_DOUBLE,
+                &mut bytes,
+                &mut count,
+                Some(self.items.as_mut_ptr()),
+            ) != 0
             {
                 return 0.0;
             }
-            let all: f64 = items
+            let all: f64 = self
+                .items
                 .iter()
                 .take(count as usize)
                 .map(|item| item.FmtValue.Anonymous.doubleValue)

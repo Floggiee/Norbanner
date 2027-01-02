@@ -189,6 +189,10 @@ pub fn pop() -> Option<Event> {
     QUEUE.with(|q| q.borrow_mut().pop_front())
 }
 
+pub fn has_pending() -> bool {
+    QUEUE.with(|q| !q.borrow().is_empty())
+}
+
 pub struct Batch {
     pub more: bool,
     pub slowest: (Duration, (&'static str, usize)),
@@ -196,23 +200,33 @@ pub struct Batch {
 
 /// Always make progress, then yield to the renderer. Handlers can enqueue
 /// more events, so never hold a queue borrow while invoking one.
+#[cfg(test)]
 pub fn dispatch_for(budget: Duration, mut handle: impl FnMut(Event)) -> Batch {
+    dispatch_until(budget, |event| {
+        handle(event);
+        true
+    })
+}
+
+/// Dispatches queued events up to `budget`, stopping early if `handle` returns
+/// `false` (e.g. `Event::Quit`).
+pub fn dispatch_until(budget: Duration, mut handle: impl FnMut(Event) -> bool) -> Batch {
     let start = Instant::now();
     let mut slowest = (Duration::ZERO, ("none", 0));
     while let Some(event) = pop() {
         let label = event.timing_label();
         let at = Instant::now();
-        handle(event);
+        let keep_going = handle(event);
         let done = Instant::now();
         if done - at > slowest.0 {
             slowest = (done - at, label);
         }
-        if done - start >= budget {
+        if !keep_going || done - start >= budget {
             break;
         }
     }
     Batch {
-        more: QUEUE.with(|q| !q.borrow().is_empty()),
+        more: has_pending(),
         slowest,
     }
 }

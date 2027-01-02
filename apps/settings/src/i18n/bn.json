@@ -750,7 +750,7 @@
   "shortcutSuperHint": "এই শর্টকাটের প্রিফিক্স হিসেবে আপনার কাস্টম Super কী ব্যবহার করুন",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Game-Safe বিল্ড সক্রিয়",
-  "gameSafeBannerBody": "কীবোর্ড হুক, ইনপুট ইনজেকশন, স্ক্রিন ক্যাপচার, TrayHost এবং ফুলস্ক্রিন মনিটরে ওভারলে বাদ দেওয়া হয়েছে।",
+  "gameSafeBannerBody": "কীবোর্ড হুক, ইনপুট ইনজেকশন, স্ক্রিন ক্যাপচার এবং TrayHost বাদ দেওয়া হয়েছে।",
   "gameSafePauseButton": "ওভারলে থামান",
   "gameSafeResumeButton": "ওভারলে চালু করুন"
 }

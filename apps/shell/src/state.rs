@@ -86,8 +86,18 @@ impl Clock {
 }
 
 /// Formats a date with a Windows date picture ("dddd", "d MMMM", "MMMM yyyy")
-/// in the user's locale.
+/// in the user's locale. Results are cached so per-frame painting does not
+/// invoke `GetDateFormatEx` repeatedly for the same day/picture.
 pub fn format_date(year: i32, month: u32, day: u32, picture: &str) -> String {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(i32, u32, u32, String), String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (year, month, day, picture.to_string());
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit.clone();
+    }
     let date = SYSTEMTIME {
         wYear: year as u16,
         wMonth: month as u16,
@@ -107,20 +117,32 @@ pub fn format_date(year: i32, month: u32, day: u32, picture: &str) -> String {
             None,
         )
     };
-    String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize])
+    let formatted = String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize]);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 128 {
+            guard.clear();
+        }
+        guard.insert(key, formatted.clone());
+    }
+    formatted
 }
 
 /// The user's first day of the week, 0 = Sunday.
 pub fn first_weekday() -> u32 {
-    let mut buffer = [0u16; 4];
-    // SAFETY: The buffer is valid for its length.
-    let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut buffer)) };
-    if len <= 1 {
-        return 1;
-    }
-    // Windows: 0 = Monday … 6 = Sunday.
-    let windows_day = u32::from(buffer[0].saturating_sub(u16::from(b'0'))).min(6);
-    (windows_day + 1) % 7
+    use std::sync::OnceLock;
+    static FIRST: OnceLock<u32> = OnceLock::new();
+    *FIRST.get_or_init(|| {
+        let mut buffer = [0u16; 4];
+        // SAFETY: The buffer is valid for its length.
+        let len =
+            unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut buffer)) };
+        if len <= 1 {
+            return 1;
+        }
+        // Windows: 0 = Monday … 6 = Sunday.
+        let windows_day = u32::from(buffer[0].saturating_sub(u16::from(b'0'))).min(6);
+        (windows_day + 1) % 7
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -619,6 +641,14 @@ impl Icons {
             }
             self.loaded.borrow_mut().insert(app_id.to_string(), Arc::new(icon));
         }
+    }
+
+    /// Inserts an already-wrapped icon into the cache if not present yet.
+    pub fn insert_icon(&self, app_id: &str, icon: Arc<IconImage>) {
+        self.loaded
+            .borrow_mut()
+            .entry(app_id.to_string())
+            .or_insert(icon);
     }
 
     /// The icon of `app_id`, asking the worker for it the first time.

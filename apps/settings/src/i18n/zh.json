@@ -750,7 +750,7 @@
   "shortcutSuperHint": "使用自定义 Super 键作为此快捷键的前缀",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "已启用 Game-Safe 构建",
-  "gameSafeBannerBody": "已移除全局键盘钩子、输入注入、屏幕捕获、TrayHost 以及全屏显示器上的顶层覆盖。",
+  "gameSafeBannerBody": "已移除全局键盘钩子、输入注入、屏幕捕获和 TrayHost。",
   "gameSafePauseButton": "暂停覆盖层",
   "gameSafeResumeButton": "恢复覆盖层"
 }

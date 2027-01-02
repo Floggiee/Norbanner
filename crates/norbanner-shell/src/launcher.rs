@@ -4,9 +4,11 @@ use std::{
 };
 
 use thiserror::Error;
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::Foundation::POINT;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
         Graphics::Gdi::{
             GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
         },
@@ -18,7 +20,7 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{
-                VIRTUAL_KEY, VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N, VK_RETURN,
+                VIRTUAL_KEY, VK_A, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N,
                 VK_S, VK_TAB, VK_V, VK_W,
             },
             Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -390,11 +392,14 @@ pub fn show_desktop() {
 }
 
 /// How long the taskbar takes to put the focus on its notification area.
+#[cfg(not(feature = "game-safe"))]
 const HIDDEN_ICONS_DELAY: Duration = Duration::from_millis(250);
 /// How long the flyout is kept under the arrow while Windows finishes
 /// opening it (it may place it again during its animation).
+#[cfg(not(feature = "game-safe"))]
 const HIDDEN_ICONS_HOLD: Duration = Duration::from_millis(1200);
 /// Space between the menu bar and the flyout, in physical pixels.
+#[cfg(not(feature = "game-safe"))]
 const HIDDEN_ICONS_GAP: i32 = 6;
 /// The hidden-icons flyout: Windows 11, then Windows 10.
 const OVERFLOW_CLASSES: [PCWSTR; 2] = [
@@ -417,41 +422,61 @@ const OVERFLOW_CLASSES: [PCWSTR; 2] = [
 /// Opens or closes Windows' hidden-icons flyout, placed to the right of
 /// `anchor.0` and centred on `anchor.1` (screen pixels).
 pub fn toggle_hidden_icons(anchor: (i32, i32)) {
-    let was_open = OVERFLOW_OPEN_AT_PRESS.swap(false, Ordering::Relaxed);
-    if let Some(flyout) = open_overflow() {
-        // SAFETY: Focuses the flyout so that Escape reaches it and not the
-        // app the user was working in.
-        unsafe {
-            if GetForegroundWindow() != flyout {
-                bring_to_front(flyout);
-            }
-            if GetForegroundWindow() == flyout {
-                tap(&[VK_ESCAPE]);
-            }
-        }
+    #[cfg(feature = "game-safe")]
+    {
+        let _ = anchor;
         return;
     }
-    if was_open {
-        // The press itself already dismissed it.
-        return;
-    }
-    // Win+B gives the hidden taskbar the focus on purpose: the dock must
-    // leave it there until Enter has opened the flyout.
-    OPENING_HIDDEN_ICONS.store(true, Ordering::Relaxed);
-    tap(&[VK_LWIN, VK_B]);
-    // The rest waits on its own short-lived thread so the dock never sleeps.
-    std::thread::spawn(move || {
-        std::thread::sleep(HIDDEN_ICONS_DELAY);
-        tap(&[VK_RETURN]);
-        let until = Instant::now() + HIDDEN_ICONS_HOLD;
-        while Instant::now() < until {
-            if let Some(flyout) = open_overflow() {
-                keep_beside(flyout, anchor);
+    #[cfg(not(feature = "game-safe"))]
+    {
+        let was_open = OVERFLOW_OPEN_AT_PRESS.swap(false, Ordering::Relaxed);
+        if let Some(flyout) = open_overflow() {
+            // SAFETY: Focuses the flyout so that Escape reaches it and not the
+            // app the user was working in.
+            unsafe {
+                if GetForegroundWindow() != flyout {
+                    bring_to_front(flyout);
+                }
+                if GetForegroundWindow() == flyout {
+                    tap(&[VK_ESCAPE]);
+                }
             }
-            std::thread::sleep(Duration::from_millis(10));
+            return;
         }
-        OPENING_HIDDEN_ICONS.store(false, Ordering::Relaxed);
-    });
+        if was_open {
+            // The press itself already dismissed it.
+            return;
+        }
+        // Serialize overlapping clicks so a second thread cannot clear
+        // OPENING_HIDDEN_ICONS early or inject VK_RETURN into an unrelated app.
+        if OPENING_HIDDEN_ICONS
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_RETURN};
+        tap(&[VK_LWIN, VK_B]);
+        // The rest waits on its own short-lived thread so the dock never sleeps.
+        if std::thread::Builder::new()
+            .name("norbanner-hidden-icons".into())
+            .spawn(move || {
+                std::thread::sleep(HIDDEN_ICONS_DELAY);
+                tap(&[VK_RETURN]);
+                let until = Instant::now() + HIDDEN_ICONS_HOLD;
+                while Instant::now() < until {
+                    if let Some(flyout) = open_overflow() {
+                        keep_beside(flyout, anchor);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                OPENING_HIDDEN_ICONS.store(false, Ordering::Release);
+            })
+            .is_err()
+        {
+            OPENING_HIDDEN_ICONS.store(false, Ordering::Release);
+        }
+    }
 }
 
 /// From Win+B until the hidden-icons flyout has had time to open.
@@ -510,6 +535,7 @@ fn open_overflow() -> Option<HWND> {
 /// inside the primary monitor. Does nothing once it is there.
 /// Keeps the flyout to the right of `left`, centred on `center_y`, inside
 /// the monitor holding that point.
+#[cfg(not(feature = "game-safe"))]
 fn keep_beside(flyout: HWND, (left, center_y): (i32, i32)) {
     let Some(monitor) = crate::system::monitor_at(POINT {
         x: left,

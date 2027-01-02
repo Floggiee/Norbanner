@@ -110,12 +110,16 @@ fn clean_icon_path(raw: Option<String>) -> Option<String> {
         return None;
     }
     let file = path.split(',').next().unwrap_or(&path).trim();
-    (!file.is_empty() && std::path::Path::new(file).is_file()).then(|| file.to_string())
+    (!file.is_empty()).then(|| file.to_string())
 }
 
 #[cfg(feature = "game-safe")]
-fn safe_session_key(pid: u32) -> Option<String> {
-    crate::tracker::process_name_by_pid(pid).or_else(|| Some(format!("pid:{pid}")))
+fn safe_session_key(pid: u32, pid_names: &mut Option<HashMap<u32, String>>) -> String {
+    pid_names
+        .get_or_insert_with(crate::tracker::process_names_snapshot)
+        .get(&pid)
+        .cloned()
+        .unwrap_or_else(|| format!("pid:{pid}"))
 }
 
 fn fallback_name_for_key(key: &str) -> String {
@@ -147,6 +151,8 @@ fn sessions() -> Vec<Session> {
             return out;
         };
         let count = list.GetCount().unwrap_or(0);
+        #[cfg(feature = "game-safe")]
+        let mut pid_names: Option<HashMap<u32, String>> = None;
         for i in 0..count {
             let Ok(control) = list.GetSession(i) else {
                 continue;
@@ -172,13 +178,11 @@ fn sessions() -> Vec<Session> {
                 Some(path) => path,
                 None => {
                     #[cfg(feature = "game-safe")]
-                    let Some(key) = safe_session_key(pid) else {
-                        continue;
-                    };
+                    {
+                        safe_session_key(pid, &mut pid_names)
+                    }
                     #[cfg(not(feature = "game-safe"))]
-                    continue;
-                    #[cfg(feature = "game-safe")]
-                    key
+                    continue
                 }
             };
             let display_name = clean_session_name(read_co_string(control.GetDisplayName()));
@@ -220,10 +224,17 @@ fn looks(path: &str, display_name: Option<&str>, icon_path: Option<&str>) -> (St
     let icon = if is_disk_path {
         load_icon(path, 64).ok()
     } else {
-        icon_path.and_then(|p| load_icon(p, 64).ok())
+        icon_path
+            .filter(|p| std::path::Path::new(p).is_file())
+            .and_then(|p| load_icon(p, 64).ok())
     };
     let found = (name, icon);
-    if is_disk_path && let Ok(mut c) = cache.lock() {
+    if !path.starts_with("pid:")
+        && let Ok(mut c) = cache.lock()
+    {
+        if c.len() >= 256 {
+            c.clear();
+        }
         c.insert(path.to_string(), found.clone());
     }
     found
@@ -317,38 +328,40 @@ impl MixerControl {
     }
 }
 
-/// Sets `level` on the sessions at `path`; returns whether any matched.
+/// Sets `level` on the sessions at `path`; returns whether any live session succeeded.
 fn set_level_of(sessions: &[Session], path: &str, level: f32) -> bool {
     let level = level.clamp(0.0, 1.0);
-    let mut found = false;
+    let mut updated = false;
     for session in sessions {
         if session.path.eq_ignore_ascii_case(path) {
-            found = true;
             // SAFETY: Calls on a live session; no event context.
             unsafe {
-                let _ = session.volume.SetMasterVolume(level, std::ptr::null());
-                if level > 0.0 {
-                    let _ = session.volume.SetMute(false, std::ptr::null());
+                if session.volume.SetMasterVolume(level, std::ptr::null()).is_ok() {
+                    updated = true;
+                    if level > 0.0 {
+                        let _ = session.volume.SetMute(false, std::ptr::null());
+                    }
                 }
             }
         }
     }
-    found
+    updated
 }
 
-/// Mutes or unmutes the sessions at `path`; returns whether any matched.
+/// Mutes or unmutes the sessions at `path`; returns whether any live session succeeded.
 fn set_mute_of(sessions: &[Session], path: &str, muted: bool) -> bool {
-    let mut found = false;
+    let mut updated = false;
     for session in sessions {
         if session.path.eq_ignore_ascii_case(path) {
-            found = true;
             // SAFETY: Calls on a live session; no event context.
             unsafe {
-                let _ = session.volume.SetMute(muted, std::ptr::null());
+                if session.volume.SetMute(muted, std::ptr::null()).is_ok() {
+                    updated = true;
+                }
             }
         }
     }
-    found
+    updated
 }
 
 #[cfg(test)]

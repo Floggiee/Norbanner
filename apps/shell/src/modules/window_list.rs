@@ -379,7 +379,7 @@ pub fn draw(
                 );
             }
         }
-        let mut title = norbanner_shell::tracker::title(hwnd);
+        let mut title = cached_window_title(hwnd, ui.now);
         if title.trim().is_empty() {
             title.clone_from(&name);
         }
@@ -414,6 +414,33 @@ pub fn draw(
         ui.p.rect(card, t.rounding.large, pal.surface_container_high);
         crate::modules::widgets::player_card(ui, track, card.inset(t.padding.small * 1.5));
     }
+}
+
+/// Short-TTL cache for window titles shown in the hover preview list so
+/// animation frames don't invoke `GetWindowTextW` repeatedly per window.
+fn cached_window_title(hwnd: isize, now: std::time::Instant) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<HashMap<isize, (String, Instant)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((title, at)) = guard.get(&hwnd)
+        && now.saturating_duration_since(*at) < Duration::from_millis(500)
+    {
+        return title.clone();
+    }
+    let title = norbanner_shell::tracker::title(hwnd);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 64 {
+            guard.retain(|_, (_, at)| now.saturating_duration_since(*at) < Duration::from_secs(2));
+            if guard.len() >= 64 {
+                guard.clear();
+            }
+        }
+        guard.insert(hwnd, (title.clone(), now));
+    }
+    title
 }
 
 #[cfg(test)]

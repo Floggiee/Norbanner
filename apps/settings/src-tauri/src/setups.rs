@@ -1009,7 +1009,11 @@ fn look_at(path: &str) -> Result<SetupInfo, String> {
 
 /// Installs the fonts of the file that this computer does not have.
 fn install_fonts(reader: &mut Reader, fonts: &[Font]) {
+    if fonts.is_empty() {
+        return;
+    }
     let here = user_fonts::all_installed();
+    let mut installed_any = false;
     for font in fonts {
         let family = user_fonts::family(&font.name);
         if family.is_empty() || here.iter().any(|h| h.eq_ignore_ascii_case(&family)) {
@@ -1019,11 +1023,14 @@ fn install_fonts(reader: &mut Reader, fonts: &[Font]) {
         let installed = reader
             .font(&font.file)
             .and_then(|bytes| google_fonts::install_file(&font.name, file, &bytes));
-        if let Err(error) = installed {
-            norbanner_shell::log::line(&format!("setup: {}: {error}", font.name));
+        match installed {
+            Ok(()) => installed_any = true,
+            Err(error) => norbanner_shell::log::line(&format!("setup: {}: {error}", font.name)),
         }
     }
-    google_fonts::tell_fonts_changed();
+    if installed_any {
+        google_fonts::tell_fonts_changed();
+    }
 }
 
 /// Puts the setup at `path` in place, or, for one `screen`, only its main
@@ -1386,18 +1393,40 @@ pub async fn fetch_template(file: String) -> Result<SetupInfo, String> {
     let path = template_path(&file)
         .filter(|path| path.ends_with(".norbanner"))
         .ok_or("not a template")?;
-    alone(move || {
+    // Download and validate into a temporary file outside `ApplyGuard` so a
+    // slow network fetch never blocks wallpaper operations.
+    let (part, info) = tauri::async_runtime::spawn_blocking(move || {
         let bytes = google_fonts::get(RAW, &path, MAX_TEMPLATE)?;
         fs::create_dir_all(loaded_folder()).map_err(text)?;
-        let here = template_file();
-        fs::write(&here, bytes).map_err(text)?;
-        let info = look_at(&here.to_string_lossy())?;
-        // A whole setup starts apps and has shortcuts: not from strangers.
-        if info.theme {
-            Ok(info)
-        } else {
-            Err("not a template".into())
+        let part = template_file().with_extension("norbanner-part");
+        fs::write(&part, bytes).map_err(text)?;
+        let result = look_at(&part.to_string_lossy()).and_then(|info| {
+            // A whole setup starts apps and has shortcuts: not from strangers.
+            if info.theme {
+                Ok(info)
+            } else {
+                Err("not a template".into())
+            }
+        });
+        match result {
+            Ok(info) => Ok((part, info)),
+            Err(error) => {
+                let _ = fs::remove_file(&part);
+                Err(error)
+            }
         }
+    })
+    .await
+    .map_err(text)??;
+
+    // Acquire `ApplyGuard` only to atomically promote the validated file.
+    alone(move || {
+        let here = template_file();
+        if let Err(error) = fs::rename(&part, &here) {
+            let _ = fs::remove_file(&part);
+            return Err(text(error));
+        }
+        Ok(info)
     })
     .await
 }

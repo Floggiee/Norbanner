@@ -119,6 +119,52 @@ fn named() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Cached summary of Wallpaper Engine's `config.json` keyed by `(path, mtime, len)`,
+/// avoiding reading and parsing multi-megabyte JSON on every poll when unchanged.
+#[derive(Clone)]
+struct EngineConfigCache {
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    shows: bool,
+    current: Option<PathBuf>,
+}
+
+fn engine_config_cached(dir: &Path) -> Option<(bool, Option<PathBuf>)> {
+    static CACHE: Mutex<Option<EngineConfigCache>> = Mutex::new(None);
+    let path = dir.join("config.json");
+    let meta = std::fs::metadata(&path).ok()?;
+    let modified = meta.modified().ok();
+    let len = meta.len();
+    {
+        let guard = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = guard.as_ref()
+            && cached.path == path
+            && cached.modified == modified
+            && cached.len == len
+        {
+            return Some((cached.shows, cached.current.clone()));
+        }
+    }
+    let bytes = read_limited(&path)?;
+    let config: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let shows = engine_shows(&config);
+    let current = engine_current(&config);
+    let mut guard = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(EngineConfigCache {
+        path,
+        modified,
+        len,
+        shows,
+        current: current.clone(),
+    });
+    Some((shows, current))
+}
+
 /// The wallpaper Wallpaper Engine shows, when it runs: its file for an image
 /// wallpaper, or the project's preview for a scene or a video (which cannot
 /// be decoded here). It is what the user sees, so it is the better colour
@@ -126,9 +172,7 @@ fn named() -> Option<PathBuf> {
 #[must_use]
 pub fn engine() -> Option<PathBuf> {
     let dir = engine_folder()?;
-    let config: serde_json::Value =
-        serde_json::from_slice(&read_limited(&dir.join("config.json"))?).ok()?;
-    engine_current(&config)
+    engine_config_cached(&dir)?.1
 }
 
 /// Wallpaper Engine's folder, from its running program.
@@ -142,11 +186,23 @@ pub fn engine_folder() -> Option<PathBuf> {
 #[must_use]
 pub fn engine_showing() -> Option<PathBuf> {
     let dir = engine_folder()?;
-    let config = read_limited(&dir.join("config.json"))
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     // Settings that cannot be read: it runs, so it most likely shows one.
-    config
-        .is_none_or(|config| engine_shows(&config))
+    engine_config_cached(&dir)
+        .is_none_or(|(shows, _)| shows)
+        .then_some(dir)
+}
+
+/// Same as [`engine_showing`], reusing an already-discovered Wallpaper Engine
+/// PID from a shared ToolHelp snapshot so background monitoring only scans
+/// processes once.
+#[cfg(feature = "game-safe")]
+#[must_use]
+pub fn engine_showing_for_pid(pid: Option<u32>, anti_cheat_active: bool) -> Option<PathBuf> {
+    let dir = resolve_engine_for_pid(pid, anti_cheat_active)?
+        .parent()?
+        .to_path_buf();
+    engine_config_cached(&dir)
+        .is_none_or(|(shows, _)| shows)
         .then_some(dir)
 }
 
@@ -227,14 +283,42 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
 /// can be read purely from disk while paused or when an anti-cheat is active
 /// without running ToolHelp or `OpenProcess`.
 #[cfg(feature = "game-safe")]
-fn engine_program() -> Option<PathBuf> {
-    static CACHED_ENGINE: Mutex<Option<PathBuf>> = Mutex::new(None);
-    if crate::tracker::is_game_paused() || crate::tracker::is_anti_cheat_active() {
+static CACHED_ENGINE: Mutex<Option<(u32, PathBuf)>> = Mutex::new(None);
+
+#[cfg(feature = "game-safe")]
+fn resolve_engine_for_pid(pid: Option<u32>, anti_cheat_active: bool) -> Option<PathBuf> {
+    if crate::tracker::is_game_paused() || anti_cheat_active || crate::tracker::is_anti_cheat_active() {
         return CACHED_ENGINE
             .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|(_, path)| path.clone())
             .filter(|path| path.is_file());
+    }
+    let mut guard = CACHED_ENGINE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(pid) = pid else {
+        *guard = None;
+        return None;
+    };
+    if let Some((cached_pid, path)) = guard.as_ref()
+        && *cached_pid == pid
+    {
+        return Some(path.clone());
+    }
+    if crate::tracker::is_protected_pid(pid) {
+        return guard.as_ref().map(|(_, p)| p.clone());
+    }
+    let found = process_path(pid).filter(|path| is_engine(path));
+    *guard = found.as_ref().map(|path| (pid, path.clone()));
+    found
+}
+
+#[cfg(feature = "game-safe")]
+fn engine_program() -> Option<PathBuf> {
+    if crate::tracker::is_game_paused() || crate::tracker::is_anti_cheat_active() {
+        return resolve_engine_for_pid(None, true);
     }
     use windows::Win32::{
         Foundation::CloseHandle,
@@ -243,6 +327,7 @@ fn engine_program() -> Option<PathBuf> {
             TH32CS_SNAPPROCESS,
         },
     };
+    const TARGETS: &[&[u8]] = &[b"wallpaper64.exe", b"wallpaper32.exe"];
     // SAFETY: Snapshot handle is closed before returning; `dwSize` matches the struct.
     let pid = unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -260,10 +345,15 @@ fn engine_program() -> Option<PathBuf> {
                 .iter()
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            if name.eq_ignore_ascii_case("wallpaper64.exe")
-                || name.eq_ignore_ascii_case("wallpaper32.exe")
-            {
+            let wide = &entry.szExeFile[..end];
+            let hit = TARGETS.iter().any(|target| {
+                wide.len() == target.len()
+                    && wide
+                        .iter()
+                        .zip(*target)
+                        .all(|(&w, &b)| w <= 0x7f && (w as u8).eq_ignore_ascii_case(&b))
+            });
+            if hit {
                 matched = Some(entry.th32ProcessID);
                 break;
             }
@@ -271,12 +361,8 @@ fn engine_program() -> Option<PathBuf> {
         }
         let _ = CloseHandle(snapshot);
         matched
-    }?;
-    let found = process_path(pid).filter(|path| is_engine(path));
-    if let Ok(mut guard) = CACHED_ENGINE.lock() {
-        *guard = found.clone();
-    }
-    found
+    };
+    resolve_engine_for_pid(pid, false)
 }
 
 #[cfg(not(feature = "game-safe"))]

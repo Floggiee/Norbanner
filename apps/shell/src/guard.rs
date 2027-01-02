@@ -59,7 +59,7 @@ fn farewell_event(pid: u32) -> HSTRING {
 }
 
 pub struct Channels {
-    _restart: Owned<HANDLE>,
+    restart: Owned<HANDLE>,
     _ready: Owned<HANDLE>,
     farewell: Owned<HANDLE>,
 }
@@ -71,6 +71,15 @@ impl Channels {
         // SAFETY: Signals an event this process owns.
         unsafe {
             let _ = SetEvent(*self.farewell);
+        }
+    }
+
+    /// Signals our own restart event without blocking the UI thread on
+    /// `WaitForSingleObject` (used on GPU device loss).
+    pub fn signal_restart(&self) {
+        // SAFETY: Signals an event this process owns.
+        unsafe {
+            let _ = SetEvent(*self.restart);
         }
     }
 }
@@ -106,6 +115,9 @@ pub fn recover_existing() -> Result<()> {
             let mut pid = 0;
             unsafe {
                 GetWindowThreadProcessId(window, Some(&mut pid));
+            }
+            if pid == 0 {
+                continue;
             }
             request_restart(pid).context("no se pudo recuperar la instancia de Norbanner")?;
             norbanner_shell::log::line(
@@ -175,7 +187,7 @@ pub fn spawn(attempt: u32) -> Result<Channels> {
         .spawn()
         .context("no se pudo lanzar el proceso guardián")?;
     Ok(Channels {
-        _restart: event,
+        restart: event,
         _ready: ready,
         farewell,
     })
@@ -224,6 +236,26 @@ pub fn run(pid: u32, attempt: u32) -> Result<()> {
         Ok(events) => events,
         Err(error) => {
             restore_desktop();
+            // If the parent crashed during startup before we could open its
+            // named events, still honour crash-restart rather than bailing.
+            if unsafe { WaitForSingleObject(*process, 0) } == WAIT_OBJECT_0 {
+                let mut code = 0u32;
+                let crashed_early =
+                    unsafe { GetExitCodeProcess(*process, &raw mut code) }.is_ok() && code != 0;
+                if crashed_early
+                    && let Some(next) = next_attempt(attempt, began.elapsed())
+                    && unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0
+                    && let Ok(exe) = env::current_exe()
+                {
+                    let _ = Command::new(exe)
+                        .args([crate::RECOVERED_FLAG, &next.to_string()])
+                        .creation_flags(
+                            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS.0,
+                        )
+                        .spawn();
+                }
+                return Ok(());
+            }
             return Err(error.context("no se pudo abrir el canal de recuperación"));
         }
     };
@@ -347,8 +379,10 @@ fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
                 #[cfg(feature = "game-safe")]
                 {
                     norbanner_shell::log::line(
-                        "cierre de recuperación agotó su plazo; en modo game-safe solo se restaura el escritorio",
+                        "cierre de recuperación agotó su plazo; en modo game-safe se restaura el escritorio y se espera la salida del dock",
                     );
+                    restore_desktop();
+                    let _ = WaitForSingleObject(process, windows::Win32::System::Threading::INFINITE);
                     Ok(false)
                 }
                 #[cfg(not(feature = "game-safe"))]

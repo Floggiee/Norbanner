@@ -52,6 +52,9 @@ const GRACE: Duration = Duration::from_secs(2);
 /// `--features game-safe`, without `PROCESS_TERMINATE` or scanning all PIDs.
 #[cfg(feature = "game-safe")]
 pub fn quit(path: &str) -> bool {
+    if crate::tracker::is_game_paused() || crate::tracker::is_anti_cheat_active() {
+        return false;
+    }
     let target = leaf(path);
     if target.is_empty() {
         return false;
@@ -116,19 +119,48 @@ pub fn quit(path: &str) -> bool {
         BOOL(1)
     }
     // What the user has open of its own (a game, for a launcher) stays.
-    let helpers = helpers.into_iter().filter(|pid| !shows_window(&[*pid]));
-    let helpers: Vec<u32> = helpers.collect();
+    let visible = visible_window_pids();
+    let helpers: Vec<u32> = helpers
+        .into_iter()
+        .filter(|pid| !visible.contains(pid))
+        .collect();
+    let expected: std::collections::HashMap<u32, &str> = programs
+        .iter()
+        .map(|(pid, p)| (*pid, p.as_str()))
+        .collect();
     let mut all = true;
-    // SAFETY: `pids` outlives the enumeration, which is synchronous. The
-    // handles are opened before waiting, so that no number is of another
-    // process by then, and each is closed after use.
+    // SAFETY: `pids` outlives the enumeration, which is synchronous. Handles
+    // are verified against their expected image path before waiting/terminating,
+    // preventing PID-reuse termination of an unrelated process.
     unsafe {
         let asked = pids.clone();
         pids.extend(helpers);
         let mut open = Vec::new();
         for pid in pids {
-            match OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
-                Ok(process) => open.push(process),
+            match OpenProcess(
+                PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            ) {
+                Ok(process) => {
+                    let mut buf = [0u16; 1024];
+                    let mut len = buf.len() as u32;
+                    let matches = QueryFullProcessImageNameW(
+                        process,
+                        PROCESS_NAME_WIN32,
+                        PWSTR(buf.as_mut_ptr()),
+                        &raw mut len,
+                    )
+                    .is_ok()
+                        && expected.get(&pid).is_some_and(|want| {
+                            String::from_utf16_lossy(&buf[..len as usize]).eq_ignore_ascii_case(want)
+                        });
+                    if matches {
+                        open.push(process);
+                    } else {
+                        let _ = CloseHandle(process);
+                    }
+                }
                 Err(error) => {
                     all = false;
                     crate::log::line(&format!("tray: cannot end {path} ({pid}): {error}"));
@@ -251,34 +283,33 @@ fn parents() -> Vec<(u32, u32)> {
     all
 }
 
-/// Whether any of these processes has a window the user can see, minimized
-/// ones included (a titled one: tray apps keep blank helpers).
+/// PIDs of processes that currently own a visible, titled, non-cloaked window.
 #[cfg(any(not(feature = "game-safe"), test))]
-fn shows_window(pids: &[u32]) -> bool {
-    struct Search<'a> {
-        pids: &'a [u32],
-        found: bool,
-    }
+fn visible_window_pids() -> std::collections::HashSet<u32> {
     unsafe extern "system" fn look(hwnd: HWND, data: LPARAM) -> BOOL {
-        // SAFETY: `data` is the address of `search` for this enumeration.
-        let search = unsafe { &mut *(data.0 as *mut Search) };
-        let mut pid = 0u32;
+        // SAFETY: `data` points to `found` for the duration of this synchronous enum.
+        let found = unsafe { &mut *(data.0 as *mut std::collections::HashSet<u32>) };
         // SAFETY: Plain window queries.
-        search.found = unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
-            search.pids.contains(&pid)
-                && IsWindowVisible(hwnd).as_bool()
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool()
                 && GetWindowTextLengthW(hwnd) > 0
                 && !crate::tracker::is_cloaked(hwnd)
-        };
-        BOOL(i32::from(!search.found))
+            {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+                if pid != 0 {
+                    found.insert(pid);
+                }
+            }
+        }
+        BOOL(1)
     }
-    let mut search = Search { pids, found: false };
-    // SAFETY: `search` outlives the enumeration, which is synchronous.
+    let mut found = std::collections::HashSet::new();
+    // SAFETY: `found` outlives the synchronous enumeration.
     unsafe {
-        let _ = EnumWindows(Some(look), LPARAM(&raw mut search as isize));
+        let _ = EnumWindows(Some(look), LPARAM(&raw mut found as isize));
     }
-    search.found
+    found
 }
 
 use crate::{icons::IconImage, imagery};
@@ -295,7 +326,7 @@ pub struct TrayApp {
 /// The tray's apps, in the order Windows lists them.
 #[must_use]
 pub fn running() -> Vec<TrayApp> {
-    let items = entries();
+    let items = entry_stubs();
     #[cfg(feature = "game-safe")]
     let processes = {
         let leaves: std::collections::HashSet<String> = items
@@ -307,53 +338,78 @@ pub fn running() -> Vec<TrayApp> {
     };
     #[cfg(not(feature = "game-safe"))]
     let processes = running_programs();
+    let processes_lower: Vec<(String, &str)> = processes
+        .iter()
+        .map(|(_, path)| (path.to_lowercase(), path.as_str()))
+        .collect();
     let mut seen = std::collections::HashSet::new();
-    let mut apps = Vec::new();
+    let mut matched = Vec::new();
     for entry in items {
         // Explorer draws the system's own icons (volume, network…).
         if leaf(&entry.program) == "explorer.exe" {
             continue;
         }
-        let Some((_, path)) = processes
+        let Some((path_lower, path)) = processes_lower
             .iter()
-            .find(|(_, path)| same_program(&entry.program, path))
+            .find(|(lower, _)| same_program_lower(&entry.program, lower))
         else {
             continue;
         };
-        if !seen.insert(path.to_lowercase()) {
+        if !seen.insert(path_lower.clone()) {
             continue;
         }
-        let name = entry
-            .tooltip
-            .lines()
-            .next()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map_or_else(|| stem(path), str::to_string);
-        apps.push(TrayApp {
-            path: path.clone(),
-            name,
-            icon: entry
-                .icon
-                .and_then(|png| imagery::decode(&png, 64, 1_000_000)),
-        });
+        matched.push((entry.subkey, (*path).to_string()));
+    }
+    if matched.is_empty() {
+        return Vec::new();
+    }
+    // Only open/read tooltips and potentially large IconSnapshot blobs for
+    // programs that are actually running.
+    let mut apps = Vec::with_capacity(matched.len());
+    // SAFETY: Registry handle is closed before returning.
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, SETTINGS, None, KEY_READ, &raw mut key) != ERROR_SUCCESS
+        {
+            return apps;
+        }
+        for (sub, path) in matched {
+            let tooltip = string(key, &sub, w!("InitialTooltip")).unwrap_or_default();
+            let icon = binary(key, &sub, w!("IconSnapshot"));
+            let name = tooltip
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map_or_else(|| stem(&path), str::to_string);
+            apps.push(TrayApp {
+                path,
+                name,
+                icon: icon.and_then(|png| imagery::decode(&png, 64, 1_000_000)),
+            });
+        }
+        let _ = RegCloseKey(key);
     }
     apps
+}
+
+fn same_program_lower(program: &str, path_lower: &str) -> bool {
+    let program = program.trim().to_lowercase().replace('/', "\\");
+    match program
+        .strip_prefix('{')
+        .and_then(|rest| rest.split_once('}'))
+    {
+        Some((_, rest)) if rest.len() > 1 && rest.starts_with('\\') => path_lower.ends_with(rest),
+        _ => !program.is_empty() && path_lower == program,
+    }
 }
 
 /// Whether the registry's `program` is the running `path`. The registry
 /// writes known folders as GUIDs (`{…}\Steam\steam.exe`), so what follows
 /// the GUID must end the path; a plain path must be the whole path.
+#[cfg(test)]
 fn same_program(program: &str, path: &str) -> bool {
-    let program = program.trim().to_lowercase().replace('/', "\\");
-    let path = path.to_lowercase();
-    match program
-        .strip_prefix('{')
-        .and_then(|rest| rest.split_once('}'))
-    {
-        Some((_, rest)) if rest.len() > 1 && rest.starts_with('\\') => path.ends_with(rest),
-        _ => !program.is_empty() && path == program,
-    }
+    same_program_lower(program, &path.to_lowercase())
 }
 
 /// The file name of a path, lower case (`C:\A\Steam.exe` → `steam.exe`).
@@ -373,15 +429,14 @@ fn stem(path: &str) -> String {
         .to_string()
 }
 
-struct Entry {
+struct EntryStub {
+    subkey: HSTRING,
     program: String,
-    tooltip: String,
-    icon: Option<Vec<u8>>,
 }
 
 const SETTINGS: PCWSTR = w!(r"Control Panel\NotifyIconSettings");
 
-fn entries() -> Vec<Entry> {
+fn entry_stubs() -> Vec<EntryStub> {
     let mut out = Vec::new();
     // SAFETY: Registry reads into buffers of the sizes passed; the key is
     // closed before returning.
@@ -391,7 +446,7 @@ fn entries() -> Vec<Entry> {
         {
             return out;
         }
-        for index in 0..512 {
+        for index in 0..u32::MAX {
             let mut name = [0u16; 128];
             let mut len = name.len() as u32;
             if RegEnumKeyExW(
@@ -407,15 +462,11 @@ fn entries() -> Vec<Entry> {
             {
                 break;
             }
-            let sub = HSTRING::from_wide(&name[..len as usize]);
-            let Some(program) = string(key, &sub, w!("ExecutablePath")) else {
+            let subkey = HSTRING::from_wide(&name[..len as usize]);
+            let Some(program) = string(key, &subkey, w!("ExecutablePath")) else {
                 continue;
             };
-            out.push(Entry {
-                program,
-                tooltip: string(key, &sub, w!("InitialTooltip")).unwrap_or_default(),
-                icon: binary(key, &sub, w!("IconSnapshot")),
-            });
+            out.push(EntryStub { subkey, program });
         }
         let _ = RegCloseKey(key);
     }
@@ -578,7 +629,7 @@ fn running_programs() -> Vec<(u32, String)> {
 mod tests {
     #[cfg(not(feature = "game-safe"))]
     use super::quit;
-    use super::{Places, helpers, leaf, same_program, shows_window, stem};
+    use super::{Places, helpers, leaf, same_program, stem, visible_window_pids};
 
     #[cfg(not(feature = "game-safe"))]
     #[test]
@@ -675,11 +726,11 @@ mod tests {
                 None,
                 None,
             )?;
-            let hidden = shows_window(&pid);
+            let hidden = visible_window_pids().contains(&pid[0]);
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            let shown = shows_window(&pid);
+            let shown = visible_window_pids().contains(&pid[0]);
             let _ = ShowWindow(window, SW_HIDE);
-            let again = shows_window(&pid);
+            let again = visible_window_pids().contains(&pid[0]);
             DestroyWindow(window)?;
             (hidden, shown, again)
         };

@@ -750,7 +750,7 @@
   "shortcutSuperHint": "Usar tu tecla Super personalizada como prefijo para este atajo",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Compilación Game-Safe activa",
-  "gameSafeBannerBody": "Los ganchos de teclado, la inyección de entrada, la captura de pantalla, TrayHost y las superposiciones en pantallas completas están desactivados.",
+  "gameSafeBannerBody": "Los ganchos de teclado, la inyección de entrada, la captura de pantalla y TrayHost están desactivados.",
   "gameSafePauseButton": "Pausar superposiciones",
   "gameSafeResumeButton": "Reanudar superposiciones"
 }

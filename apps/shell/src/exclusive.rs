@@ -176,8 +176,12 @@ impl Exclusive {
                 )
             };
             let Ok(hwnd) = hwnd else { continue };
-            let appbar = AppBar::register(hwnd, WM_APPBAR);
-            self.bars.push(Bar { edge, hwnd, appbar });
+            // Registered once in the loop below (avoids double ABM_NEW/ABM_REMOVE when `force == true`).
+            self.bars.push(Bar {
+                edge,
+                hwnd,
+                appbar: None,
+            });
         }
         let mut reserved = self.bars.len() == required;
         for bar in &mut self.bars {

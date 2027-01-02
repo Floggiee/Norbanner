@@ -15,7 +15,7 @@ use windows::{
             },
             WindowsAndMessaging::{
                 DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetIconInfo, HICON,
-                ICON_BIG, ICON_SMALL, ICON_SMALL2, ICONINFO, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+                ICON_BIG, ICON_SMALL, ICON_SMALL2, ICONINFO, SMTO_ABORTIFHUNG,
                 SendMessageTimeoutW, WM_GETICON,
             },
         },
@@ -156,44 +156,59 @@ fn icon_at(path: &str, index: i32, size: u32) -> Option<IconImage> {
     icon_image(icon.0)
 }
 
-/// Reads a running window's own `HICON` via `WM_GETICON` / `GetClassLongPtrW`
-/// without calling `OpenProcess` or reading any executable from disk.
+/// Reads a running window's own `HICON` via non-blocking `GetClassLongPtrW`
+/// first, falling back to `WM_GETICON` only for non-protected windows without
+/// calling `OpenProcess` or reading any executable from disk.
 #[must_use]
 pub fn window_icon(hwnd: isize) -> Option<IconImage> {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    #[cfg(feature = "game-safe")]
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let window = HWND(hwnd as *mut _);
     if window.is_invalid() {
         return None;
     }
-    let query = |kind: u32| -> Option<HICON> {
+    // Check class icons first (pure non-blocking kernel lookup, zero WndProc
+    // interaction or cross-process stall).
+    let class_icon = || -> Option<HICON> {
+        // SAFETY: Read-only class icon lookups.
+        let big = unsafe { GetClassLongPtrW(window, GCLP_HICON) };
+        if big != 0 {
+            return Some(HICON(big as *mut _));
+        }
+        let small = unsafe { GetClassLongPtrW(window, GCLP_HICONSM) };
+        (small != 0).then_some(HICON(small as *mut _))
+    };
+    let query_msg = |kind: u32| -> Option<HICON> {
+        #[cfg(feature = "game-safe")]
+        {
+            let mut pid = 0u32;
+            // SAFETY: Read-only PID query.
+            unsafe { GetWindowThreadProcessId(window, Some(&raw mut pid)) };
+            if crate::tracker::is_protected_pid(pid) || crate::tracker::is_fullscreen_pid(pid) {
+                return None;
+            }
+        }
         let mut raw: usize = 0;
-        // SAFETY: Read-only bounded timeout message to retrieve a window's HICON.
+        // SAFETY: Read-only bounded timeout message without SMTO_BLOCK so our
+        // message loop is never deadlocked by cross-thread SendMessage.
         let ok = unsafe {
             SendMessageTimeoutW(
                 window,
                 WM_GETICON,
                 WPARAM(kind as usize),
                 LPARAM(0),
-                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                SMTO_ABORTIFHUNG,
                 50,
                 Some(&raw mut raw),
             )
         };
         (ok.0 != 0 && raw != 0).then_some(HICON(raw as *mut _))
     };
-    let icon = query(ICON_BIG)
-        .or_else(|| query(ICON_SMALL2))
-        .or_else(|| query(ICON_SMALL))
-        .or_else(|| {
-            // SAFETY: Read-only class icon lookup.
-            let raw = unsafe { GetClassLongPtrW(window, GCLP_HICON) };
-            (raw != 0).then_some(HICON(raw as *mut _))
-        })
-        .or_else(|| {
-            // SAFETY: Read-only small class icon lookup.
-            let raw = unsafe { GetClassLongPtrW(window, GCLP_HICONSM) };
-            (raw != 0).then_some(HICON(raw as *mut _))
-        })?;
+    let icon = class_icon()
+        .or_else(|| query_msg(ICON_BIG))
+        .or_else(|| query_msg(ICON_SMALL2))
+        .or_else(|| query_msg(ICON_SMALL))?;
     let mut img = icon_image(icon)?;
     tidy(&mut img);
     Some(img)
@@ -332,6 +347,13 @@ fn read_bits(bitmap: &OwnedBitmap) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let (width, height) = (desc.bmWidth as u32, desc.bmHeight as u32);
+    if width > 4096 || height > 4096 {
+        return None;
+    }
+    let bytes = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)?;
 
     let mut info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -346,7 +368,7 @@ fn read_bits(bitmap: &OwnedBitmap) -> Option<(u32, u32, Vec<u8>)> {
         },
         ..Default::default()
     };
-    let mut bgra = vec![0u8; (width * height * 4) as usize];
+    let mut bgra = vec![0u8; bytes];
     // SAFETY: The buffer has `width * height * 4` bytes, the amount GetDIBits writes at 32 bpp.
     let lines = unsafe {
         let dc = GetDC(None);

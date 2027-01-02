@@ -268,6 +268,62 @@ fn usage_path() -> std::path::PathBuf {
     norbanner_config::data_dir().join("launches.json")
 }
 
+/// Coalesces `launches.json` writes onto a single background worker thread so
+/// launching an app never blocks the UI thread on synchronous disk I/O.
+fn save_usage_async(json: String) {
+    use std::sync::{OnceLock, mpsc};
+    static WRITER: OnceLock<Option<mpsc::Sender<String>>> = OnceLock::new();
+    let tx = WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<String>();
+        let spawned = std::thread::Builder::new()
+            .name("launcher-usage-save".into())
+            .spawn(move || {
+                while let Ok(mut latest) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        latest = newer;
+                    }
+                    let path = usage_path();
+                    if let Some(folder) = path.parent() {
+                        let _ = std::fs::create_dir_all(folder);
+                    }
+                    let tmp = path.with_extension("json.tmp");
+                    if std::fs::write(&tmp, latest.as_bytes()).is_ok() {
+                        if std::fs::rename(&tmp, &path).is_err() {
+                            let _ = std::fs::write(&path, latest.as_bytes());
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                    }
+                }
+            });
+        spawned.ok().map(|_| tx)
+    });
+    if let Some(tx) = tx {
+        let _ = tx.send(json);
+    }
+}
+
+/// Caches `wallpaper::folder()` for 2 seconds per configured path so typing `>`
+/// commands doesn't hit `SHGetKnownFolderPath` + `Path::is_dir()` every keystroke.
+fn cached_wallpaper_folder(dir: &str) -> Folder {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<Option<(String, Instant, Folder)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let now = Instant::now();
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_dir, at, folder)) = guard.as_ref()
+        && cached_dir == dir
+        && now.saturating_duration_since(*at) < Duration::from_secs(2)
+    {
+        return folder.clone();
+    }
+    let folder = norbanner_shell::wallpaper::folder(dir);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((dir.to_string(), now, folder.clone()));
+    }
+    folder
+}
+
 fn command(name: &str, desc: &str, glyph: char, kind: Kind) -> Item {
     Item {
         kind,
@@ -468,11 +524,7 @@ impl LauncherState {
         self.load_usage();
         *self.usage.entry(id.to_string()).or_insert(0) += 1;
         if let Ok(text) = serde_json::to_string(&self.usage) {
-            let path = usage_path();
-            if let Some(folder) = path.parent() {
-                let _ = std::fs::create_dir_all(folder);
-            }
-            let _ = std::fs::write(path, text);
+            save_usage_async(text);
         }
     }
 
@@ -943,7 +995,7 @@ const ENDING: u8 = 6;
 fn catalogue(config: &Config) -> Vec<Item> {
     use crate::actions::Desk;
     let s = text();
-    let folder = norbanner_shell::wallpaper::folder(&config.paths.wallpaper_dir);
+    let folder = cached_wallpaper_folder(&config.paths.wallpaper_dir);
     // Says whether the wallpapers folder has been chosen.
     let wallpapers = match &folder {
         Folder::Chosen(path) => word("wall_folder_is").replace("{}", &path.to_string_lossy()),

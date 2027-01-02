@@ -591,10 +591,26 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 /// Whether process `pid` is a wallpaper program (Wallpaper Engine, Lively).
+/// Cached briefly by PID so periodic cover scans don't invoke `OpenProcess` +
+/// `QueryFullProcessImageNameW` on every monitor every tick.
 fn is_wallpaper_program(pid: u32) -> bool {
     #[cfg(feature = "game-safe")]
     if norbanner_shell::tracker::is_protected_pid(pid) {
         return false;
+    }
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+        time::{Duration, Instant},
+    };
+    static CACHE: OnceLock<Mutex<HashMap<u32, (bool, Instant)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    if let Ok(guard) = cache.lock()
+        && let Some(&(is_wall, at)) = guard.get(&pid)
+        && now.saturating_duration_since(at) < Duration::from_secs(30)
+    {
+        return is_wall;
     }
     use windows::{
         Win32::{
@@ -627,10 +643,20 @@ fn is_wallpaper_program(pid: u32) -> bool {
         String::from_utf16_lossy(&buffer[..len as usize]).to_ascii_lowercase()
     };
     let name = path.rsplit('\\').next().unwrap_or_default();
-    matches!(
+    let result = matches!(
         name,
         "wallpaper32.exe" | "wallpaper64.exe" | "webwallpaper32.exe" | "lively.exe"
-    ) || name.starts_with("livelywpf")
+    ) || name.starts_with("livelywpf");
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 128 {
+            guard.retain(|_, (_, at)| now.saturating_duration_since(*at) < Duration::from_secs(30));
+            if guard.len() >= 128 {
+                guard.clear();
+            }
+        }
+        guard.insert(pid, (result, now));
+    }
+    result
 }
 
 fn class_of(hwnd: HWND) -> String {

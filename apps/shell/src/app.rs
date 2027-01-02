@@ -56,12 +56,13 @@ use windows::{
                 EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE,
                 EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
                 EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
-                GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetWindowThreadProcessId,
-                KillTimer, OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+                GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetDesktopWindow, GetForegroundWindow,
+                GetWindowLongW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer,
+                OBJID_WINDOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
                 SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
                 WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE,
                 WM_ENDSESSION, WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -227,6 +228,7 @@ enum Work {
     /// A screen's own wallpaper: the screen, its file, sharp and blurred.
     ScreenWall(u32, PathBuf, IconImage, IconImage),
     /// The colours beside the corners of the windows' hole, per monitor.
+    #[cfg(not(feature = "game-safe"))]
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
     #[cfg_attr(
@@ -258,6 +260,8 @@ enum Work {
     Projection(norbanner_shell::projection::Report, bool),
     /// The weather, with the place of the settings it was asked for.
     Weather(String, Result<crate::weather::Report, String>),
+    /// Off-thread Wallpaper Engine presence/folder check.
+    Engine(Option<PathBuf>),
     /// Off-thread anti-cheat service/process detection result in `game-safe` builds.
     #[cfg(feature = "game-safe")]
     AntiCheat(bool),
@@ -463,7 +467,27 @@ unsafe extern "system" fn win_event(
                 events::push(Event::Foreground);
             }
         }
-        _ => events::push(Event::WindowsChanged),
+        _ => {
+            // Filter transient child, hidden-on-create, and tool windows so
+            // background apps (browsers, Discord, Steam, Task Manager) do not
+            // trigger full `EnumWindows` + COM virtual desktop scans.
+            // SAFETY: Read-only window style/visibility queries.
+            let relevant = unsafe {
+                if event == EVENT_OBJECT_CREATE && !IsWindowVisible(hwnd).as_bool() {
+                    false
+                } else if IsWindow(Some(hwnd)).as_bool() {
+                    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+                    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                    (style & WS_CHILD.0) == 0
+                        && ((ex & WS_EX_TOOLWINDOW.0) == 0 || (ex & WS_EX_APPWINDOW.0) != 0)
+                } else {
+                    true
+                }
+            };
+            if relevant {
+                events::push(Event::WindowsChanged);
+            }
+        }
     }
 }
 
@@ -1185,8 +1209,9 @@ impl UpdateCheck {
     }
 }
 
-/// How often Norbanner looks whether Wallpaper Engine started or closed.
-const ENGINE_CHECK: Duration = Duration::from_secs(3);
+/// How often the unified background monitor checks Wallpaper Engine (and
+/// active anti-cheat in `game-safe`).
+const ENGINE_CHECK: Duration = Duration::from_secs(5);
 /// How often the screen sample behind the glass is taken again.
 const CAPTURE_REFRESH: Duration = Duration::from_secs(10);
 
@@ -1615,8 +1640,11 @@ pub struct App {
     /// The wallpaper Wallpaper Engine showed when the colours were last
     /// made.
     engine_wallpaper: Option<PathBuf>,
-    /// When Wallpaper Engine's running was last looked at.
-    engine_checked: Instant,
+    /// Dropping this sender signals the persistent `"bg-monitor"` thread to exit.
+    _bg_monitor_stop: Option<Sender<()>>,
+    #[cfg(not(feature = "game-safe"))]
+    corners_pending: bool,
+    projection_pending: bool,
     captured_at: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
@@ -1782,16 +1810,13 @@ pub struct App {
     dwm_previews: crate::previews::DwmPreviewHost,
     #[cfg(feature = "game-safe")]
     bounded_osd: crate::modules::osd::BoundedOsd,
-    #[cfg(feature = "game-safe")]
     window_icon_tried: std::collections::HashSet<String>,
     #[cfg(feature = "game-safe")]
     game_paused: bool,
     #[cfg(feature = "game-safe")]
-    anti_cheat_checked: Instant,
-    #[cfg(feature = "game-safe")]
-    anti_cheat_pending: bool,
-    #[cfg(feature = "game-safe")]
     raw_mouse_active: bool,
+    last_poll_point: Option<(i32, i32)>,
+    last_desk_poll_point: Option<(i32, i32)>,
 }
 
 /// Apps running in the background: preserves Windows 11's
@@ -1960,7 +1985,10 @@ impl App {
             ),
             engine_watch: None,
             engine_wallpaper: None,
-            engine_checked: Instant::now(),
+            _bg_monitor_stop: None,
+            #[cfg(not(feature = "game-safe"))]
+            corners_pending: false,
+            projection_pending: false,
             captured_at: Instant::now(),
             spectrum: None,
             eye_target: (0.0, 0.0),
@@ -2048,16 +2076,13 @@ impl App {
             dwm_previews: crate::previews::DwmPreviewHost::default(),
             #[cfg(feature = "game-safe")]
             bounded_osd: crate::modules::osd::BoundedOsd::default(),
-            #[cfg(feature = "game-safe")]
             window_icon_tried: std::collections::HashSet::new(),
             #[cfg(feature = "game-safe")]
             game_paused: false,
             #[cfg(feature = "game-safe")]
-            anti_cheat_checked: Instant::now(),
-            #[cfg(feature = "game-safe")]
-            anti_cheat_pending: false,
-            #[cfg(feature = "game-safe")]
             raw_mouse_active: false,
+            last_poll_point: None,
+            last_desk_poll_point: None,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -2337,6 +2362,52 @@ impl App {
         if spawned.is_ok() {
             self.mixer_tx = Some(mtx);
         }
+
+        // One persistent low-priority background monitor thread for Wallpaper
+        // Engine (and active anti-cheat detection in `game-safe`), sharing a
+        // single ToolHelp snapshot and waking the UI thread ONLY on changes.
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let initial_engine = self.state.engine;
+        let bg_spawned = thread::Builder::new().name("bg-monitor".into()).spawn(move || {
+            crate::pace::in_background();
+            #[cfg(feature = "game-safe")]
+            let mut last_ac: Option<bool> = None;
+            let mut last_engine_active: Option<bool> = Some(initial_engine);
+            loop {
+                match stop_rx.recv_timeout(ENGINE_CHECK) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+                let mut woke = false;
+                #[cfg(feature = "game-safe")]
+                let folder = {
+                    let (active, engine_pid) = tracker::probe_anti_cheat_and_engine();
+                    if last_ac != Some(active) {
+                        last_ac = Some(active);
+                        let _ = tx.send(Work::AntiCheat(active));
+                        woke = true;
+                    }
+                    norbanner_shell::wallpaper::engine_showing_for_pid(engine_pid, active)
+                };
+                #[cfg(not(feature = "game-safe"))]
+                let folder = norbanner_shell::wallpaper::engine_showing();
+
+                let active = folder.is_some();
+                if last_engine_active != Some(active) {
+                    last_engine_active = Some(active);
+                    let _ = tx.send(Work::Engine(folder));
+                    woke = true;
+                }
+                if woke {
+                    wake(control);
+                }
+            }
+        });
+        if bg_spawned.is_ok() {
+            self._bg_monitor_stop = Some(stop_tx);
+        }
     }
 
     /// Follows a new wallpaper: the colours (when they come from it) and the
@@ -2555,6 +2626,14 @@ impl App {
         });
         self.screens
             .retain(|s| monitors.iter().any(|m| m.key == s.monitor));
+        // Guard against stale screen indices or orphaned bounded OSD after hotplug.
+        self.super_armed = None;
+        #[cfg(feature = "game-safe")]
+        if let Some(mon) = self.bounded_osd.active_monitor()
+            && !self.screens.iter().any(|s| s.monitor == mon)
+        {
+            self.bounded_osd.hide();
+        }
         if keyboard_removed {
             self.close_keyboard_drawers();
         }
@@ -2870,6 +2949,9 @@ impl App {
 
     fn refresh_desktop_apps(&mut self) {
         let count = self.state.desktops.list.len();
+        let previous_shared = self.state.shared_windows.clone();
+        let previous_pins = self.state.pinned_apps.clone();
+        let previous_monitors = self.state.window_monitors.clone();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
         self.state.shared_windows.clear();
         for window in self.tracker.list_with_workspaces(true) {
@@ -2944,6 +3026,8 @@ impl App {
         self.window_icon_tried.retain(|id| alive_apps.contains(id));
         let previous_apps = std::mem::replace(&mut self.state.desktop_apps, apps);
         self.refresh_pinned_apps();
+        #[cfg_attr(not(feature = "game-safe"), allow(unused_mut))]
+        let mut new_icon = false;
         for list in &self.state.desktop_apps {
             for app in list {
                 let _ = self.state.icons.get(&app.app_id);
@@ -2958,6 +3042,7 @@ impl App {
                 {
                     let name = tracker::title(hwnd);
                     self.state.icons.insert_fallback(&app.app_id, icon, name);
+                    new_icon = true;
                 }
             }
         }
@@ -2966,7 +3051,14 @@ impl App {
         }
         self.state.window_monitors = self.window_monitors();
         self.sync_window_panels(&previous_apps);
-        self.mark_screens_dirty();
+        if self.state.desktop_apps != previous_apps
+            || self.state.pinned_apps != previous_pins
+            || self.state.shared_windows != previous_shared
+            || self.state.window_monitors != previous_monitors
+            || new_icon
+        {
+            self.mark_screens_dirty();
+        }
     }
 
     fn refresh_pinned_apps(&mut self) {
@@ -3134,26 +3226,22 @@ impl App {
     }
 
     /// Asks for the mixer's apps off the UI thread: every second while the
-    /// mixer is open, every two and a half while its slider shows, and every
-    /// six seconds otherwise (so the list is ready when it opens).
+    /// mixer is open and every 2.5 s while the OSD is visible. When neither
+    /// is shown, stays idle so WASAPI/CoreAudio isn't polled in the background
+    /// (opening the mixer or OSD triggers an immediate refresh).
     fn mixer_tick(&mut self) {
         let mixer_open = self.screens.iter().any(|s| s.mixer.wanted);
-        if !should_poll_mixer(&self.config, mixer_open) {
+        let osd_shown = self.screens.iter().any(|s| s.osd.wanted);
+        #[cfg(feature = "game-safe")]
+        let osd_shown = osd_shown || self.bounded_osd.active_monitor().is_some();
+        if (!mixer_open && !osd_shown) || !should_poll_mixer(&self.config, mixer_open) {
             return;
         }
         if self.mixer_pending {
             return;
         }
         let now = Instant::now();
-        let open = mixer_open;
-        let shown = self.screens.iter().any(|s| s.osd.wanted);
-        let every = Duration::from_millis(if open {
-            1000
-        } else if shown {
-            2500
-        } else {
-            6000
-        });
+        let every = Duration::from_millis(if mixer_open { 1000 } else { 2500 });
         if self
             .mixer_asked
             .is_some_and(|asked| now.duration_since(asked) < every)
@@ -3166,7 +3254,8 @@ impl App {
     /// Sends one refresh of the mixer's apps and sound devices. The worker
     /// coalesces it with whatever else is already waiting.
     fn request_mixer_refresh(&mut self, now: Instant) {
-        if !self.config.osd.enabled || !self.config.osd.enable_mixer {
+        let mixer_open = self.screens.iter().any(|s| s.mixer.wanted);
+        if !should_poll_mixer(&self.config, mixer_open) {
             return;
         }
         let Some(tx) = &self.mixer_tx else {
@@ -3267,10 +3356,21 @@ impl App {
         if active.is_none() && self.state.switch_target(now).is_some() {
             return;
         }
-        // Explorer can report the same foreground repeatedly during a switch.
-        // Check its bounds even if the title and active app haven't changed.
-        self.refresh_fullscreen(foreground, Instant::now());
-        if self.state.active.as_ref().map(|w| w.hwnd) != active.as_ref().map(|w| w.hwnd) {
+        let same_hwnd = self.state.active.as_ref().map(|w| w.hwnd) == active.as_ref().map(|w| w.hwnd);
+        // Title-only updates (`EVENT_OBJECT_NAMECHANGE`) on the same foreground
+        // window when no monitor is fullscreen cannot make an unrelated monitor
+        // fullscreen — only check if foreground itself entered fullscreen.
+        if !same_hwnd
+            || self.screens.iter().any(|s| s.is_fullscreen)
+            || (foreground != 0
+                && self
+                    .screens
+                    .iter()
+                    .any(|s| tracker::window_is_fullscreen(foreground, s.rect)))
+        {
+            self.refresh_fullscreen(foreground, Instant::now());
+        }
+        if !same_hwnd {
             // Cover the gap before draw starts the selector, including
             // same-desktop activations and Alt+Tab. Check other windows once
             // after the last frame, even when animations are disabled.
@@ -3481,8 +3581,16 @@ impl App {
     /// where a maximized window fills it. Over a moving wallpaper they stand
     /// for the picture there is none of, where the window's square corners
     /// are covered.
-    fn look_at_corners(&self) {
-        if crate::ui::still_wallpaper(&self.config, &self.state) {
+    fn look_at_corners(&mut self) {
+        // Under `game-safe`, `wallpaper::colour_at()` is compiled out to return
+        // `None` (no screen pixel readback), so skip spawning the thread at all.
+        #[cfg(feature = "game-safe")]
+        {
+            return;
+        }
+        #[cfg(not(feature = "game-safe"))]
+        {
+        if self.corners_pending || crate::ui::still_wallpaper(&self.config, &self.state) {
             return;
         }
         let holes: Vec<(isize, [i32; 4])> = self
@@ -3499,9 +3607,10 @@ impl App {
         if holes.is_empty() || full_screen_app() {
             return;
         }
+        self.corners_pending = true;
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
-        let _ = thread::Builder::new()
+        if thread::Builder::new()
             .name("corners".into())
             .spawn(move || {
                 let read = holes
@@ -3528,7 +3637,12 @@ impl App {
                     .collect();
                 let _ = tx.send(Work::Corners(read));
                 wake(control);
-            });
+            })
+            .is_err()
+        {
+            self.corners_pending = false;
+        }
+        }
     }
 
     fn reload_config(&mut self) {
@@ -6321,7 +6435,6 @@ impl App {
     }
 
     fn handle_custom_super_tap(&mut self) {
-        self.super_armed = None;
         let now = Instant::now();
         let action = self.config.launcher.super_double_tap.clone();
         let grace = Duration::from_millis(u64::from(
@@ -6352,6 +6465,15 @@ impl App {
                     self.open_dashboard_page_from_hotkey(crate::modules::dashboard::Page::Workspaces)
                 }
                 _ => {}
+            }
+            if !self
+                .screens
+                .iter()
+                .any(|s| s.launcher.wanted || s.dashboard.wanted)
+            {
+                self.disarm_custom_super(true);
+            } else {
+                self.super_armed = None;
             }
             return;
         }
@@ -6410,18 +6532,24 @@ impl App {
                     }
                     CustomSuperTarget::None => false,
                 };
-                if open && leader_enabled {
-                    self.super_leader_until =
-                        Some(Instant::now() + Duration::from_millis(u64::from(leader_ms)));
-                    if show_nums {
-                        self.show_app_numbers(true);
-                    }
-                    // SAFETY: One-shot leader window timer on our own window.
-                    unsafe {
-                        SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
+                if open {
+                    self.super_armed = None;
+                    if leader_enabled {
+                        self.super_leader_until =
+                            Some(Instant::now() + Duration::from_millis(u64::from(leader_ms)));
+                        if show_nums {
+                            self.show_app_numbers(true);
+                        }
+                        // SAFETY: One-shot leader window timer on our own window.
+                        unsafe {
+                            SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
+                        }
+                    } else {
+                        self.clear_super_leader();
                     }
                 } else {
                     self.clear_super_leader();
+                    self.disarm_custom_super(true);
                 }
             } else if leader_enabled && self.arm_custom_super() {
                 self.super_leader_until =
@@ -6433,20 +6561,37 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.control), TIMER_SUPER_LEADER, leader_ms, None);
                 }
+            } else {
+                self.disarm_custom_super(true);
             }
             return;
         }
         #[cfg(not(feature = "game-safe"))]
-        self.trigger_custom_super_target(target);
+        {
+            self.trigger_custom_super_target(target);
+            if !self
+                .screens
+                .iter()
+                .any(|s| s.launcher.wanted || s.dashboard.wanted)
+            {
+                self.disarm_custom_super(true);
+            } else {
+                self.super_armed = None;
+            }
+        }
     }
 
     /// Reads how the screens show the picture, after changing it to `mode`
     /// if one is given: Windows can take some seconds over it.
-    fn projection_work(&self, mode: Option<norbanner_shell::projection::Projection>) {
+    fn projection_work(&mut self, mode: Option<norbanner_shell::projection::Projection>) {
         use norbanner_shell::projection;
+        if mode.is_none() && self.projection_pending {
+            return;
+        }
+        self.projection_pending = true;
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
-        let _ = thread::Builder::new()
+        if thread::Builder::new()
             .name("projection".into())
             .spawn(move || {
                 let done = mode.is_none_or(projection::set);
@@ -6460,7 +6605,11 @@ impl App {
                         LPARAM(0),
                     );
                 }
-            });
+            })
+            .is_err()
+        {
+            self.projection_pending = false;
+        }
     }
 
     fn read_night_light(&mut self) {
@@ -6933,11 +7082,8 @@ impl App {
                 && !self.screens.iter().any(|s| s.session.wanted)
             {
                 let screen = &self.screens[i];
-                self.bounded_osd.show(
-                    &self.gpu,
+                self.bounded_osd.request(
                     &self.config,
-                    &self.theme.palette,
-                    &self.state,
                     screen.rect,
                     screen.scale,
                     screen.monitor,
@@ -6970,6 +7116,9 @@ impl App {
         screen.osd_state.until = Some(now + delay);
         screen.osd.set(true, self.config.appearance.anim(), now);
         screen.dirty = true;
+        if self.config.osd.enable_mixer && !self.mixer_pending {
+            self.request_mixer_refresh(now);
+        }
         // SAFETY: One-shot timer on our window (re-armed on every change).
         unsafe {
             SetTimer(
@@ -8980,19 +9129,25 @@ impl App {
                 if self.state.notifications.tick(now) || notice_expired {
                     self.mark_screens_dirty();
                 }
-                let dashboard_visible = self.screens.iter().any(|screen| {
-                    screen.dashboard.wanted
-                        && !screen.is_fullscreen
-                        && screen.dash_state.page.shows_media()
-                });
-                if dashboard_visible
+                // Only tick the dashboard at 10 Hz while the Media page is
+                // actively playing with synced lyrics; static dashboard views
+                // and 1 s media progress are driven by `second()` instead.
+                let media_playing = self.state.media.as_ref().is_some_and(|t| t.playing);
+                let dashboard_lyrics = media_playing
+                    && self.state.lyrics.is_some()
+                    && self.screens.iter().any(|screen| {
+                        screen.dashboard.wanted
+                            && !screen.is_fullscreen
+                            && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                    });
+                if dashboard_lyrics
                     && now.duration_since(self.dashboard_tick) >= Duration::from_millis(100)
                 {
                     self.dashboard_tick = now;
                     for screen in &mut self.screens {
                         if screen.dashboard.wanted
                             && !screen.is_fullscreen
-                            && screen.dash_state.page.shows_media()
+                            && screen.dash_state.page == crate::modules::dashboard::Page::Media
                         {
                             screen.dirty = true;
                         }
@@ -9022,7 +9177,7 @@ impl App {
                     });
                     let every = Duration::from_millis(every.into());
                     let centre = self.screens.iter().any(|s| s.session.wanted);
-                    let due = dashboard_music || now.duration_since(self.music_tick) >= every;
+                    let due = now.duration_since(self.music_tick) >= every;
                     if due && (neon || bar_music || dashboard_music || centre) {
                         self.music_tick = now;
                         for screen in &mut self.screens {
@@ -9088,57 +9243,11 @@ impl App {
             }
             Event::Timer(TIMER_SECOND) => {
                 self.second();
-                #[cfg(feature = "game-safe")]
-                if !self.anti_cheat_pending
-                    && !self.defer_window_scan()
-                    && self.anti_cheat_checked.elapsed() >= ENGINE_CHECK
-                {
-                    self.anti_cheat_checked = Instant::now();
-                    self.anti_cheat_pending = true;
-                    let tx = self.work_tx.clone();
-                    let control = self.control.0 as isize;
-                    if thread::Builder::new()
-                        .name("anti-cheat-check".into())
-                        .spawn(move || {
-                            crate::pace::in_background();
-                            let active = tracker::detect_active_anti_cheat();
-                            let _ = tx.send(Work::AntiCheat(active));
-                            wake(control);
-                        })
-                        .is_err()
-                    {
-                        self.anti_cheat_pending = false;
-                    }
-                }
                 self.look_at_corners();
-                // Wallpaper Engine starting or closing, while Norbanner runs:
-                // a look at the process list every few seconds (cheap).
-                if !self.defer_window_scan() && self.engine_checked.elapsed() >= ENGINE_CHECK {
-                    self.engine_checked = Instant::now();
-                    let folder = norbanner_shell::wallpaper::engine_showing();
-                    if folder.is_some() != self.state.engine {
-                        // Nothing is played over it: the user is told.
-                        if folder.is_some() && self.state.live {
-                            self.tell(
-                                crate::modules::notice::Kind::Info,
-                                strings::word("wall_engine_took_over"),
-                                strings::word("wall_engine_took_over_body"),
-                            );
-                        } else if folder.is_some() && self.music_wall() {
-                            self.tell(
-                                crate::modules::notice::Kind::Info,
-                                strings::word("wall_engine_took_over"),
-                                strings::word("music_wall_waits_body"),
-                            );
-                        }
-                        self.engine_changed(folder);
-                        self.sync_live();
-                    }
-                }
                 // The screen sample ages: take it again now and then, unless
-                // something full-screen is in front.
-                if self.config.desktop.sample_screen
-                    && !self.config.desktop.wallpaper
+                // something full-screen is in front (never active in `game-safe`
+                // since `samples_screen()` returns false).
+                if self.samples_screen()
                     && self.captured_at.elapsed() >= CAPTURE_REFRESH
                     && !full_screen_app()
                 {
@@ -9188,6 +9297,13 @@ impl App {
                 }
             }
             Event::Timer(TIMER_WAVE) => {
+                if matches!(self.island_timer, Some(IslandTimer::Hide(_))) {
+                    self.island_timer = None;
+                    // SAFETY: Stops one-shot hide timer so early coalescing re-arms cleanly.
+                    unsafe {
+                        let _ = KillTimer(Some(self.control), TIMER_WAVE);
+                    }
+                }
                 for screen in &mut self.screens {
                     screen.tick |= screen.lyrics.wanted;
                 }
@@ -9431,6 +9547,8 @@ impl App {
             }
             Event::Hotkey(_) => {}
             Event::Foreground => {
+                #[cfg(not(feature = "game-safe"))]
+                hotkeys::set_foreground_elevated(shell_launcher::foreground_is_elevated());
                 self.refresh_lock_keys();
                 if hotkeys::start_off() && self.start_replaced.is_none() && windows_panel_in_front()
                 {
@@ -9856,36 +9974,60 @@ impl App {
                 if message == WM_SYSTEM_OSD {
                     self.brightness_key = Some(Instant::now());
                     self.read_brightness();
-                    // Windows' desktop-name overlay can look like the volume
-                    // indicator. Brightness results invalidate their own panels.
-                    if before == self.state.volume {
-                        return;
-                    }
+                }
+                if before != self.state.volume {
+                    self.mark_screens_dirty();
                 }
             }
-            WM_NETWORK => self.state.network = Some(norbanner_shell::status::network()),
+            WM_NETWORK => {
+                let next = Some(norbanner_shell::status::network());
+                if next != self.state.network {
+                    self.state.network = next;
+                    self.mark_screens_dirty();
+                }
+            }
             WM_BLUETOOTH => {
-                self.state.bluetooth = self.bluetooth.as_ref().map(bluetooth::Monitor::is_on)
+                let next = self.bluetooth.as_ref().map(bluetooth::Monitor::is_on);
+                if next != self.state.bluetooth {
+                    self.state.bluetooth = next;
+                    self.mark_screens_dirty();
+                }
             }
             WM_MEDIA => {
                 self.state.media = self.media.as_ref().and_then(media::Watch::snapshot);
                 self.update_ambient();
                 self.sync_lyrics();
+                let show_on_screens = self.bar_music()
+                    || self.screens.iter().any(|s| {
+                        s.dashboard.wanted || s.lyrics.wanted || s.windows.wanted
+                    });
+                if show_on_screens {
+                    self.mark_screens_dirty();
+                }
+                if self.desk_shows_media() || self.music_wall() || self.lyrics_wanted() {
+                    self.mark_desks_dirty();
+                }
             }
             WM_LYRICS => {
                 if let Some(fetcher) = &mut self.lyrics {
                     fetcher.collect();
                 }
                 self.sync_lyrics();
+                if self.screens.iter().any(|s| {
+                    s.lyrics.wanted
+                        || (s.dashboard.wanted && s.dash_state.page.shows_media())
+                }) {
+                    self.mark_screens_dirty();
+                }
+                if self.lyrics_wanted() {
+                    self.mark_desks_dirty();
+                }
             }
             WM_DESKTOPS => {
                 if let Some(watch) = &mut self.desktops_watch {
                     watch.arm();
                 }
                 self.desktop_registry_changed();
-                // A confirmed change invalidates its own screens. A duplicate
-                // notification must not restart full-surface rendering.
-                return;
             }
             WM_NIGHT_LIGHT => {
                 if let Some(watch) = &mut self.night_light_watch {
@@ -9901,16 +10043,14 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
                 }
-                // The worker invalidates the surfaces when a new image arrives.
-                return;
             }
             WM_ENGINE_WALLPAPER => {
                 if let Some(watch) = &mut self.engine_watch {
                     watch.arm();
                 }
-                // Wallpaper Engine's file changed, not Windows' wallpaper:
-                // its stamp would drop the change, so force the re-read.
-                self.wallpaper_forced = true;
+                // Do NOT force `wallpaper_forced = true` here: Wallpaper Engine
+                // writes unrelated state files in its folder, and `engine_same`
+                // compares the actual active wallpaper entry before reloading.
                 // SAFETY: One-shot timer on our window, restarted by each change.
                 unsafe {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
@@ -9918,13 +10058,15 @@ impl App {
             }
             WM_LOCK_KEYS => {
                 self.refresh_lock_keys();
-                return;
             }
             WM_LANGUAGE => {
                 self.refresh_keyboard();
                 self.show_keyboard_languages(KEYBOARD_SHOWN);
             }
-            WM_STAR_PLAY => self.perform(Action::StarPlay),
+            WM_STAR_PLAY => {
+                self.perform(Action::StarPlay);
+                self.mark_screens_dirty();
+            }
             // An arrow on Star Play: the other answer.
             WM_STAR_TOGGLE => {
                 if let Some(overlay) = self.state.overlay
@@ -9942,16 +10084,18 @@ impl App {
                     self.read_brightness();
                 }
             }
-            WM_CONFIG => self.reload_config(),
+            WM_CONFIG => {
+                self.reload_config();
+                self.mark_all_dirty();
+            }
             crate::state::WM_ICONS => {
                 if self.state.icons.receive() {
                     self.mark_all_dirty();
                 }
             }
-            WM_WORKER => return self.receive_work(),
+            WM_WORKER => self.receive_work(),
             _ => {}
         }
-        self.mark_all_dirty();
     }
 
     /// Lets go of the wallpaper that was shown before the one there is now.
@@ -9964,17 +10108,10 @@ impl App {
 
     fn receive_work(&mut self) {
         let now = Instant::now();
-        let mut redraw_all = false;
+        // Each variant invalidates only the surfaces whose visible state
+        // actually changed, avoiding idle multi-monitor + desktop redraws on
+        // no-op 3s/6s background results (AntiCheat, Engine, Mixer, etc.).
         while let Ok(work) = self.work_rx.try_recv() {
-            // A switch can generate several corner and brightness results.
-            // These handlers already invalidate just the affected screens.
-            redraw_all |= !matches!(
-                work,
-                Work::Corners(_)
-                    | Work::Brightness(..)
-                    | Work::DesktopSwitch(..)
-                    | Work::Previews(_)
-            );
             match work {
                 Work::DesktopSwitch(started, result) => self.switch_returned(started, result),
                 Work::NotificationFallback(click, id) => {
@@ -9988,18 +10125,24 @@ impl App {
                     }
                     self.wallpaper_source = Some(source);
                     self.recompute_theme();
+                    self.mark_all_dirty();
                 }
                 Work::Apps(apps, pins, used) => {
                     self.state.apps = Arc::new(apps);
                     self.launcher.windows_usage = used;
                     self.set_pins(pins);
                     self.keep_shortcuts();
+                    self.mark_all_dirty();
                 }
                 Work::Pins(pins) => {
                     self.set_pins(pins);
                     self.keep_shortcuts();
+                    self.mark_screens_dirty();
                 }
-                Work::Kept(kept) => self.use_kept(&kept),
+                Work::Kept(kept) => {
+                    self.use_kept(&kept);
+                    self.mark_all_dirty();
+                }
                 Work::Wallpaper(generation, image) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -10023,20 +10166,29 @@ impl App {
                         self.mark_all_dirty();
                     }
                 }
-                Work::Subject(found) => self.subject_found(*found),
+                Work::Subject(found) => {
+                    self.subject_found(*found);
+                    self.mark_desks_dirty();
+                }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::Notifications(generation, history) => {
                     self.notifications_arrived(generation, history)
                 }
-                Work::ShelfKept(files) => self.keep_on_shelf(crate::draft::Taken {
-                    files,
-                    picture: None,
-                }),
-                Work::MascotLeft => self.tell(
-                    crate::modules::notice::Kind::Info,
-                    strings::word("mascot_left"),
-                    strings::word("mascot_left_body"),
-                ),
+                Work::ShelfKept(files) => {
+                    self.keep_on_shelf(crate::draft::Taken {
+                        files,
+                        picture: None,
+                    });
+                    self.mark_all_dirty();
+                }
+                Work::MascotLeft => {
+                    self.tell(
+                        crate::modules::notice::Kind::Info,
+                        strings::word("mascot_left"),
+                        strings::word("mascot_left_body"),
+                    );
+                    self.mark_screens_dirty();
+                }
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
                         && self.state.shelf.items.contains(&path)
@@ -10053,7 +10205,10 @@ impl App {
                         screen.dirty |= screen.launcher.wanted;
                     }
                 }
-                Work::WallpaperSet(path, ok) => self.wallpaper_set(&path, ok),
+                Work::WallpaperSet(path, ok) => {
+                    self.wallpaper_set(&path, ok);
+                    self.mark_all_dirty();
+                }
                 Work::Claude(usage, quota) => {
                     let quota = match quota {
                         Ok(quota) => {
@@ -10091,9 +10246,13 @@ impl App {
                         self.store_pins(&pins);
                         self.set_pins(pins);
                         self.keep_shortcuts();
+                        self.mark_screens_dirty();
                     }
                 }
-                Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
+                Work::Avatar(image) => {
+                    self.state.avatar = Some(Arc::new(image));
+                    self.mark_screens_dirty();
+                }
                 Work::Logo(generation, logo) => {
                     if !wallpaper_result_is_current(self.logo_generation, generation) {
                         continue;
@@ -10107,8 +10266,11 @@ impl App {
                         }
                     }
                     self.state.logo = Some((next, Arc::new(logo)));
+                    self.mark_screens_dirty();
                 }
+                #[cfg(not(feature = "game-safe"))]
                 Work::Corners(read) => {
+                    self.corners_pending = false;
                     for (monitor, colours) in read {
                         for screen in &mut self.screens {
                             let far = screen
@@ -10137,6 +10299,7 @@ impl App {
                 }
                 Work::ScreenWall(number, path, sharp, glass) => {
                     self.screen_wall_read(number, &path, sharp, glass);
+                    self.mark_desks_dirty();
                 }
                 Work::Previews(pictures) => {
                     for (hwnd, picture) in pictures {
@@ -10164,6 +10327,7 @@ impl App {
                     }
                 }
                 Work::Projection(report, done) => {
+                    self.projection_pending = false;
                     if self.state.projection != report {
                         self.state.projection = report;
                         self.mark_all_dirty();
@@ -10261,6 +10425,9 @@ impl App {
                 }
                 Work::Mixer(apps) => {
                     self.mixer_pending = false;
+                    if self.window_icon_tried.len() > 256 {
+                        self.window_icon_tried.clear();
+                    }
                     let entries: Vec<crate::state::MixerEntry> = apps
                         .into_iter()
                         .map(|app| {
@@ -10270,9 +10437,9 @@ impl App {
                                 let resolved = self.resolve_safe_app_id(app.path.clone());
                                 if let Some(cached) = self.state.icons.get(&resolved) {
                                     icon = Some(cached);
-                                } else if app.pid != 0 {
-                                    // Zero-OpenProcess fallback: borrow icon from the
-                                    // app's own open window (`WM_GETICON` / `GCLP_HICON`).
+                                } else if app.pid != 0 && self.window_icon_tried.insert(resolved.clone()) {
+                                    // Try non-blocking class-icon lookup at most once per app_id
+                                    // and cache it in `state.icons` so subsequent polls cost zero.
                                     let win_icon = self
                                         .state
                                         .desktop_apps
@@ -10282,7 +10449,9 @@ impl App {
                                         .find(|&hwnd| tracker::window_pid(hwnd) == app.pid)
                                         .and_then(norbanner_shell::icons::window_icon);
                                     if let Some(img) = win_icon {
-                                        icon = Some(Arc::new(img));
+                                        let arc = Arc::new(img);
+                                        self.state.icons.insert_icon(&resolved, arc.clone());
+                                        icon = Some(arc);
                                     }
                                 }
                                 if !app.path.contains('\\')
@@ -10334,7 +10503,10 @@ impl App {
                 }
                 Work::Tray(rev, apps) => {
                     self.tray_pending = false;
-                    self.tray_revision = self.tray_revision.max(rev);
+                    if rev < self.tray_revision {
+                        continue;
+                    }
+                    self.tray_revision = rev;
                     self.state.tray = apps
                         .into_iter()
                         .map(|app| crate::state::TrayEntry {
@@ -10368,9 +10540,28 @@ impl App {
                         self.show_osd_on(i);
                     }
                 }
+                Work::Engine(folder) => {
+                    if folder.is_some() != self.state.engine {
+                        // Nothing is played over it: the user is told.
+                        if folder.is_some() && self.state.live {
+                            self.tell(
+                                crate::modules::notice::Kind::Info,
+                                strings::word("wall_engine_took_over"),
+                                strings::word("wall_engine_took_over_body"),
+                            );
+                        } else if folder.is_some() && self.music_wall() {
+                            self.tell(
+                                crate::modules::notice::Kind::Info,
+                                strings::word("wall_engine_took_over"),
+                                strings::word("music_wall_waits_body"),
+                            );
+                        }
+                        self.engine_changed(folder);
+                        self.sync_live();
+                    }
+                }
                 #[cfg(feature = "game-safe")]
                 Work::AntiCheat(active) => {
-                    self.anti_cheat_pending = false;
                     if active != tracker::is_anti_cheat_active() {
                         tracker::set_anti_cheat_active(active);
                         norbanner_shell::log::line(if active {
@@ -10409,9 +10600,6 @@ impl App {
                     self.mark_all_dirty();
                 }
             }
-        }
-        if redraw_all {
-            self.mark_all_dirty();
         }
     }
 
@@ -10557,7 +10745,8 @@ impl App {
         }
         let clock = Clock::now();
         // Some changes (a slideshow, Spotlight) may not announce themselves.
-        if clock.second.is_multiple_of(10) {
+        // Skip when Wallpaper Engine's folder watch is already active.
+        if clock.second.is_multiple_of(10) && (!self.state.engine || self.engine_watch.is_none()) {
             self.wallpaper_changed(false);
         }
         if self.bar_shows_claude()
@@ -10571,9 +10760,7 @@ impl App {
         if minute_changed {
             self.mark_all_dirty();
         } else if show_seconds {
-            for screen in &mut self.screens {
-                screen.dirty = true;
-            }
+            self.request_bar_frame();
         }
         self.state.clock = clock;
         self.desk_second(minute_changed);
@@ -10610,10 +10797,30 @@ impl App {
                     crate::modules::dashboard::Page::Dashboard
                 )
         });
-        if resources_visible {
+        if resources_visible
+            && (!self.state.usage.cpu_available || clock.second.is_multiple_of(2))
+        {
+            let prev = self.state.usage;
             let usage = self.sampler.sample();
-            if usage != self.state.usage {
-                self.state.usage = usage;
+            let pct = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() as u32;
+            let gb_bucket = |bytes: u64| {
+                let gb = bytes as f64 / 1_073_741_824.0;
+                if gb >= 100.0 {
+                    (gb.round() as u64) * 10
+                } else {
+                    (gb * 10.0).round() as u64
+                }
+            };
+            let display_changed = prev.cpu_available != usage.cpu_available
+                || (usage.cpu_available && pct(prev.cpu) != pct(usage.cpu))
+                || (prev.memory_total > 0) != (usage.memory_total > 0)
+                || pct(prev.memory()) != pct(usage.memory())
+                || gb_bucket(prev.memory_used) != gb_bucket(usage.memory_used)
+                || (prev.disk_total > 0) != (usage.disk_total > 0)
+                || pct(prev.disk()) != pct(usage.disk())
+                || gb_bucket(prev.disk_used) != gb_bucket(usage.disk_used);
+            self.state.usage = usage;
+            if display_changed {
                 for screen in &mut self.screens {
                     if screen.dashboard.wanted
                         && matches!(
@@ -10634,23 +10841,30 @@ impl App {
             self.refresh_desktop_apps();
         }
         // A release of the Windows key the hook missed (the lock screen).
-        if self.state.app_numbers && !hotkeys::win_held() {
+        // Preserve numbers while custom Super hold or leader window is active.
+        #[cfg(feature = "game-safe")]
+        let custom_super_active = self.super_holding || self.super_leader_until.is_some();
+        #[cfg(not(feature = "game-safe"))]
+        let custom_super_active = hotkeys::custom_super_held() || self.super_leader_until.is_some();
+        if self.state.app_numbers && !hotkeys::win_held() && !custom_super_active {
             self.show_app_numbers(false);
         }
         self.refresh_keyboard();
-        // Hand edits to shell.json apply live.
-        let stamp = std::fs::metadata(&self.config_path)
-            .and_then(|m| m.modified())
-            .ok();
-        if stamp != self.config_stamp {
-            self.config_stamp = stamp;
-            self.reload_config();
+        // Hand edits to shell.json apply live (Settings notifies via WM_CONFIG).
+        if clock.second.is_multiple_of(5) {
+            let stamp = std::fs::metadata(&self.config_path)
+                .and_then(|m| m.modified())
+                .ok();
+            if stamp != self.config_stamp {
+                self.config_stamp = stamp;
+                self.reload_config();
+            }
         }
-        if self.config.general.replace_taskbar {
+        if clock.second.is_multiple_of(10) && self.config.general.replace_taskbar {
             taskbar::request_repair();
         }
         // Windows restarted Start, or had not made it yet.
-        if hotkeys::start_off() && start_menu::needs_hiding() {
+        if clock.second.is_multiple_of(5) && hotkeys::start_off() && start_menu::needs_hiding() {
             start_menu::hide();
         }
         if let Some(host) = &self.tray_host {
@@ -10667,18 +10881,26 @@ impl App {
         {
             self.perform(Action::DismissUpdate);
         }
-        self.repair_screens();
-        // In case Windows changed their order without a word.
-        self.keep_desks_low();
+        if clock.second.is_multiple_of(10) {
+            self.repair_screens();
+            // In case Windows changed their order without a word.
+            self.keep_desks_low();
+        }
         // Cheap (one monitor query each): a dropped reservation is put
-        // back within a second, before maximized windows stay under the bar.
-        self.repair_reservation();
+        // back promptly, before maximized windows stay under the bar.
+        if clock.second.is_multiple_of(5) {
+            self.repair_reservation();
+        }
         // Full-screen state also changes without a foreground change
-        // (a video going full screen).
-        let now = Instant::now();
-        let foreground = tracker::foreground_window();
-        if self.desktop_switch.is_none() && !self.state.transient_foreground(foreground, now) {
-            self.refresh_fullscreen(foreground, now);
+        // (a video going full screen). Poll every 1 s while fullscreen is
+        // active and every 2 s as an idle safety net.
+        let any_fullscreen = self.screens.iter().any(|s| s.is_fullscreen);
+        if any_fullscreen || clock.second.is_multiple_of(2) {
+            let now = Instant::now();
+            let foreground = tracker::foreground_window();
+            if self.desktop_switch.is_none() && !self.state.transient_foreground(foreground, now) {
+                self.refresh_fullscreen(foreground, now);
+            }
         }
     }
 
@@ -10688,6 +10910,24 @@ impl App {
         if unsafe { GetCursorPos(&mut point) }.is_err() {
             return;
         }
+        let mut drag_released = false;
+        for screen in &mut self.screens {
+            // A slider let go where its release never reached us (the
+            // capture taken by another window) is not held any more: it
+            // would keep the control centre open.
+            if screen.drag.is_some() && !mouse_button_held() {
+                screen.drag = None;
+                drag_released = true;
+            }
+        }
+        let moved = self.last_poll_point != Some((point.x, point.y));
+        if !moved && !drag_released {
+            if self.screens.iter().any(Screen::has_pending_hover) {
+                self.hover(Instant::now());
+            }
+            return;
+        }
+        self.last_poll_point = Some((point.x, point.y));
         for i in 0..self.screens.len() {
             let s = &self.screens[i];
             let inside = point.x >= s.rect.left
@@ -10695,17 +10935,12 @@ impl App {
                 && point.y >= s.rect.top
                 && point.y < s.rect.bottom;
             let logical = inside.then(|| s.to_logical(point.x - s.rect.left, point.y - s.rect.top));
-            // A slider let go where its release never reached us (the
-            // capture taken by another window) is not held any more: it
-            // would keep the control centre open.
-            if self.screens[i].drag.is_some() && !mouse_button_held() {
-                self.screens[i].drag = None;
-            }
-            self.pointer_moved(i, logical);
+            self.update_screen_pointer(i, logical);
         }
+        self.hover(Instant::now());
     }
 
-    fn pointer_moved(&mut self, index: usize, pointer: Option<(f32, f32)>) {
+    fn update_screen_pointer(&mut self, index: usize, pointer: Option<(f32, f32)>) {
         let screen = &mut self.screens[index];
         if let Some(drag) = &mut screen.dash_state.workspace_drag
             && pointer != screen.pointer
@@ -10727,6 +10962,10 @@ impl App {
         }
         screen.pointer = pointer;
         screen.update_transparency(pointer);
+    }
+
+    fn pointer_moved(&mut self, index: usize, pointer: Option<(f32, f32)>) {
+        self.update_screen_pointer(index, pointer);
         self.hover(Instant::now());
     }
 
@@ -10794,7 +11033,11 @@ impl App {
             // Dashboard: the edge it opens from, the hover notch, and the drawer itself.
             if config.dashboard.enabled && config.dashboard.show_on_hover {
                 let (w, h) = p.size;
-                let edge = Edge::from(config.dashboard.side);
+                let edge = if config.bar.gnome() {
+                    Edge::Top
+                } else {
+                    Edge::from(config.dashboard.side)
+                };
                 let open = p.dashboard_open;
                 let open_len = match edge {
                     Edge::Top | Edge::Bottom => open.h,
@@ -11540,10 +11783,9 @@ impl App {
             return;
         }
         norbanner_shell::log::line("the graphics card was lost; starting again");
-        match crate::guard::request_restart(std::process::id()) {
-            Ok(()) => self.gpu_lost = true,
-            Err(error) => norbanner_shell::log::line(&format!("no restart: {error:#}")),
-        }
+        // Signal restart non-blockingly via `guard.signal_restart()` in main.rs
+        // right as the loop exits (avoids blocking the UI thread for 2 s).
+        self.gpu_lost = true;
         self.quit = true;
     }
 
@@ -11641,6 +11883,7 @@ impl App {
                 &self.session,
                 now,
             );
+            crate::pace::note_frame();
             screen_walls::take_off(&mut self.state, &mut self.screen_walls);
             if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw: {error:#}"));
@@ -11653,7 +11896,11 @@ impl App {
         }
         self.desktop_frame_drawn(now);
         #[cfg(feature = "game-safe")]
-        self.sync_dwm_previews(now);
+        {
+            self.bounded_osd
+                .flush(&self.gpu, &self.config, &self.theme.palette, &self.state, now);
+            self.sync_dwm_previews(now);
+        }
         if self.focus_pending && !self.screens.iter().any(|s| s.switching_windows(now)) {
             self.focus_pending = false;
             if !self.defer_window_scan() {
@@ -11742,10 +11989,16 @@ impl App {
                 screen.covered = false;
             }
         }
-        // The window panel's player: its bars move with the song.
-        if self.state.media.as_ref().is_some_and(|t| t.playing) {
+        // The window panel's player: its bars move with the song (only when
+        // hovering the actual playing media app, not unrelated app tiles).
+        if let Some(track) = self.state.media.as_ref().filter(|t| t.playing) {
             for screen in &mut self.screens {
-                if screen.windows.wanted {
+                if screen.windows.wanted
+                    && screen
+                        .window_app
+                        .as_ref()
+                        .is_some_and(|(_, app)| track.belongs_to(&app.app_id))
+                {
                     screen.dirty = true;
                     animating = true;
                 }
@@ -11814,11 +12067,13 @@ impl App {
             || self.state.notifications.has_banners()
             || self.state.workspace_notice.is_some()
             || self.spectrum.is_some()
-            || self.screens.iter().any(|screen| {
-                screen.dashboard.wanted
-                    && !screen.is_fullscreen
-                    && screen.dash_state.page.shows_media()
-            })
+            || (self.state.media.as_ref().is_some_and(|t| t.playing)
+                && self.state.lyrics.is_some()
+                && self.screens.iter().any(|screen| {
+                    screen.dashboard.wanted
+                        && !screen.is_fullscreen
+                        && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                }))
             || self.state.plug.is_some_and(|(_, at)| {
                 at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
             })
@@ -11846,7 +12101,7 @@ impl App {
                 .iter()
                 .all(|s| s.is_fullscreen && !s.has_overlay_panel());
         #[cfg(feature = "game-safe")]
-        let poll_interval = if !self.raw_mouse_active && !all_hidden {
+        let poll_interval = if !poll && !self.raw_mouse_active && !all_hidden {
             poll = true;
             100
         } else {
@@ -11893,17 +12148,29 @@ impl App {
             return false;
         }
         let now = Instant::now();
-        self.screens.iter().any(|s| {
-            s.dirty
-                || s.tick
-                || s.animating(now)
-                || crate::notifications::banners::stack_animating(
-                    &self.state,
-                    s,
-                    now,
-                    self.config.appearance.anim(),
-                )
-        }) || self.desk_wants_frame()
+        let bounded_osd_dirty = {
+            #[cfg(feature = "game-safe")]
+            {
+                self.bounded_osd.is_dirty()
+            }
+            #[cfg(not(feature = "game-safe"))]
+            {
+                false
+            }
+        };
+        bounded_osd_dirty
+            || self.screens.iter().any(|s| {
+                s.dirty
+                    || s.tick
+                    || s.animating(now)
+                    || crate::notifications::banners::stack_animating(
+                        &self.state,
+                        s,
+                        now,
+                        self.config.appearance.anim(),
+                    )
+            })
+            || self.desk_wants_frame()
     }
 }
 

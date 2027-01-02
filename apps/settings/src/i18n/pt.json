@@ -750,7 +750,7 @@
   "shortcutSuperHint": "Usar sua tecla Super personalizada como prefixo deste atalho",
   "gameSafeBadge": "Game-Safe",
   "gameSafeBannerTitle": "Compilação Game-Safe ativa",
-  "gameSafeBannerBody": "Hooks de teclado, injeção de entrada, captura de tela, TrayHost e sobreposições em tela cheia estão removidos.",
+  "gameSafeBannerBody": "Hooks de teclado, injeção de entrada, captura de tela e TrayHost estão removidos.",
   "gameSafePauseButton": "Pausar sobreposições",
   "gameSafeResumeButton": "Retomar sobreposições"
 }

@@ -44,22 +44,28 @@ fn is_game_safe() -> bool {
 }
 
 #[tauri::command]
-fn get_game_pause() -> bool {
-    shell_link::send("game-pause status") == Some(2)
+async fn get_game_pause() -> bool {
+    tauri::async_runtime::spawn_blocking(|| shell_link::send("game-pause status") == Some(2))
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-fn set_game_pause(paused: bool) -> bool {
-    let cmd = if paused {
-        "game-pause on"
-    } else {
-        "game-pause off"
-    };
-    if shell_link::send(cmd).is_some() {
-        paused
-    } else {
-        shell_link::send("game-pause status") == Some(2)
-    }
+async fn set_game_pause(paused: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cmd = if paused {
+            "game-pause on"
+        } else {
+            "game-pause off"
+        };
+        if shell_link::send(cmd).is_some() {
+            paused
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Builds the updater, switching `game-safe` builds onto their isolated
@@ -128,28 +134,81 @@ struct PinDesktop {
 
 /// Check for edits without resolving shortcuts or scanning installed apps.
 #[tauri::command]
-fn pin_status() -> PinStatus {
-    let stamp = std::fs::metadata(norbanner_config::default_path())
-        .and_then(|file| file.modified())
-        .ok();
-    let desktops = norbanner_shell::desktops::read()
-        .list
-        .into_iter()
-        .map(|desktop| PinDesktop {
-            id: format!("{:?}", desktop.id),
-            name: desktop.name,
-        })
-        .collect();
-    PinStatus { stamp, desktops }
+async fn pin_status() -> PinStatus {
+    tauri::async_runtime::spawn_blocking(|| {
+        let stamp = std::fs::metadata(norbanner_config::default_path())
+            .and_then(|file| file.modified())
+            .ok();
+        let desktops = norbanner_shell::desktops::read()
+            .list
+            .into_iter()
+            .map(|desktop| PinDesktop {
+                id: format!("{:?}", desktop.id),
+                name: desktop.name,
+            })
+            .collect();
+        PinStatus { stamp, desktops }
+    })
+    .await
+    .unwrap_or(PinStatus {
+        stamp: None,
+        desktops: Vec::new(),
+    })
 }
 
-struct ComApartment;
+struct ComApartment {
+    uninitialize: bool,
+}
+
+impl ComApartment {
+    fn mta() -> Self {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: Balanced with `CoUninitialize` in `Drop` when initialization succeeds.
+        let uninitialize = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        Self { uninitialize }
+    }
+
+    fn sta() -> Result<Self, String> {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+        };
+        // SAFETY: Balanced with `CoUninitialize` in `Drop` on this dedicated STA thread.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+            .ok()
+            .map_err(|error| error.to_string())?;
+        Ok(Self { uninitialize: true })
+    }
+}
 
 impl Drop for ComApartment {
     fn drop(&mut self) {
-        // SAFETY: Balanced with successful COM initialization in a pin command.
-        unsafe { windows::Win32::System::Com::CoUninitialize() };
+        if self.uninitialize {
+            // SAFETY: Balanced with successful COM initialization above.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
     }
+}
+
+/// Runs STA COM work on a dedicated short-lived OS thread so Tokio's shared
+/// `spawn_blocking` pool (whose threads may be MTA) never sees `RPC_E_CHANGED_MODE`.
+async fn run_sta<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::Builder::new()
+            .name("settings-sta".into())
+            .spawn(move || {
+                let _apartment = ComApartment::sta()?;
+                work()
+            })
+            .map_err(|error| error.to_string())?
+            .join()
+            .map_err(|_| "STA worker panicked".to_string())?
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn pin_name(id: &str, apps: &[norbanner_shell::apps::App]) -> String {
@@ -169,13 +228,7 @@ fn pin_name(id: &str, apps: &[norbanner_shell::apps::App]) -> String {
 /// before the user has customized Norbanner's own list.
 #[tauri::command]
 async fn get_bar_pins() -> Result<Vec<BarPin>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM is initialized on this blocking worker for shell APIs.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-            .ok()
-            .map_err(|error| error.to_string())?;
-        let _apartment = ComApartment;
+    run_sta(|| {
         let config = read_config(&norbanner_config::default_path())?;
         let apps = norbanner_shell::apps::list();
         let resolved = match config.bar.pins {
@@ -191,19 +244,12 @@ async fn get_bar_pins() -> Result<Vec<BarPin>, String> {
             .collect())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Resolves the user's explicit launcher pins in their configured order.
 #[tauri::command]
 async fn get_launcher_pins() -> Result<Vec<BarPin>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM is initialized on this blocking worker for shell APIs.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-            .ok()
-            .map_err(|error| error.to_string())?;
-        let _apartment = ComApartment;
+    run_sta(|| {
         let config = read_config(&norbanner_config::default_path())?;
         let apps = norbanner_shell::apps::list();
         Ok(config
@@ -217,7 +263,6 @@ async fn get_launcher_pins() -> Result<Vec<BarPin>, String> {
             .collect())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 fn read_config(path: &Path) -> Result<Config, String> {
@@ -273,13 +318,17 @@ fn windows_preferences() -> WindowsPreferences {
 /// The page of Windows Settings with that switch: "Animation effects" on
 /// Windows 11, "Show animations in Windows" on Windows 10.
 #[tauri::command]
-fn open_animation_settings() -> Result<(), String> {
-    let page = if norbanner_shell::system::is_windows_11() {
-        "ms-settings:easeofaccess-visualeffects"
-    } else {
-        "ms-settings:easeofaccess-display"
-    };
-    launcher::open(page).map_err(|error| error.to_string())
+async fn open_animation_settings() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let page = if norbanner_shell::system::is_windows_11() {
+            "ms-settings:easeofaccess-visualeffects"
+        } else {
+            "ms-settings:easeofaccess-display"
+        };
+        launcher::open(page).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// The Material You colours the shell would use with `theme`, as
@@ -291,9 +340,7 @@ async fn scheme_preview(
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use norbanner_config::{Mode, SchemeSource};
-        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        // SAFETY: COM for this blocking worker thread only.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _apartment = ComApartment::mta();
         let source = match theme.source {
             SchemeSource::Wallpaper => norbanner_shell::wallpaper::visible(&live)
                 .iter()
@@ -427,29 +474,38 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://github.com/NobodyNot543/Norbanner/releases/";
+const RELEASES: [&str; 2] = [
+    "https://github.com/Floggiee/Norbanner/releases/",
+    "https://github.com/NobodyNot543/Norbanner/releases/",
+];
 
 /// The update manifest is not signed (only the installer is), so the only
 /// link it may open is a release page of this repository.
 fn is_release_page(url: &str) -> bool {
-    url.starts_with(RELEASES) && !url.contains(char::is_whitespace)
+    RELEASES.iter().any(|prefix| url.starts_with(prefix)) && !url.contains(char::is_whitespace)
 }
 
 #[tauri::command]
-fn open_release_notes(url: String) -> Result<(), String> {
+async fn open_release_notes(url: String) -> Result<(), String> {
     if !is_release_page(&url) {
         return Err("enlace no permitido".into());
     }
-    launcher::open(&url).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        launcher::open(&url).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Puts the desktop in edit mode, where widgets are added and arranged.
 #[tauri::command]
-fn edit_desktop() -> Result<(), String> {
-    match shell_link::send("desktop edit on") {
+async fn edit_desktop() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| match shell_link::send("desktop edit on") {
         Some(1) => Ok(()),
         _ => Err("Norbanner is not running".into()),
-    }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -513,9 +569,7 @@ async fn search_places(
 #[tauri::command]
 async fn wallpaper_preview() -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        // SAFETY: COM for this blocking worker thread only.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _apartment = ComApartment::mta();
         let live = get_config().unwrap_or_default().desktop.live_wallpaper;
         let image = norbanner_shell::wallpaper::visible(&live)
             .iter()
@@ -531,9 +585,7 @@ async fn wallpaper_preview() -> Option<String> {
 #[tauri::command]
 async fn media_preview(path: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        // SAFETY: COM for this blocking worker thread only.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _apartment = ComApartment::mta();
         png_uri(norbanner_shell::wallpaper::preview(Path::new(&path), 384)?)
     })
     .await
@@ -546,7 +598,7 @@ async fn media_preview(path: String) -> Option<String> {
 #[tauri::command]
 async fn pick_logo(window: tauri::WebviewWindow, filter: String) -> Option<String> {
     let owner = window.hwnd().ok()?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || pick_image(owner, &filter))
+    run_sta(move || Ok(pick_image(owner, &filter)))
         .await
         .ok()
         .flatten()
@@ -587,13 +639,13 @@ async fn pick_folder(window: tauri::WebviewWindow) -> Option<String> {
 /// patterns), or for a folder without one.
 async fn pick(window: tauri::WebviewWindow, filter: Option<(String, String)>) -> Option<String> {
     let owner = window.hwnd().ok()?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || {
-        pick_path(
+    run_sta(move || {
+        Ok(pick_path(
             owner,
             filter
                 .as_ref()
                 .map(|(name, patterns)| (name.as_str(), patterns.as_str())),
-        )
+        ))
     })
     .await
     .ok()
@@ -608,7 +660,7 @@ async fn pick_new(
     name: String,
 ) -> Option<String> {
     let owner = window.hwnd().ok()?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || ask_new(owner, &filter, extension, &name))
+    run_sta(move || Ok(ask_new(owner, &filter, extension, &name)))
         .await
         .ok()
         .flatten()
@@ -654,15 +706,12 @@ fn pick_file(owner: isize, filter: &str, patterns: &str) -> Option<String> {
     pick_path(owner, Some((filter, patterns)))
 }
 
-/// See [`pick`].
+/// See [`pick`]. Caller must run on a dedicated STA thread (see [`run_sta`]).
 fn pick_path(owner: isize, filter: Option<(&str, &str)>) -> Option<String> {
     use windows::{
         Win32::{
             Foundation::HWND,
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-            },
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
             UI::Shell::{
                 Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
                 IFileOpenDialog, SIGDN_FILESYSPATH,
@@ -671,52 +720,41 @@ fn pick_path(owner: isize, filter: Option<(&str, &str)>) -> Option<String> {
         core::{HSTRING, PCWSTR},
     };
     let filter = filter.map(|(name, patterns)| (HSTRING::from(name), HSTRING::from(patterns)));
-    // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
+    // SAFETY: Running on a dedicated STA thread initialized by `run_sta`; the
     // strings outlive the dialog, and the returned path is freed once read.
     unsafe {
-        let initialized =
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
-        let picked = (|| {
-            let dialog: IFileOpenDialog =
-                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            if let Some((name, patterns)) = &filter {
-                let types = [COMDLG_FILTERSPEC {
-                    pszName: PCWSTR(name.as_ptr()),
-                    pszSpec: PCWSTR(patterns.as_ptr()),
-                }];
-                dialog.SetFileTypes(&types).ok()?;
-            } else {
-                let options = dialog.GetOptions().ok()?;
-                dialog
-                    .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
-                    .ok()?;
-            }
-            dialog.Show(Some(HWND(owner as *mut _))).ok()?;
-            let path = dialog
-                .GetResult()
-                .ok()?
-                .GetDisplayName(SIGDN_FILESYSPATH)
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Some((name, patterns)) = &filter {
+            let types = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(name.as_ptr()),
+                pszSpec: PCWSTR(patterns.as_ptr()),
+            }];
+            dialog.SetFileTypes(&types).ok()?;
+        } else {
+            let options = dialog.GetOptions().ok()?;
+            dialog
+                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
                 .ok()?;
-            let text = path.to_string().ok();
-            CoTaskMemFree(Some(path.0 as *const _));
-            text
-        })();
-        if initialized {
-            CoUninitialize();
         }
-        picked
+        dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text
     }
 }
 
-/// See [`pick_new`].
+/// See [`pick_new`]. Caller must run on a dedicated STA thread (see [`run_sta`]).
 fn ask_new(owner: isize, filter: &str, extension: &str, name: &str) -> Option<String> {
     use windows::{
         Win32::{
             Foundation::HWND,
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-            },
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
             UI::Shell::{
                 Common::COMDLG_FILTERSPEC, FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
             },
@@ -725,35 +763,27 @@ fn ask_new(owner: isize, filter: &str, extension: &str, name: &str) -> Option<St
     };
     let filter = HSTRING::from(filter);
     let pattern = HSTRING::from(format!("*.{extension}"));
-    // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
+    // SAFETY: Running on a dedicated STA thread initialized by `run_sta`; the
     // strings outlive the dialog, and the returned path is freed once read.
     unsafe {
-        let initialized =
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
-        let picked = (|| {
-            let dialog: IFileSaveDialog =
-                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            let types = [COMDLG_FILTERSPEC {
-                pszName: PCWSTR(filter.as_ptr()),
-                pszSpec: PCWSTR(pattern.as_ptr()),
-            }];
-            dialog.SetFileTypes(&types).ok()?;
-            dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
-            dialog.SetFileName(&HSTRING::from(name)).ok()?;
-            dialog.Show(Some(HWND(owner as *mut _))).ok()?;
-            let path = dialog
-                .GetResult()
-                .ok()?
-                .GetDisplayName(SIGDN_FILESYSPATH)
-                .ok()?;
-            let text = path.to_string().ok();
-            CoTaskMemFree(Some(path.0 as *const _));
-            text
-        })();
-        if initialized {
-            CoUninitialize();
-        }
-        picked
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let types = [COMDLG_FILTERSPEC {
+            pszName: PCWSTR(filter.as_ptr()),
+            pszSpec: PCWSTR(pattern.as_ptr()),
+        }];
+        dialog.SetFileTypes(&types).ok()?;
+        dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
+        dialog.SetFileName(&HSTRING::from(name)).ok()?;
+        dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text
     }
 }
 
@@ -763,9 +793,7 @@ fn ask_new(owner: isize, filter: &str, extension: &str, name: &str) -> Option<St
 #[tauri::command]
 async fn logo_preview(path: String, cover: bool) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        // SAFETY: COM for this blocking worker thread only.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _apartment = ComApartment::mta();
         let path = Path::new(path.trim());
         let gif = path
             .extension()
@@ -818,8 +846,16 @@ const INSTALL_ARG: &str = "--install-update";
 /// version at once, telling the bubble how far it got. The installer stops
 /// and restarts the shell, whose bubble then says it was updated.
 async fn install_now(app: AppHandle) {
-    let tell = |what: &str| {
-        let _ = shell_link::send(&format!("update {what}"));
+    let tell_bg = |what: String| {
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = shell_link::send(&format!("update {what}"));
+        });
+    };
+    let tell_wait = |what: String| async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = shell_link::send(&format!("update {what}"));
+        })
+        .await;
     };
     let found = match build_updater(&app, Some(Duration::from_secs(60)), Some(false)) {
         Ok(updater) => updater.check().await.ok().flatten(),
@@ -837,19 +873,19 @@ async fn install_now(app: AppHandle) {
                             let percent = (got * 100 / total) as i64;
                             if percent != shown {
                                 shown = percent;
-                                tell(&format!("progress {:.2}", got as f64 / total as f64));
+                                tell_bg(format!("progress {:.2}", got as f64 / total as f64));
                             }
                         }
                     },
-                    || tell("installing"),
+                    || tell_bg("installing".into()),
                 )
                 .await;
             if let Err(error) = result {
                 eprintln!("norbanner-settings: actualización: {error}");
-                tell("failed");
+                tell_wait("failed".into()).await;
             }
         }
-        None => tell("failed"),
+        None => tell_wait("failed".into()).await,
     }
     app.exit(0);
 }
@@ -859,8 +895,13 @@ async fn install_now(app: AppHandle) {
 /// tells the shell, whose bubble offers to install it here. Exits when
 /// there is nothing to do or anything fails: the next try is tomorrow.
 async fn update_in_background(app: AppHandle) {
-    let config = match get_config() {
-        Ok(config) => config,
+    let config = match tauri::async_runtime::spawn_blocking(get_config).await {
+        Ok(Ok(config)) => config,
+        Ok(Err(error)) => {
+            eprintln!("norbanner-settings: could not read the configuration: {error}");
+            app.exit(0);
+            return;
+        }
         Err(error) => {
             eprintln!("norbanner-settings: could not read the configuration: {error}");
             app.exit(0);
@@ -886,7 +927,11 @@ async fn update_in_background(app: AppHandle) {
             }
         }
         Some(update) => {
-            let _ = shell_link::send(&format!("update available {}", update.version));
+            let version = update.version;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = shell_link::send(&format!("update available {version}"));
+            })
+            .await;
         }
         None => {}
     }

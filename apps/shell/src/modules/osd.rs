@@ -186,8 +186,11 @@ pub struct BoundedOsd {
     surface: Option<crate::render::Surface>,
     size_px: (u32, u32),
     visible: bool,
+    dirty: bool,
     until: Option<Instant>,
     monitor: Option<isize>,
+    screen_rect: Option<windows::Win32::Foundation::RECT>,
+    scale: f32,
 }
 
 #[cfg(feature = "game-safe")]
@@ -264,32 +267,66 @@ impl BoundedOsd {
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
                 hwnd
             };
-            let surface = gpu.surface(hwnd, w, h).ok()?;
+            let surface = match gpu.surface(hwnd, w, h) {
+                Ok(surface) => surface,
+                Err(_) => {
+                    // SAFETY: Clean up the newly created popup if surface init fails.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+                    }
+                    return None;
+                }
+            };
             self.hwnd = Some(hwnd);
             self.surface = Some(surface);
             self.size_px = (w, h);
         } else if self.size_px != (w, h)
             && let Some(surface) = self.surface.as_mut()
         {
-            if surface.resize(gpu, w, h).is_ok() {
-                self.size_px = (w, h);
-            }
+            surface.resize(gpu, w, h).ok()?;
+            self.size_px = (w, h);
         }
         Some((self.hwnd?, self.surface.as_mut()?))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "renders the exact OSD card state")]
-    pub fn show(
+    /// Schedules the bounded OSD to be drawn on the next `App::render()` pass
+    /// so we never block event handling with a synchronous VSync `Present(1, 0)`.
+    pub fn request(
         &mut self,
-        gpu: &crate::render::Gpu,
         config: &norbanner_config::Config,
-        palette: &norbanner_theme::Palette,
-        state: &crate::state::SystemState,
         screen_rect: windows::Win32::Foundation::RECT,
         scale: f32,
         monitor: isize,
         now: Instant,
     ) {
+        self.monitor = Some(monitor);
+        self.screen_rect = Some(screen_rect);
+        self.scale = scale;
+        self.until = Some(now + std::time::Duration::from_millis(u64::from(config.osd.hide_delay)));
+        self.dirty = true;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Renders and shows the bounded OSD if a `request()` is pending.
+    pub fn flush(
+        &mut self,
+        gpu: &crate::render::Gpu,
+        config: &norbanner_config::Config,
+        palette: &norbanner_theme::Palette,
+        state: &crate::state::SystemState,
+        now: Instant,
+    ) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let (Some(monitor), Some(screen_rect)) = (self.monitor, self.screen_rect) else {
+            return;
+        };
+        let scale = self.scale.max(0.5);
         use windows::Win32::UI::WindowsAndMessaging::{
             HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
         };
@@ -342,7 +379,7 @@ impl BoundedOsd {
         } else {
             1.0
         };
-        let _ = gpu.frame_clear(surface, 96.0 * scale, |p| {
+        let drawn = gpu.frame_clear(surface, 96.0 * scale, |p| {
             p.glow(bg_rect, radius, palette.shadow.with_alpha(0.45), margin * 0.85);
             p.rect(bg_rect, radius, palette.surface.with_alpha(surface_alpha));
             if config.border.highlight {
@@ -362,6 +399,9 @@ impl BoundedOsd {
             };
             draw(&mut ui, card, monitor, false);
         });
+        if drawn.is_err() {
+            return;
+        }
 
         // SAFETY: Positions our own small click-through popup without taking focus.
         unsafe {
@@ -376,19 +416,18 @@ impl BoundedOsd {
             );
         }
         self.visible = true;
-        self.monitor = Some(monitor);
-        self.until = Some(now + std::time::Duration::from_millis(u64::from(config.osd.hide_delay)));
     }
 
     pub fn active_monitor(&self) -> Option<isize> {
-        self.visible.then_some(self.monitor).flatten()
+        (self.visible || self.dirty).then_some(self.monitor).flatten()
     }
 
     pub fn expired(&self, now: Instant) -> bool {
-        self.visible && self.until.is_some_and(|u| now >= u)
+        (self.visible || self.dirty) && self.until.is_some_and(|u| now >= u)
     }
 
     pub fn hide(&mut self) {
+        self.dirty = false;
         if self.visible {
             if let Some(hwnd) = self.hwnd {
                 // SAFETY: Hides our own popup window.
@@ -400,9 +439,10 @@ impl BoundedOsd {
                 }
             }
             self.visible = false;
-            self.until = None;
-            self.monitor = None;
         }
+        self.until = None;
+        self.monitor = None;
+        self.screen_rect = None;
     }
 }
 

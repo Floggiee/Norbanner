@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(feature = "game-safe"))]
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LEFT, VK_RIGHT};
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -23,7 +25,7 @@ use windows::{
             RemoteDesktop::ProcessIdToSessionId,
         },
         UI::{
-            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_RIGHT},
+            Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_LWIN},
             Shell::{IVirtualDesktopManager, VirtualDesktopManager},
         },
     },
@@ -234,6 +236,7 @@ impl WindowDesktops {
 }
 
 /// Moves `steps` desktops right (positive) or left (negative).
+#[cfg(not(feature = "game-safe"))]
 fn shortcut_step(steps: i32) {
     let arrow = if steps > 0 { VK_RIGHT } else { VK_LEFT };
     for _ in 0..steps.unsigned_abs().min(20) {
@@ -316,34 +319,44 @@ fn switch(
         }
         return Some(target);
     }
-    // On older builds inject only the other keys during a hop. The
-    // ordinary shortcut fallback would release the held Windows key.
-    if let Some(hop) = held_win {
-        match hop {
-            Hop::Steps(steps) => {
-                let arrow = if steps > 0 { VK_RIGHT } else { VK_LEFT };
-                for _ in 0..steps.unsigned_abs() {
-                    with_win(arrow);
+    // Under `game-safe`, `SendInput` fallback is compiled out: report failure
+    // instead of returning a bogus destination and poisoning `HOPPED`.
+    #[cfg(feature = "game-safe")]
+    {
+        let _ = held_win;
+        return None;
+    }
+    #[cfg(not(feature = "game-safe"))]
+    {
+        // On older builds inject only the other keys during a hop. The
+        // ordinary shortcut fallback would release the held Windows key.
+        if let Some(hop) = held_win {
+            match hop {
+                Hop::Steps(steps) => {
+                    let arrow = if steps > 0 { VK_RIGHT } else { VK_LEFT };
+                    for _ in 0..steps.unsigned_abs() {
+                        with_win(arrow);
+                    }
                 }
+                Hop::New => with_win(VK_D),
+                Hop::Nowhere => return None,
             }
-            Hop::New => with_win(VK_D),
-            Hop::Nowhere => return None,
+            return Some(target);
         }
-        return Some(target);
+        let mut count = desktops.list.len();
+        while count <= index {
+            // Creating a desktop also switches to it.
+            crate::launcher::tap(&[VK_CONTROL, VK_LWIN, VK_D]);
+            count += 1;
+        }
+        let current = if count == desktops.list.len() {
+            desktops.current
+        } else {
+            count - 1
+        };
+        shortcut_step(index as i32 - current as i32);
+        Some(target)
     }
-    let mut count = desktops.list.len();
-    while count <= index {
-        // Creating a desktop also switches to it.
-        crate::launcher::tap(&[VK_CONTROL, VK_LWIN, VK_D]);
-        count += 1;
-    }
-    let current = if count == desktops.list.len() {
-        desktops.current
-    } else {
-        count - 1
-    };
-    shortcut_step(index as i32 - current as i32);
-    Some(target)
 }
 
 /// How long Windows may take to say it is on the desktop it was sent to.
@@ -358,17 +371,19 @@ static HOPPED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
 pub fn hop(index: usize, animate: bool) -> Option<Destination> {
     let desktops = read();
     let now = Instant::now();
-    let mut hopped = HOPPED.lock().unwrap_or_else(PoisonError::into_inner);
-    // Windows still says the one before while it goes to the last one.
-    let going = hopped
-        .filter(|(_, at)| now.duration_since(*at) < SETTLES)
-        .map(|(to, _)| to);
+    // Read `HOPPED` without holding the lock across the Explorer COM RPC.
+    let going = {
+        let hopped = HOPPED.lock().unwrap_or_else(PoisonError::into_inner);
+        hopped
+            .filter(|(_, at)| now.duration_since(*at) < SETTLES)
+            .map(|(to, _)| to)
+    };
     let hop = hop_from(desktops.current, desktops.list.len(), going, index);
     if matches!(hop, Hop::Steps(0) | Hop::Nowhere) {
         return None;
     }
     let target = switch(&desktops, index, animate, Some(hop))?;
-    *hopped = Some((index, now));
+    *HOPPED.lock().unwrap_or_else(PoisonError::into_inner) = Some((index, Instant::now()));
     Some(target)
 }
 
@@ -392,11 +407,6 @@ fn hop_from(current: usize, count: usize, going: Option<usize>, to: usize) -> Ho
         Hop::Nowhere
     }
 }
-
-/// Presses Ctrl+Win+`key`. A Windows key already held is left as it is:
-/// released here, the next number would be typed in the app in front.
-#[cfg(feature = "game-safe")]
-fn with_win(_key: VIRTUAL_KEY) {}
 
 /// Presses Ctrl+Win+`key`. A Windows key already held is left as it is:
 /// released here, the next number would be typed in the app in front.

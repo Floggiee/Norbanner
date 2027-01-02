@@ -18,6 +18,8 @@ use windows::{
 use super::{Key, Notification};
 
 const SQLITE_OK: c_int = 0;
+const SQLITE_BUSY: c_int = 5;
+const SQLITE_LOCKED: c_int = 6;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_DONE: c_int = 101;
 const SQLITE_OPEN_READONLY: c_int = 1;
@@ -39,6 +41,7 @@ unsafe extern "C" {
         vfs: *const c_char,
     ) -> c_int;
     fn sqlite3_close(db: *mut c_void) -> c_int;
+    fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
     fn sqlite3_prepare_v2(
         db: *mut c_void,
         sql: *const c_char,
@@ -93,8 +96,27 @@ struct Row {
     xml: String,
 }
 
-fn read(path: &Path) -> Option<Vec<Row>> {
-    let name = CString::new(path.to_str()?).ok()?;
+enum ReadResult {
+    Rows(Vec<Row>),
+    Busy,
+    Unavailable,
+}
+
+fn db_stamp(path: &Path) -> Option<[(Option<std::time::SystemTime>, u64); 2]> {
+    let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let stat = |p: &Path| {
+        let meta = std::fs::metadata(p).ok()?;
+        Some((meta.modified().ok(), meta.len()))
+    };
+    let main = stat(path)?;
+    let wal = stat(&wal).unwrap_or((None, 0));
+    Some([main, wal])
+}
+
+fn read(path: &Path) -> ReadResult {
+    let Some(name) = path.to_str().and_then(|s| CString::new(s).ok()) else {
+        return ReadResult::Unavailable;
+    };
     let mut raw = ptr::null_mut();
     // SAFETY: SQLite receives a NUL-terminated UTF-8 path and valid output
     // pointers. The query owns no external data, and the connection is read-only.
@@ -102,11 +124,21 @@ fn read(path: &Path) -> Option<Vec<Row>> {
         let status = sqlite3_open_v2(name.as_ptr(), &mut raw, SQLITE_OPEN_READONLY, ptr::null());
         let db = Database(raw);
         if status != SQLITE_OK {
-            return None;
+            return if status == SQLITE_BUSY || status == SQLITE_LOCKED {
+                ReadResult::Busy
+            } else {
+                ReadResult::Unavailable
+            };
         }
+        let _ = sqlite3_busy_timeout(db.0, 200);
         let mut stmt = ptr::null_mut();
-        if sqlite3_prepare_v2(db.0, QUERY.as_ptr(), -1, &mut stmt, ptr::null_mut()) != SQLITE_OK {
-            return None;
+        let prep = sqlite3_prepare_v2(db.0, QUERY.as_ptr(), -1, &mut stmt, ptr::null_mut());
+        if prep != SQLITE_OK {
+            return if prep == SQLITE_BUSY || prep == SQLITE_LOCKED {
+                ReadResult::Busy
+            } else {
+                ReadResult::Unavailable
+            };
         }
         let stmt = Statement(stmt);
         let mut rows = Vec::new();
@@ -120,8 +152,9 @@ fn read(path: &Path) -> Option<Vec<Row>> {
                     app: stmt.text(2),
                     xml: stmt.text(3),
                 }),
-                SQLITE_DONE => return Some(rows),
-                _ => return None,
+                SQLITE_DONE => return ReadResult::Rows(rows),
+                SQLITE_BUSY | SQLITE_LOCKED => return ReadResult::Busy,
+                _ => return ReadResult::Unavailable,
             }
         }
     }
@@ -194,21 +227,54 @@ pub(crate) fn watch(
                 options.SetProhibitDtd(true)?;
                 Ok(options)
             }) {
-                let mut previous = None;
+                let mut previous: Option<Vec<Row>> = None;
+                let mut last_stamp = None;
+                let mut parsed_cache: std::collections::HashMap<Key, (String, Option<Notification>)> =
+                    std::collections::HashMap::new();
                 let mut failed = false;
                 loop {
-                    if let Some(rows) = read(&path) {
-                        if failed || previous.as_ref() != Some(&rows) {
-                            let entries = rows
-                                .iter()
-                                .filter_map(|row| parse(row, &options).ok().flatten());
-                            send(Some(entries.collect()));
-                            previous = Some(rows);
+                    let stamp = db_stamp(&path);
+                    let need_read = failed || previous.is_none() || stamp != last_stamp;
+                    if need_read {
+                        match read(&path) {
+                            ReadResult::Rows(rows) => {
+                                last_stamp = stamp;
+                                if failed || previous.as_ref() != Some(&rows) {
+                                    let mut next_cache =
+                                        std::collections::HashMap::with_capacity(rows.len());
+                                    let mut entries = Vec::with_capacity(rows.len());
+                                    for row in &rows {
+                                        let cached = parsed_cache
+                                            .get(&row.key)
+                                            .filter(|(xml, _)| xml == &row.xml)
+                                            .map(|(_, entry)| entry.clone());
+                                        let entry = match cached {
+                                            Some(entry) => entry,
+                                            None => parse(row, &options).ok().flatten(),
+                                        };
+                                        if let Some(n) = &entry {
+                                            entries.push(n.clone());
+                                        }
+                                        next_cache.insert(row.key, (row.xml.clone(), entry));
+                                    }
+                                    parsed_cache = next_cache;
+                                    send(Some(entries));
+                                    previous = Some(rows);
+                                }
+                                failed = false;
+                            }
+                            ReadResult::Busy => {
+                                // Transient SQLite write lock from WpnUserService:
+                                // retry on next tick without flapping native toasts.
+                            }
+                            ReadResult::Unavailable => {
+                                last_stamp = None;
+                                if !failed {
+                                    send(None);
+                                    failed = true;
+                                }
+                            }
                         }
-                        failed = false;
-                    } else if !failed {
-                        send(None);
-                        failed = true;
                     }
                     if receiver.recv_timeout(Duration::from_millis(750))
                         != Err(RecvTimeoutError::Timeout)
@@ -263,6 +329,6 @@ mod tests {
     fn reads_the_windows_database_without_exposing_its_contents() {
         let path = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
             .join(r"Microsoft\Windows\Notifications\wpndatabase.db");
-        assert!(read(&path).is_some());
+        assert!(matches!(read(&path), ReadResult::Rows(_)));
     }
 }
